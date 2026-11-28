@@ -274,6 +274,20 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
   }, []);
 
+  // Keep the buyer account mirror in sync with the real Supabase session:
+  // a signed-in user is never a guest, and sign-out returns to guest mode.
+  useEffect(() => {
+    setBuyerAccount((prev) => {
+      if (!authProfile) return prev.signedIn ? { ...prev, signedIn: false } : prev;
+      return {
+        ...prev,
+        signedIn: true,
+        name: authProfile.full_name || authProfile.email,
+        phone: authProfile.phone || prev.phone,
+      };
+    });
+  }, [authProfile]);
+
   const signOut = async () => {
     await signOutSupabase();
     setAuthProfile(null);
@@ -543,7 +557,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       address: payload.address,
       notes: payload.notes,
       channel: payload.channel,
-      isGuest: !buyerAccount.signedIn,
+      isGuest: !authProfile,
       items,
       subtotal: payload.subtotal,
       deliveryFee: payload.deliveryFee,
@@ -565,7 +579,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
 
     setOrders((prev) => [newOrder, ...prev]);
-    void persistOrderToSupabase(newOrder);
+    void persistOrderToSupabase(newOrder, authProfile?.id ?? null);
     setCartsByStore((prev) => {
       const { [payload.storeId]: _, ...rest } = prev;
       return rest;

@@ -167,7 +167,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
   }
 }
 
-export async function persistOrderToSupabase(order: Order): Promise<boolean> {
+export async function persistOrderToSupabase(order: Order, buyerId?: string | null): Promise<boolean> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return false;
   const { error } = await client.from('orders').insert({
@@ -181,6 +181,7 @@ export async function persistOrderToSupabase(order: Order): Promise<boolean> {
     notes: order.notes ?? null,
     channel: order.channel,
     is_guest: order.isGuest,
+    buyer_id: buyerId ?? null,
     items: order.items,
     subtotal: order.subtotal,
     delivery_fee: order.deliveryFee,

@@ -54,6 +54,7 @@ export type SupabaseProfile = {
   role: string;
   status: 'active' | 'blocked';
   region: string;
+  phone?: string;
 };
 
 export async function getSupabaseProfile(userId?: string): Promise<SupabaseProfile | null> {
@@ -63,7 +64,7 @@ export async function getSupabaseProfile(userId?: string): Promise<SupabaseProfi
   if (!user) return null;
   const { data, error } = await client
     .from('profiles')
-    .select('id, full_name, email, role, status, region')
+    .select('id, full_name, email, role, status, region, phone')
     .eq('id', user.id)
     .maybeSingle();
   if (error || !data) return null;

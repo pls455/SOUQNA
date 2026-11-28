@@ -203,7 +203,15 @@ interface MarketplaceContextValue {
 const MarketplaceContext = createContext<MarketplaceContextValue | null>(null);
 
 export function MarketplaceProvider({ children }: { children: React.ReactNode }) {
-  const [workspace, setWorkspace] = useState<WorkspaceId>('buyer');
+  // Initialize the portal from the URL so deep links (/admin, /merchant,
+  // /seller) survive the first render before any effect runs.
+  const [workspace, setWorkspace] = useState<WorkspaceId>(() => {
+    if (typeof window === 'undefined') return 'buyer';
+    const p = window.location.pathname;
+    if (p.startsWith('/admin')) return 'admin';
+    if (p.startsWith('/merchant') || p.startsWith('/seller')) return 'merchant';
+    return 'buyer';
+  });
   const [buyerScreen, setBuyerScreen] = useState<BuyerScreenId>('home');
   const [merchantScreen, setMerchantScreen] = useState<MerchantScreenId>('dashboard');
   const [adminScreen, setAdminScreen] = useState<AdminScreenId>('dashboard');

@@ -20,6 +20,7 @@ import {
   PageTransition,
   SmoothMenuOverlay,
 } from './components/ui/MotionPrimitives';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { MarketplaceProvider, useMarketplace } from './store/MarketplaceContext';
 import type { BuyerScreenId, WorkspaceId } from './types/marketplace';
 
@@ -300,13 +301,15 @@ function WorkspaceShell() {
 
       {/* Main Production Viewport */}
       <PageTransition screenKey={workspace} className="flex-1 flex flex-col">
-        {workspace === 'admin' ? (
-          <AdminApp />
-        ) : (
-          <main className="flex-1 w-full bg-[#F6F4EE]">
-            {workspace === 'buyer' ? <BuyerApp /> : <MerchantApp />}
-          </main>
-        )}
+        <ErrorBoundary>
+          {workspace === 'admin' ? (
+            <AdminApp />
+          ) : (
+            <main className="flex-1 w-full bg-[#F6F4EE]">
+              {workspace === 'buyer' ? <BuyerApp /> : <MerchantApp />}
+            </main>
+          )}
+        </ErrorBoundary>
       </PageTransition>
 
       {/* Global Toast */}

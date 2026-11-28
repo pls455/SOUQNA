@@ -1280,6 +1280,8 @@ export function MerchantApp() {
   // 7. SUBSCRIPTIONS & PROMOTIONS
   const renderSubscriptions = () => {
     const storePayments = payments.filter((p) => p.storeId === currentStore.id);
+    const currentPlanFeaturedQuota =
+      plans.find((p) => p.id === currentStore.plan)?.featuredHoursMonthly ?? 0;
 
     return (
       <div className="p-4 space-y-4 pb-24">
@@ -1465,8 +1467,15 @@ export function MerchantApp() {
             <p className="text-[11px] text-[#78827D]">
               يظهر المتجر ضمن قسم "متاجر مميزة" في شاشة المشتري الرئيسية لزيادة الزيارات.
             </p>
+            {currentPlanFeaturedQuota > 0 && (
+              <p className="text-[11px] text-[#78827D] tabular-nums">
+                حصة هذا الشهر: {Math.round((currentStore.featuredHoursUsed || 0) * 10) / 10} من{' '}
+                {currentPlanFeaturedQuota} ساعة مستهلكة
+                {currentStore.featured ? ' (العداد يعمل الآن)' : ''}
+              </p>
+            )}
           </div>
-          {PLAN_LIMITS[currentStore.plan].featuredHoursMonthly > 0 ? (
+          {currentPlanFeaturedQuota > 0 ? (
             <Button
               size="sm"
               variant={currentStore.featured ? 'outline' : 'gold'}

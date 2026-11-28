@@ -68,6 +68,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       logoText: String(row.logo_text || 'م'),
       verified: Boolean(row.verified),
       featured: Boolean(row.featured),
+      featuredHoursUsed: Number(row.featured_hours_used || 0),
       status: row.status,
       rating: Number(row.rating || 5),
       reviewCount: Number(row.review_count || 0),
@@ -232,5 +233,22 @@ export async function persistPlatformSettingsToSupabase(
       buyer_terms_summary: settings.buyerTermsSummary,
     })
     .eq('id', 1);
+  return !error;
+}
+
+export async function persistPlanToSupabase(plan: SubscriptionPlan): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client
+    .from('subscription_plans')
+    .update({
+      name: plan.name,
+      subtitle: plan.subtitle,
+      monthly_price: plan.monthlyPrice,
+      max_products: plan.maxProducts,
+      featured_hours_monthly: plan.featuredHoursMonthly ?? 0,
+      features: plan.features,
+    })
+    .eq('id', plan.id);
   return !error;
 }

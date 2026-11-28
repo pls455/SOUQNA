@@ -15,6 +15,7 @@ import {
   fetchSupabaseMarketplaceData,
   persistOrderToSupabase,
   persistPlatformSettingsToSupabase,
+  persistPlanToSupabase,
   persistStoreApplicationToSupabase,
 } from '../services/supabaseRepository';
 import type {
@@ -162,7 +163,7 @@ interface MarketplaceContextValue {
   ) => void;
   updateStoreStatus: (storeId: string, status: StoreStatus, reason: string) => void;
   toggleStoreVerification: (storeId: string) => void;
-  toggleStoreFeatured: (storeId: string) => void;
+  toggleStoreFeatured: (storeId: string) => Promise<void>;
   updateStoreSettings: (storeId: string, patch: Partial<Store>) => void;
 
   addProduct: (product: Omit<Product, 'id' | 'views' | 'rating' | 'reviewCount' | 'createdAt' | 'reviews'>) => Product;
@@ -978,11 +979,33 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('تم تحديث حالة المستخدم', 'info');
   };
 
-  const toggleStoreFeatured = (storeId: string) => {
+  // Monthly featured-hours quota (Business/Ultra) is enforced server-side by
+  // set_store_featured; hours accrue while featured and reset each month.
+  const toggleStoreFeatured = async (storeId: string) => {
     const target = stores.find((s) => s.id === storeId);
     if (!target) return;
     const next = !target.featured;
-    setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, featured: next } : s)));
+    const client = getSupabaseClient();
+    if (client && isSupabaseConfigured) {
+      const { data, error } = await client.rpc('set_store_featured', {
+        p_store_id: storeId,
+        p_featured: next,
+      });
+      const result = data as { ok?: boolean; reason?: string; used_hours?: number } | null;
+      if (error || !result?.ok) {
+        showToast(result?.reason || 'تعذر تحديث إبراز المتجر', 'danger');
+        return;
+      }
+      setStores((prev) =>
+        prev.map((s) =>
+          s.id === storeId
+            ? { ...s, featured: next, featuredHoursUsed: Number(result.used_hours ?? s.featuredHoursUsed ?? 0) }
+            : s
+        )
+      );
+    } else {
+      setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, featured: next } : s)));
+    }
     showToast(next ? 'تم إبراز المتجر في الواجهة الرئيسية' : 'تم إلغاء إبراز المتجر', 'success');
   };
 
@@ -997,8 +1020,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('شكراً لك، تمت إضافة تقييمك للمنتج', 'success');
   };
 
-  const updatePlan = (planId: PlanTier, patch: Partial<SubscriptionPlan>) => {
-    setPlans((prev) => prev.map((pl) => (pl.id === planId ? { ...pl, ...patch } : pl)));
+  const updatePlan = async (planId: PlanTier, patch: Partial<SubscriptionPlan>) => {
+    const next = plans.find((p) => p.id === planId);
+    if (!next) return;
+    const merged = { ...next, ...patch };
+    setPlans((prev) => prev.map((pl) => (pl.id === planId ? merged : pl)));
+    await persistPlanToSupabase(merged);
     pushAudit('تحديث باقة اشتراك', planId, 'تم تعديل تفاصيل الباقة وحدودها', 'info');
     showToast('تم تحديث تفاصيل الباقة', 'success');
   };

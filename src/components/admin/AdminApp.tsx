@@ -215,6 +215,7 @@ export function AdminApp() {
     name: string;
     monthlyPrice: string;
     maxProducts: string;
+    featuredHoursMonthly: string;
     subtitle: string;
   } | null>(null);
 
@@ -1209,6 +1210,7 @@ export function AdminApp() {
                         name: pl.name,
                         monthlyPrice: String(pl.monthlyPrice),
                         maxProducts: String(pl.maxProducts),
+                        featuredHoursMonthly: String(pl.featuredHoursMonthly ?? 0),
                         subtitle: pl.subtitle,
                       })
                     }
@@ -1232,6 +1234,7 @@ export function AdminApp() {
                     updatePlan(editingPlan.id, {
                       monthlyPrice: Math.max(0, Number(editingPlan.monthlyPrice) || 0),
                       maxProducts: Math.max(1, Number(editingPlan.maxProducts) || 10),
+                      featuredHoursMonthly: Math.max(0, Number(editingPlan.featuredHoursMonthly) || 0),
                       subtitle: editingPlan.subtitle.trim() || undefined,
                     });
                     setEditingPlan(null);
@@ -1253,6 +1256,15 @@ export function AdminApp() {
                     value={editingPlan.maxProducts}
                     onChange={(e) =>
                       setEditingPlan({ ...editingPlan, maxProducts: e.target.value })
+                    }
+                    required
+                  />
+                  <TextInput
+                    label="ساعات الإبراز الشهرية (0 = غير متاح)"
+                    type="number"
+                    value={editingPlan.featuredHoursMonthly}
+                    onChange={(e) =>
+                      setEditingPlan({ ...editingPlan, featuredHoursMonthly: e.target.value })
                     }
                     required
                   />

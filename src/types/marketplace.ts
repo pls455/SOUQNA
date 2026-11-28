@@ -89,6 +89,7 @@ export interface Store {
   logoText: string;
   verified: boolean;
   featured: boolean;
+  featuredHoursUsed?: number;
   status: StoreStatus;
   rating: number;
   reviewCount: number;

@@ -21,10 +21,11 @@ export const onRequestGet = async (ctx: PagesContext) => {
   const assets = (ctx.env as { ASSETS?: { fetch: (req: Request) => Promise<Response> } }).ASSETS;
   if (!assets) return new Response('Not found', { status: 404 });
 
-  const isFile = /\.[a-zA-Z0-9]{1,8}$/.test(path);
+  const isFile = /\.[a-zA-Z0-9]{1,12}$/.test(path);
   if (isFile || path.startsWith('/api/')) return assets.fetch(ctx.request);
 
-  const shellRes = await assets.fetch(new Request(new URL('/index.html', url.origin).toString(), ctx.request));
+  // Pages canonicalizes /index.html to / with a 308, so fetch the root.
+  const shellRes = await assets.fetch(new Request(new URL('/', url.origin).toString(), ctx.request));
   let html = await shellRes.text();
 
   const storeMatch = path.match(/^\/store\/([^/]+)\/?$/);
@@ -45,12 +46,20 @@ export const onRequestGet = async (ctx: PagesContext) => {
         `<title>${esc(title)}</title>`,
       ].join('\n    ');
       html = html.replace(/<title>[^<]*<\/title>/, tags);
+      // Drop the template's own generic OG tags so the store-specific ones win.
+      // [^>] stays inside a single tag even when the tag spans lines.
+      html = html.replace(/<meta[^>]*property="og:title"[^>]*>\s*\n?/g, (m) => (m.includes(esc(title)) ? m : ''));
+      html = html.replace(/<meta[^>]*property="og:description"[^>]*>\s*\n?/g, (m) => (m.includes(esc(desc.slice(0, 20))) ? m : ''));
+      html = html.replace(/<meta[^>]*name="twitter:card"[^>]*>\s*\n?/g, (m) => (m.includes('summary_large_image') ? '' : m));
     }
   }
 
   return new Response(html, {
     status: 200,
-    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=0, must-revalidate' },
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=0, must-revalidate',
+    },
   });
 };
 

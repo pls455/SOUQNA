@@ -871,40 +871,52 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const adminActivatePlanPayment: MarketplaceContextValue['adminActivatePlanPayment'] = async (paymentId) => {
     const payment = payments.find((p) => p.id === paymentId);
     if (!payment || payment.status === 'paid') return;
-    const planId = payment.planId
-      || (/subscription (pro|business|ultra)/.exec(payment.description)?.[1] as PlanTier | undefined);
+    let planId = payment.planId
+      || (/subscription (pro|business|ultra)/i.exec(payment.description)?.[1] as PlanTier | undefined);
     const nowIso = new Date().toISOString();
     const client = getSupabaseClient();
     if (client && isSupabaseConfigured) {
-      await client
-        .from('payments')
-        .update({ status: 'paid', paid_at: nowIso, activated_at: nowIso })
-        .eq('id', paymentId);
-      // Read the invite code from the live row: the admin's local payment
-      // state can predate the request or lack the field.
+      // Read the live payment row: the admin's local state can predate the
+      // request or lack the invite code / plan fields.
       const { data: paymentRow } = await client
         .from('payments')
-        .select('invite_code_id')
+        .select('invite_code_id, plan_id')
         .eq('id', paymentId)
         .maybeSingle();
       const inviteCodeId = (paymentRow?.invite_code_id as string | undefined) || payment.inviteCodeId;
-      if (inviteCodeId) {
-        await client.rpc('redeem_invite_code', {
-          p_code_id: inviteCodeId,
-          p_store_id: payment.storeId,
-          p_plan_id: planId || 'pro',
-        });
-      }
-      if (planId) {
+      const livePlanId = (paymentRow?.plan_id as PlanTier | undefined) || planId;
+      // Update the store's plan BEFORE marking the payment paid, and fail
+      // loudly: a paid payment on a store still on free used to be silent.
+      if (livePlanId) {
         const start = nowIso.slice(0, 10);
         const endDate = new Date();
         endDate.setMonth(endDate.getMonth() + 1);
         const end = endDate.toISOString().slice(0, 10);
-        await client
+        const { error: storeError } = await client
           .from('stores')
-          .update({ plan: planId, plan_start_date: start, plan_end_date: end })
+          .update({ plan: livePlanId, plan_start_date: start, plan_end_date: end })
           .eq('id', payment.storeId);
+        if (storeError) {
+          showToast(`تعذر تحديث باقة المتجر: ${storeError.message}`, 'danger');
+          return;
+        }
       }
+      const { error: paymentError } = await client
+        .from('payments')
+        .update({ status: 'paid', paid_at: nowIso, activated_at: nowIso })
+        .eq('id', paymentId);
+      if (paymentError) {
+        showToast(`تعذر تفعيل الدفعة: ${paymentError.message}`, 'danger');
+        return;
+      }
+      if (inviteCodeId) {
+        await client.rpc('redeem_invite_code', {
+          p_code_id: inviteCodeId,
+          p_store_id: payment.storeId,
+          p_plan_id: livePlanId || 'pro',
+        });
+      }
+      planId = livePlanId;
     }
     setPayments((prev) =>
       prev.map((p) => (p.id === paymentId ? { ...p, status: 'paid', activated: true } : p))

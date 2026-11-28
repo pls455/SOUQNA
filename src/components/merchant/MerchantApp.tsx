@@ -240,6 +240,12 @@ export function MerchantApp() {
   const [payRequest, setPayRequest] = useState<{ paymentId: string; amount: number; planName: string } | null>(null);
   const [karamPayReady, setKaramPayReady] = useState(false);
   const [karamPayLoading, setKaramPayLoading] = useState(false);
+  // Stable key per payment-modal session: retries inside the same modal reuse
+  // it, so the server returns the existing invoice instead of duplicating it.
+  const karamPayIdemKey = useMemo(
+    () => (payingPlanId && currentStore ? crypto.randomUUID() : ''),
+    [payingPlanId, currentStore?.id]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -1433,12 +1439,15 @@ export function MerchantApp() {
                     onClick={async () => {
                       setKaramPayLoading(true);
                       try {
-                        const res = await createPlatformPayment({
-                          storeId: currentStore.id,
-                          service: 'subscription',
-                          planId: payingPlanId as 'pro' | 'business' | 'ultra',
-                          ...(inviteCodeInput.trim() ? { inviteCode: inviteCodeInput.trim() } : {}),
-                        });
+                        const res = await createPlatformPayment(
+                          {
+                            storeId: currentStore.id,
+                            service: 'subscription',
+                            planId: payingPlanId as 'pro' | 'business' | 'ultra',
+                            ...(inviteCodeInput.trim() ? { inviteCode: inviteCodeInput.trim() } : {}),
+                          },
+                          karamPayIdemKey || undefined
+                        );
                         if (res.checkoutUrl) window.location.href = res.checkoutUrl;
                       } catch (err) {
                         showToast(err instanceof Error ? err.message : 'تعذر بدء الدفع عبر Karam Pay', 'danger');

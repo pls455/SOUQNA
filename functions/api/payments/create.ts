@@ -55,6 +55,17 @@ export const onRequestPost = async (ctx: PagesContext) => {
     amount = Math.round(amount * (100 - discount)) / 100;
   }
 
+  // Client Idempotency-Key: a retried checkout (double tap, network retry)
+  // must return the existing payment, not create a duplicate invoice.
+  const idemKey = (ctx.request.headers.get('Idempotency-Key') || '').trim().slice(0, 128);
+  if (idemKey) {
+    const existing = await supabaseRest(ctx, `payments?idempotency_key=eq.${encodeURIComponent(idemKey)}&store_id=eq.${encodeURIComponent(body.storeId!.trim())}&status=in.(pending,processing)&select=id,status,checkout_url`, { method: 'GET' }).catch(() => null);
+    const row = Array.isArray(existing?.data) ? (existing!.data as { id: string; status: string; checkout_url?: string }[])[0] : undefined;
+    if (row?.id) {
+      return json({ ok: true, paymentId: row.id, status: row.status, checkoutUrl: row.checkout_url || null, idempotent: true });
+    }
+  }
+
   const paymentId = crypto.randomUUID();
   const description = `SOUQNA ${body.service === 'subscription' ? `subscription ${body.planId}` : body.service}`;
   const insert = await supabaseRest(ctx, 'payments', {
@@ -69,6 +80,7 @@ export const onRequestPost = async (ctx: PagesContext) => {
       amount,
       status: 'processing',
       currency: 'ILS',
+      ...(idemKey ? { idempotency_key: idemKey } : {}),
       ...(body.service === 'subscription' ? { plan_id: body.planId } : {}),
       ...(invite
         ? {
@@ -80,6 +92,14 @@ export const onRequestPost = async (ctx: PagesContext) => {
     },
   }).catch(() => null);
   if (!insert || !insert.ok) {
+    // Concurrent retry with the same key lost the unique race: return the winner.
+    if (idemKey) {
+      const winner = await supabaseRest(ctx, `payments?idempotency_key=eq.${encodeURIComponent(idemKey)}&status=in.(pending,processing)&select=id,status,checkout_url`, { method: 'GET' }).catch(() => null);
+      const row = Array.isArray(winner?.data) ? (winner!.data as { id: string; status: string; checkout_url?: string }[])[0] : undefined;
+      if (row?.id) {
+        return json({ ok: true, paymentId: row.id, status: row.status, checkoutUrl: row.checkout_url || null, idempotent: true });
+      }
+    }
     return json({ ok: false, error: 'تعذر تسجيل عملية الدفع. تحقق أن المتجر معتمد ومرتبط بحسابك.' }, 500);
   }
 

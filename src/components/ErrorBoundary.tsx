@@ -6,19 +6,21 @@ interface Props {
 
 interface State {
   error: Error | null;
+  stack: string;
 }
 
 // Catches any render/effect crash so the whole app never whitescreens.
 // Shows a reloadable fallback with the error message (helps support).
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { error: null };
+  state: State = { error: null, stack: '' };
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<State> {
     return { error };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('app-error-boundary', error, info.componentStack);
+    this.setState({ stack: info.componentStack || '' });
   }
 
   render() {
@@ -41,6 +43,8 @@ export class ErrorBoundary extends Component<Props, State> {
             <summary className="text-xs text-stone-400 cursor-pointer">Error details</summary>
             <pre className="mt-2 text-[11px] text-red-700 whitespace-pre-wrap break-all bg-white rounded-xl p-3 border border-red-100">
               {String(this.state.error?.message || this.state.error)}
+              {'\n\n'}
+              {this.state.stack.slice(0, 800)}
             </pre>
           </details>
         </div>

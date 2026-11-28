@@ -1870,6 +1870,9 @@ export function MerchantApp() {
       </div>
 
       {/* Add/Edit Product Modal (available directly from Dashboard & Products without page transition) */}
+      {/* ModalDialog evaluates children eagerly, so the whole modal must stay
+          unmounted until a store exists - otherwise a no-store account crashes. */}
+      {currentStore && (
       <ModalDialog
         open={productModalOpen}
         title={editingProductId ? 'تعديل المنتج' : 'إضافة منتج جديد'}
@@ -2056,6 +2059,7 @@ export function MerchantApp() {
           </div>
         </form>
       </ModalDialog>
+      )}
 
       <nav
         aria-label="تنقل التاجر السفلي"

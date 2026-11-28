@@ -105,6 +105,7 @@ export function AdminApp() {
     resolveReport,
     updateComplaintStatus,
     toggleUserStatus,
+    adminActivatePlanPayment,
     updatePlatformSettings,
     resetDemoData,
     signOut,
@@ -1224,12 +1225,19 @@ export function AdminApp() {
                         <div className="font-bold text-[#252A28]">{p.storeName}</div>
                         <div className="text-[11px] text-[#78827D]">{p.description}</div>
                       </div>
-                      <div className="text-left">
+                      <div className="text-left space-y-1">
                         <div className="font-extrabold text-[#153D35] tabular-nums">{p.amount} ₪</div>
                         <StatusBadge
                           tone={p.status === 'paid' ? 'success' : p.status === 'failed' || p.status === 'cancelled' ? 'danger' : 'warning'}
                           label={p.status === 'paid' ? 'مدفوع' : p.status === 'processing' ? 'قيد المعالجة' : p.status === 'pending' ? 'معلق' : p.status === 'cancelled' ? 'ملغي' : 'فشل'}
                         />
+                        {p.type === 'subscription' && p.status !== 'paid' && p.status !== 'cancelled' && p.status !== 'failed' && (
+                          <div>
+                            <Button size="sm" variant="primary" onClick={() => adminActivatePlanPayment(p.id)}>
+                              تفعيل الاشتراك
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}

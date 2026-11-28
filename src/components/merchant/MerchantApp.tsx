@@ -78,6 +78,8 @@ export function MerchantApp() {
     updateOrderStatus,
     updateOrderInternalNote,
     upgradeStorePlan,
+    requestPlanUpgrade,
+    platformSettings,
     addStaffMember,
     toggleStaffActive,
     updateStoreSettings,
@@ -230,6 +232,11 @@ export function MerchantApp() {
       clearTimeout(timer);
     };
   }, [appUsername, usernameValidation.valid, usernameValidation.normalized]);
+
+  // Plan payment panel state (WhatsApp manual flow; Karam Pay when enabled)
+  const [payingPlanId, setPayingPlanId] = useState<PlanTier | null>(null);
+  const [payRequestLoading, setPayRequestLoading] = useState(false);
+  const [payRequest, setPayRequest] = useState<{ paymentId: string; amount: number; planName: string } | null>(null);
 
   // 1. AUTH & ONBOARDING
   const renderAuth = () => {
@@ -746,7 +753,7 @@ export function MerchantApp() {
             value={activeProducts.length}
             subtext={`من أصل ${storeProducts.length} منتجات`}
           />
-          <StatCard title="زيارات المتجر" value={currentStore.views} subtext="آخر 30 يوماً" />
+          <StatCard title="زيارات المتجر" value={currentStore.views} subtext="إجمالي مسجل" />
           <StatCard
             title="الطلبات الجديدة"
             value={storeOrders.filter((o) => o.status === 'new').length}
@@ -1174,7 +1181,6 @@ export function MerchantApp() {
   const renderAnalytics = () => {
     const totalProdViews = storeProducts.reduce((s, p) => s + p.views, 0);
     const analyticsData = buildStoreAnalyticsSeries({
-      store: currentStore,
       orders: storeOrders,
       products: storeProducts,
       period: comparePeriod,
@@ -1214,7 +1220,7 @@ export function MerchantApp() {
               comparePeriod === 'week' ? 'bg-white text-[#153D35] shadow-2xs' : 'text-[#78827D]'
             }`}
           >
-            المبيعات والزيارات الأسبوعية
+            المبيعات والطلبات الأسبوعية
           </button>
           <button
             type="button"
@@ -1223,16 +1229,11 @@ export function MerchantApp() {
               comparePeriod === 'month' ? 'bg-white text-[#153D35] shadow-2xs' : 'text-[#78827D]'
             }`}
           >
-            المبيعات والزيارات الشهرية
+            المبيعات والطلبات الشهرية
           </button>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <StatCard
-            title="إجمالي الزيارات"
-            value={analyticsData.totalVisits}
-            subtext={comparePeriod === 'week' ? 'خلال آخر 7 أيام' : 'خلال آخر 6 أشهر'}
-          />
           <StatCard
             title="مشاهدات المنتجات"
             value={totalProdViews}
@@ -1240,8 +1241,8 @@ export function MerchantApp() {
           />
           <StatCard
             title="الطلبات المسجلة"
-            value={storeOrders.length}
-            subtext={`معدل التحويل ${analyticsData.conversionRate}%`}
+            value={analyticsData.totalOrders}
+            subtext={comparePeriod === 'week' ? 'آخر 7 أيام من الرسم' : 'آخر 6 أشهر من الرسم'}
           />
           <StatCard
             title="المبيعات المسجلة"
@@ -1278,7 +1279,7 @@ export function MerchantApp() {
             من {currentStore.planStartDate} إلى {currentStore.planEndDate}
           </div>
           <div className="text-xs text-white/80 tabular-nums">
-            الحد المسموح: {PLAN_LIMITS[currentStore.plan].maxProducts === 999 ? 'غير محدود' : `${PLAN_LIMITS[currentStore.plan].maxProducts} منتجاً`}
+            الحد المسموح: {PLAN_LIMITS[currentStore.plan].maxProducts >= 1000000 ? 'غير محدود' : `${PLAN_LIMITS[currentStore.plan].maxProducts} منتجاً`}
           </div>
         </div>
 
@@ -1310,20 +1311,103 @@ export function MerchantApp() {
                     </li>
                   ))}
                 </ul>
-                {!isCurrent && (
+                {!isCurrent && pl.id !== 'free' && (
                   <Button
                     variant="secondary"
                     size="sm"
                     className="w-full"
-                    onClick={() => upgradeStorePlan(currentStore.id, pl.id as PlanTier)}
+                    onClick={() => {
+                      setPayingPlanId(pl.id as PlanTier);
+                      setPayRequest(null);
+                    }}
                   >
                     الترقية إلى {pl.name}
+                  </Button>
+                )}
+                {!isCurrent && pl.id === 'free' && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => upgradeStorePlan(currentStore.id, 'free')}
+                  >
+                    التحويل إلى الخطة المجانية
                   </Button>
                 )}
               </div>
             );
           })}
         </div>
+
+        {/* Plan payment panel: WhatsApp manual activation (Karam Pay later) */}
+        {payingPlanId && (
+          <div className="bg-white border border-[#D5A64A]/60 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold text-[#252A28]">
+                دفع اشتراك {plans.find((p) => p.id === payingPlanId)?.name || ''}
+              </h2>
+              <button
+                type="button"
+                onClick={() => { setPayingPlanId(null); setPayRequest(null); }}
+                className="text-[11px] font-bold text-[#78827D] cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+            {!payRequest ? (
+              <>
+                <p className="text-xs text-[#78827D]">
+                  اختر طريقة الدفع. عبر واتساب: ترسل طلبك وتنسّق الدفع مع الإدارة، ثم يتم تفعيل الخطة يدوياً.
+                </p>
+                <Button
+                  variant="primary"
+                  className="w-full"
+                  disabled={payRequestLoading}
+                  onClick={async () => {
+                    setPayRequestLoading(true);
+                    const res = await requestPlanUpgrade(currentStore.id, payingPlanId);
+                    setPayRequestLoading(false);
+                    if (res) {
+                      setPayRequest({
+                        paymentId: res.paymentId,
+                        amount: res.amount,
+                        planName: plans.find((p) => p.id === payingPlanId)?.name || '',
+                      });
+                    }
+                  }}
+                >
+                  {payRequestLoading ? 'جارٍ تسجيل الطلب...' : 'الدفع والتفعيل عبر واتساب'}
+                </Button>
+                <Button variant="outline" className="w-full" disabled>
+                  الدفع عبر Karam Pay (قريباً)
+                </Button>
+              </>
+            ) : (
+              <div className="space-y-2.5">
+                <StatusBadge tone="info" label="بانتظار تأكيد الدفع والتفعيل من الإدارة" />
+                <p className="text-xs text-[#78827D]">
+                  أرسل رسالة واتساب للإدارة لإتمام الدفع ({payRequest.amount} ₪ شهرياً)، وسيتم تفعيل
+                  الخطة فور تأكيد الاستلام.
+                </p>
+                <a
+                  href={`https://wa.me/${platformSettings.supportWhatsapp}?text=${encodeURIComponent(
+                    `مرحباً، أريد تفعيل اشتراك ${payRequest.planName} لمتجر ${currentStore.name} (@${currentStore.username}) بقيمة ${payRequest.amount} ₪ شهرياً. رقم عملية الدفع: ${payRequest.paymentId}`
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block"
+                >
+                  <Button variant="primary" className="w-full">
+                    فتح واتساب لإتمام الدفع
+                  </Button>
+                </a>
+                <div className="text-[11px] text-[#78827D] tabular-nums" dir="ltr">
+                  {payRequest.paymentId}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Featured Storefront Toggle */}
         <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 flex items-center justify-between gap-3">
@@ -1339,14 +1423,18 @@ export function MerchantApp() {
               يظهر المتجر ضمن قسم "متاجر مميزة" في شاشة المشتري الرئيسية لزيادة الزيارات.
             </p>
           </div>
-          <Button
-            size="sm"
-            variant={currentStore.featured ? 'outline' : 'gold'}
-            onClick={() => toggleStoreFeatured(currentStore.id)}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            {currentStore.featured ? 'إلغاء الإبراز' : 'تفعيل الإبراز'}
-          </Button>
+          {PLAN_LIMITS[currentStore.plan].featuredHoursMonthly > 0 ? (
+            <Button
+              size="sm"
+              variant={currentStore.featured ? 'outline' : 'gold'}
+              onClick={() => toggleStoreFeatured(currentStore.id)}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {currentStore.featured ? 'إلغاء الإبراز' : 'تفعيل الإبراز'}
+            </Button>
+          ) : (
+            <StatusBadge tone="neutral" label="متاح في Business و Ultra فقط" />
+          )}
         </div>
 
         {/* Payments History */}

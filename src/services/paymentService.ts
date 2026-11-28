@@ -12,7 +12,7 @@ export type PaymentStatus =
 export interface CreatePlatformPaymentInput {
   storeId: string;
   service: 'subscription' | 'product_promotion' | 'store_feature' | 'advertisement';
-  planId?: 'pro' | 'business';
+  planId?: 'pro' | 'business' | 'ultra';
   serviceId?: string;
 }
 
@@ -41,6 +41,35 @@ export async function createPlatformPayment(
   const data = (await response.json()) as PlatformPaymentResponse;
   if (!response.ok || !data.ok) {
     throw new Error(data.error || 'تعذر إنشاء عملية الدفع');
+  }
+  return data;
+}
+
+export interface ManualPlanPaymentResponse {
+  ok: boolean;
+  paymentId: string;
+  status: PaymentStatus;
+  amount: number;
+  karamPayEnabled: boolean;
+  error?: string;
+}
+
+/**
+ * Manual (WhatsApp) plan payment: creates a pending subscription payment row
+ * that the admin activates after confirming payment over WhatsApp.
+ */
+export async function requestManualPlanPayment(
+  storeId: string,
+  planId: 'pro' | 'business' | 'ultra'
+): Promise<ManualPlanPaymentResponse> {
+  const response = await fetch('/api/payments/request-manual', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+    body: JSON.stringify({ storeId, planId }),
+  });
+  const data = (await response.json()) as ManualPlanPaymentResponse;
+  if (!response.ok || !data.ok) {
+    throw new Error(data.error || 'تعذر تسجيل طلب الدفع');
   }
   return data;
 }

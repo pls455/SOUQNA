@@ -48,7 +48,7 @@ export type GazaRegion =
   | 'خانيونس'
   | 'رفح';
 
-export type PlanTier = 'free' | 'pro' | 'business';
+export type PlanTier = 'free' | 'pro' | 'business' | 'ultra';
 
 export type StoreStatus = 'approved' | 'suspended' | 'archived';
 
@@ -222,6 +222,7 @@ export interface SubscriptionPlan {
   subtitle: string;
   monthlyPrice: number;
   maxProducts: number;
+  featuredHoursMonthly?: number;
   features: string[];
 }
 
@@ -235,6 +236,7 @@ export interface PaymentRecord {
   status: 'pending' | 'processing' | 'paid' | 'failed' | 'cancelled' | 'expired' | 'refunded';
   externalPaymentId?: string;
   activated?: boolean;
+  planId?: PlanTier;
   date: string;
 }
 

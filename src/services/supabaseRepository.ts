@@ -2,6 +2,7 @@ import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabaseClient';
 import type {
   Category,
   Order,
+  PaymentRecord,
   PlatformSettings,
   Product,
   Store,
@@ -16,6 +17,7 @@ export interface SupabaseBootstrapPayload {
   plans: SubscriptionPlan[];
   platformSettings: PlatformSettings | null;
   applications: StoreApplication[];
+  payments: PaymentRecord[];
 }
 
 /**
@@ -27,13 +29,14 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
   if (!isSupabaseConfigured || !client) return null;
 
   try {
-    const [catRes, storeRes, prodRes, planRes, settingsRes, appRes] = await Promise.all([
+    const [catRes, storeRes, prodRes, planRes, settingsRes, appRes, payRes] = await Promise.all([
       client.from('categories').select('*').order('sort_order', { ascending: true }),
       client.from('stores').select('*').order('created_at', { ascending: false }),
       client.from('products').select('*').eq('archived', false).order('created_at', { ascending: false }),
       client.from('subscription_plans').select('*'),
       client.from('platform_settings').select('*').eq('id', 1).maybeSingle(),
       client.from('store_applications').select('*').order('submitted_at', { ascending: false }).limit(100),
+      client.from('payments').select('*').order('created_at', { ascending: false }).limit(100),
     ]);
 
     if (catRes.error || storeRes.error || prodRes.error) {
@@ -106,6 +109,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       subtitle: String(row.subtitle || ''),
       monthlyPrice: Number(row.monthly_price || 0),
       maxProducts: Number(row.max_products || 15),
+      featuredHoursMonthly: Number(row.featured_hours_monthly || 0),
       features: Array.isArray(row.features) ? row.features.map(String) : [],
     }));
 
@@ -140,7 +144,21 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       submittedAt: String(row.submitted_at || ''),
     }));
 
-    return { categories, stores, products, plans, platformSettings, applications };
+    const payments: PaymentRecord[] = (payRes.data || []).map((row) => ({
+      id: String(row.id),
+      storeId: String(row.store_id),
+      storeName: String(row.store_name || ''),
+      type: row.type === 'subscription' ? 'subscription' : 'service',
+      description: String(row.description || ''),
+      amount: Number(row.amount || 0),
+      status: row.status,
+      externalPaymentId: row.external_payment_id ? String(row.external_payment_id) : undefined,
+      activated: Boolean(row.activated_at),
+      planId: row.plan_id || undefined,
+      date: String(row.created_at || '').slice(0, 10),
+    }));
+
+    return { categories, stores, products, plans, platformSettings, applications, payments };
   } catch {
     return null;
   }

@@ -70,8 +70,9 @@ export function hasValidImageSignature(bytes: Uint8Array, mime: string) {
 }
 
 export const PLATFORM_PRICES: Record<string, number> = {
-  pro: 19,
-  business: 39,
+  pro: 15,
+  business: 25,
+  ultra: 100,
   product_promotion_3d: 5,
   product_promotion_7d: 10,
   store_feature_7d: 10,

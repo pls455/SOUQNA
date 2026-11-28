@@ -10,7 +10,7 @@ export const onRequestPost = async (ctx: PagesContext) => {
   if (!body.storeId?.trim()) return json({ ok: false, error: 'معرف المتجر مطلوب.' }, 400);
   const priceKey = body.service === 'subscription' ? body.planId : body.serviceId;
   const amount = priceKey ? PLATFORM_PRICES[priceKey] : undefined;
-  if (!amount || (body.service === 'subscription' && body.planId !== 'pro' && body.planId !== 'business')) {
+  if (!amount || (body.service === 'subscription' && body.planId !== 'pro' && body.planId !== 'business' && body.planId !== 'ultra')) {
     return json({ ok: false, error: 'الخدمة أو الخطة غير مؤهلة للدفع.' }, 400);
   }
   const idempotencyKey = ctx.request.headers.get('Idempotency-Key')?.trim();

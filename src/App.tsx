@@ -101,8 +101,8 @@ function WorkspaceShell() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F4EE] text-[#252A28]">
-      {/* Full-Screen Brand Green Transition Curtain (#153D35) */}
-      <GlobalGreenCurtain transitionKey={transitionKey} />
+      {/* Brand curtain only on major portal transitions (storefront/merchant/admin) */}
+      <GlobalGreenCurtain transitionKey={workspace} />
 
       {/* Production Top Bar */}
       <header className="sticky top-0 z-40 h-16 bg-white/95 backdrop-blur-md border-b border-[#E4E7E2]">

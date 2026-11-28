@@ -288,21 +288,27 @@ export function MerchantApp() {
       }
       setAppError(null);
       setAppRegisterLoading(true);
-      // Create the merchant account first so the password works immediately,
-      // then attach the application to that account.
-      const signUp = await signUpSupabaseEmail({
-        email: appEmail.trim(),
-        password: appPassword,
-        fullName: appOwnerName.trim(),
-        role: 'merchant',
-        region: appRegion,
-        phone: appPhone.trim(),
-      });
-      setAppRegisterLoading(false);
-      if (!signUp.user) {
-        setAppError(signUp.error || 'تعذر إنشاء الحساب. تحقق من البريد أو جرّب لاحقاً.');
-        return;
+      // Reuse the live session when the visitor is already signed in;
+      // otherwise create the merchant account first so the password works
+      // immediately, then attach the application to that account.
+      let applicantUserId: string | null = authProfile?.id ?? null;
+      if (!applicantUserId) {
+        const signUp = await signUpSupabaseEmail({
+          email: appEmail.trim(),
+          password: appPassword,
+          fullName: appOwnerName.trim(),
+          role: 'merchant',
+          region: appRegion,
+          phone: appPhone.trim(),
+        });
+        if (!signUp.user) {
+          setAppRegisterLoading(false);
+          setAppError(signUp.error || 'تعذر إنشاء الحساب. تحقق من البريد أو جرّب لاحقاً.');
+          return;
+        }
+        applicantUserId = signUp.user.id;
       }
+      setAppRegisterLoading(false);
       const created = submitStoreApplication({
         storeName: appStoreName.trim(),
         username: usernameValidation.normalized,
@@ -317,7 +323,7 @@ export function MerchantApp() {
         logoUrl: appLogoPreview || undefined,
         coverUrl: appCoverPreview || undefined,
         proofSummary: 'مستند إثبات النشاط التجاري المرفوع من التاجر.',
-      }, signUp.user.id);
+      }, applicantUserId);
       setLatestSubmittedAppId(created.id);
       setMerchantScreen('review-status');
     };
@@ -1795,12 +1801,26 @@ export function MerchantApp() {
   const renderScreen = () => {
     if (!merchantAuthorized && merchantScreen !== 'auth' && merchantScreen !== 'payment-return') return renderAuth();
     if (merchantAuthorized && merchantScreen !== 'payment-return' && !currentStore) {
+      // A signed-in merchant with no store yet: show their application's
+      // review status when one exists, otherwise a way to apply - never a
+      // dead end, and never to a signed-out visitor (they get renderAuth).
+      const myApplication =
+        applications.find((a) => a.applicantId && a.applicantId === authProfile?.id) ||
+        applications.find(
+          (a) => a.email && authProfile?.email && a.email.toLowerCase() === authProfile.email.toLowerCase()
+        );
+      if (myApplication && (myApplication.status === 'pending' || myApplication.status === 'needs_info')) {
+        return renderReviewStatus();
+      }
       return (
-        <div className="p-4 pb-24">
+        <div className="p-4 pb-24 flex-1 flex flex-col items-center justify-center gap-4">
           <EmptyState
             title="لا يوجد متجر مرتبط بحسابك بعد"
-            description="عند اعتماد طلب إنشاء المتجر من الإدارة سيظهر متجرك هنا."
+            description="قدّم طلب إنشاء متجرك وسيراجعه فريق الإدارة، وبعد الاعتماد سيظهر متجرك هنا."
           />
+          <Button variant="primary" onClick={() => setMerchantScreen('auth')}>
+            تقديم طلب إنشاء متجر
+          </Button>
         </div>
       );
     }
@@ -1831,7 +1851,7 @@ export function MerchantApp() {
   };
 
   return (
-    <div className="min-h-full flex flex-col justify-between bg-[#F6F4EE] max-w-5xl mx-auto w-full">
+    <div className="min-h-[100dvh] flex flex-col justify-between bg-[#F6F4EE] max-w-5xl mx-auto w-full">
       {isOffline && (
         <div className="p-3 pb-0">
           <OfflineBanner onReconnect={() => window.location.reload()} />

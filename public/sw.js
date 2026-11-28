@@ -1,6 +1,6 @@
 /* SOUQNA service worker: app-shell cache + offline fallback.
    API calls and Supabase traffic always go to the network. */
-const VERSION = 'souqna-v1';
+const VERSION = 'souqna-v2';
 const SHELL = ['/', '/index.html', '/offline.html', '/manifest.webmanifest', '/pwa/icon-192.png', '/pwa/icon-512.png', '/pwa/favicon-64.png'];
 
 self.addEventListener('install', (event) => {
@@ -18,6 +18,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET') return;
+  // Only handle same-origin requests; cross-origin traffic (R2 media,
+  // fonts, push services) goes straight to the network.
+  if (url.origin !== self.location.origin) return;
   // Never cache API, auth, or realtime traffic.
   if (url.pathname.startsWith('/api/') || url.hostname.includes('supabase') || url.hostname.includes('payunit')) return;
 

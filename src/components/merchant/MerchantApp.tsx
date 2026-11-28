@@ -59,8 +59,6 @@ export function MerchantApp() {
     setMerchantScreen,
     isOffline,
     integrationsStatus,
-    activeMerchantStoreId,
-    setActiveMerchantStoreId,
     stores,
     categories,
     products,
@@ -89,12 +87,12 @@ export function MerchantApp() {
     authProfile,
   } = useMarketplace();
 
-  // Bind the portal to the merchant's own store (from Supabase owner_id),
-  // falling back to the selected store, then to the first store for demo data.
+  // Bind the portal strictly to the merchant's own store (Supabase owner_id).
+  // No store switcher: a merchant only ever sees their own store. Other
+  // stores' sensitive data is also blocked server-side by RLS, so nothing
+  // leaks even if this UI is bypassed.
   const currentStore =
-    (authProfile && stores.find((s) => s.ownerId && s.ownerId === authProfile.id)) ||
-    stores.find((s) => s.id === activeMerchantStoreId) ||
-    stores[0];
+    (authProfile && stores.find((s) => s.ownerId && s.ownerId === authProfile.id)) || undefined;
   const storeProducts = useMemo(
     () => products.filter((p) => p.storeId === currentStore?.id),
     [products, currentStore?.id]
@@ -755,6 +753,7 @@ export function MerchantApp() {
 
   // 3. MERCHANT DASHBOARD
   const renderDashboard = () => {
+    if (!currentStore) return null;
     const activeProducts = storeProducts.filter((p) => !p.archived && p.available);
     const totalSales = storeOrders
       .filter((o) => o.status !== 'rejected' && o.status !== 'cancelled')
@@ -775,17 +774,6 @@ export function MerchantApp() {
             <VerifiedBadge verified={currentStore.verified} />
           </div>
 
-          <SelectInput
-            label="تبديل المتجر للمعاينة"
-            value={currentStore.id}
-            onChange={(e) => setActiveMerchantStoreId(e.target.value)}
-          >
-            {stores.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </SelectInput>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -911,6 +899,7 @@ export function MerchantApp() {
 
   // 4. PRODUCTS MANAGEMENT
   const renderProducts = () => {
+    if (!currentStore) return null;
     const canAdd = canAddProductForPlan(currentStore.plan, storeProducts.length);
     const remaining = getPlanRemainingProducts(currentStore.plan, storeProducts.length);
     const filtered = storeProducts.filter((p) => {
@@ -1223,6 +1212,7 @@ export function MerchantApp() {
 
   // 6. ANALYTICS (Recharts Interactive Weekly & Monthly Charts)
   const renderAnalytics = () => {
+    if (!currentStore) return null;
     const totalProdViews = storeProducts.reduce((s, p) => s + p.views, 0);
     const analyticsData = buildStoreAnalyticsSeries({
       orders: storeOrders,
@@ -1306,6 +1296,7 @@ export function MerchantApp() {
 
   // 7. SUBSCRIPTIONS & PROMOTIONS
   const renderSubscriptions = () => {
+    if (!currentStore) return null;
     const storePayments = payments.filter((p) => p.storeId === currentStore.id);
     const currentPlanFeaturedQuota =
       plans.find((p) => p.id === currentStore.plan)?.featuredHoursMonthly ?? 0;
@@ -1570,6 +1561,7 @@ export function MerchantApp() {
 
   // 8. STAFF MANAGEMENT (BUSINESS PLAN)
   const renderStaff = () => {
+    if (!currentStore) return null;
     const allowsStaff = PLAN_LIMITS[currentStore.plan].allowsStaff;
     const storeStaff = staff.filter((s) => s.storeId === currentStore.id);
 
@@ -1753,6 +1745,7 @@ export function MerchantApp() {
 
   // 9. STORE SETTINGS
   const renderSettings = () => {
+    if (!currentStore) return null;
     const checkUsername = validateStoreUsername(settingsUsername, stores, currentStore.id);
 
     return (

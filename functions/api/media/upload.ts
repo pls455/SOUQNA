@@ -1,8 +1,11 @@
-import { allowedFolder, allowedImageType, extensionForType, hasValidImageSignature, json, PagesContext, randomId, verifySupabaseBearer } from '../../_shared';
+import { allowedFolder, allowedImageType, checkRateLimit, extensionForType, hasValidImageSignature, json, PagesContext, randomId, verifySupabaseBearer } from '../../_shared';
 
 export const onRequestPost = async (ctx: PagesContext) => {
   const auth = await verifySupabaseBearer(ctx);
   if (!auth.ok) return json({ ok: false, error: 'يجب تسجيل الدخول لرفع الصور.' }, 401);
+  if (!(await checkRateLimit(ctx, `media:${auth.userId}`, 30, 60))) {
+    return json({ ok: false, error: 'محاولات رفع كثيرة. انتظر دقيقة ثم أعد المحاولة.' }, 429);
+  }
   if (!ctx.env.MEDIA_BUCKET || !ctx.env.R2_PUBLIC_URL) {
     return json({ ok: false, configured: false, message: 'Cloudflare R2 غير مهيأ بعد — يتم استخدام المعاينة المحلية مؤقتاً.' });
   }

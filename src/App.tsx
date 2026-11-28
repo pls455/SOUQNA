@@ -21,6 +21,8 @@ import {
   SmoothMenuOverlay,
 } from './components/ui/MotionPrimitives';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { InstallPrompt } from './components/ui/InstallPrompt';
+import { NotificationBell } from './components/ui/NotificationBell';
 import { MarketplaceProvider, useMarketplace } from './store/MarketplaceContext';
 import type { BuyerScreenId, WorkspaceId } from './types/marketplace';
 
@@ -54,6 +56,7 @@ function WorkspaceShell() {
     setAdminScreen,
     cartsByStore,
     toast,
+    authProfile,
   } = useMarketplace();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -150,6 +153,7 @@ function WorkspaceShell() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <NotificationBell userId={authProfile?.id ?? null} />
             {workspace === 'buyer' && (
               <div className="flex items-center gap-1.5">
                 <button
@@ -335,6 +339,7 @@ function WorkspaceShell() {
           </motion.div>
         )}
       </AnimatePresence>
+      <InstallPrompt />
     </div>
   );
 }

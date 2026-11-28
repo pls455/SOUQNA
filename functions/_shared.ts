@@ -116,3 +116,17 @@ export async function supabaseRest(
     return null;
   }
 }
+
+/**
+ * Fixed-window rate limit backed by the rate_limits table (SECURITY DEFINER
+ * RPC, so RLS does not apply). Fails open when Supabase is unreachable so a
+ * limiter outage never takes down checkout or uploads.
+ */
+export async function checkRateLimit(ctx: PagesContext, key: string, limit: number, windowSeconds: number): Promise<boolean> {
+  const res = await supabaseRest(ctx, 'rpc/check_rate_limit', {
+    method: 'POST',
+    body: { p_key: key, p_limit: limit, p_window_seconds: windowSeconds },
+  }).catch(() => null);
+  if (!res || !res.ok) return true;
+  return res.data !== false;
+}

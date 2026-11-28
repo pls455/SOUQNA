@@ -1,4 +1,4 @@
-import { appBaseUrl, envFlag, json, PagesContext, PLATFORM_PRICES, supabaseRest, verifySupabaseBearer } from '../../_shared';
+import { appBaseUrl, checkRateLimit, envFlag, json, PagesContext, PLATFORM_PRICES, supabaseRest, verifySupabaseBearer } from '../../_shared';
 
 type InviteValidation = {
   valid?: boolean;
@@ -28,6 +28,9 @@ export const onRequestPost = async (ctx: PagesContext) => {
   if (!apiKey) return json({ ok: false, error: 'مفتاح Karam Pay غير مضبوط على الخادم.' }, 503);
   const auth = await verifySupabaseBearer(ctx);
   if (!auth.ok) return json({ ok: false, error: 'يجب تسجيل الدخول بحساب التاجر لبدء الدفع.' }, 401);
+  if (!(await checkRateLimit(ctx, `pay:${auth.userId}`, 10, 60))) {
+    return json({ ok: false, error: 'محاولات كثيرة. انتظر دقيقة ثم أعد المحاولة.' }, 429);
+  }
   const body = await ctx.request.json().catch(() => ({})) as {
     storeId?: string; service?: string; planId?: string; serviceId?: string; inviteCode?: string;
   };

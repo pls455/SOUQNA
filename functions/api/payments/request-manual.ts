@@ -1,4 +1,4 @@
-import { envFlag, json, PagesContext, PLATFORM_PRICES, supabaseRest, verifySupabaseBearer } from '../../_shared';
+import { checkRateLimit, envFlag, json, PagesContext, PLATFORM_PRICES, supabaseRest, verifySupabaseBearer } from '../../_shared';
 
 type InviteValidation = {
   valid?: boolean;
@@ -21,6 +21,9 @@ type InviteValidation = {
 export const onRequestPost = async (ctx: PagesContext) => {
   const auth = await verifySupabaseBearer(ctx);
   if (!auth.ok) return json({ ok: false, error: 'يجب تسجيل الدخول بحساب التاجر لبدء الطلب.' }, 401);
+  if (!(await checkRateLimit(ctx, `payman:${auth.userId}`, 5, 60))) {
+    return json({ ok: false, error: 'محاولات كثيرة. انتظر دقيقة ثم أعد المحاولة.' }, 429);
+  }
   const body = await ctx.request.json().catch(() => ({})) as { storeId?: string; planId?: string; inviteCode?: string };
   if (!body.storeId?.trim()) return json({ ok: false, error: 'معرف المتجر مطلوب.' }, 400);
   const planId = body.planId?.trim() || '';

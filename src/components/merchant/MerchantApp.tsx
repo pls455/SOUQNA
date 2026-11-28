@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -50,7 +50,8 @@ import {
 } from '../ui/DesignSystemKit';
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
-import { getSupabaseProfile, inviteTeamMember, signInSupabaseEmail } from '../../lib/supabaseClient';
+import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
+import { createPlatformPayment, getPlatformPaymentStatus, isKaramPayEnabled } from '../../services/paymentService';
 
 export function MerchantApp() {
   const {
@@ -58,8 +59,6 @@ export function MerchantApp() {
     setMerchantScreen,
     isOffline,
     integrationsStatus,
-    activeMerchantStoreId,
-    setActiveMerchantStoreId,
     stores,
     categories,
     products,
@@ -77,6 +76,8 @@ export function MerchantApp() {
     updateOrderStatus,
     updateOrderInternalNote,
     upgradeStorePlan,
+    requestPlanUpgrade,
+    platformSettings,
     addStaffMember,
     toggleStaffActive,
     updateStoreSettings,
@@ -86,8 +87,12 @@ export function MerchantApp() {
     authProfile,
   } = useMarketplace();
 
+  // Bind the portal strictly to the merchant's own store (Supabase owner_id).
+  // No store switcher: a merchant only ever sees their own store. Other
+  // stores' sensitive data is also blocked server-side by RLS, so nothing
+  // leaks even if this UI is bypassed.
   const currentStore =
-    stores.find((s) => s.id === activeMerchantStoreId) || stores[0];
+    (authProfile && stores.find((s) => s.ownerId && s.ownerId === authProfile.id)) || undefined;
   const storeProducts = useMemo(
     () => products.filter((p) => p.storeId === currentStore?.id),
     [products, currentStore?.id]
@@ -114,13 +119,17 @@ export function MerchantApp() {
   const [appPhone, setAppPhone] = useState('');
   const [appRegion, setAppRegion] = useState<GazaRegion>('مدينة غزة');
   const [appDescription, setAppDescription] = useState('');
-  const [appProofName, setAppProofName] = useState('project_proof_document.pdf');
+  const [appProofName, setAppProofName] = useState('');
+  const [appProofUrl, setAppProofUrl] = useState('');
+  const [appPassword, setAppPassword] = useState('');
+  const [appPasswordConfirm, setAppPasswordConfirm] = useState('');
+  const [appRegisterLoading, setAppRegisterLoading] = useState(false);
   const [appLogoUploaded, setAppLogoUploaded] = useState(true);
   const [appCoverUploaded, setAppCoverUploaded] = useState(true);
   const [appLogoPreview, setAppLogoPreview] = useState<string>('');
   const [appCoverPreview, setAppCoverPreview] = useState<string>('');
   const [appError, setAppError] = useState<string | null>(null);
-  const [latestSubmittedAppId, setLatestSubmittedAppId] = useState<string>('app-1');
+  const [latestSubmittedAppId, setLatestSubmittedAppId] = useState<string>('');
   const [uploadingImage, setUploadingImage] = useState(false);
 
   const handleImageFileSelect = async (
@@ -159,7 +168,8 @@ export function MerchantApp() {
     sizes: 'قياسي, كبير',
     colors: 'أخضر, عاجي',
     description: '',
-    image: '',
+    images: [] as string[],
+    imageUrl: '',
   });
   const [confirmDeleteProd, setConfirmDeleteProd] = useState<Product | null>(null);
 
@@ -199,9 +209,72 @@ export function MerchantApp() {
     [appUsername, stores]
   );
 
+  // Live availability check against Supabase (stores + pending applications)
+  const [usernameRemoteStatus, setUsernameRemoteStatus] = useState<
+    'idle' | 'checking' | 'taken' | 'available'
+  >('idle');
+
+  useEffect(() => {
+    if (!usernameValidation.valid) {
+      setUsernameRemoteStatus('idle');
+      return;
+    }
+    setUsernameRemoteStatus('checking');
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const result = await checkUsernameAvailable(usernameValidation.normalized);
+      if (cancelled) return;
+      setUsernameRemoteStatus(result === false ? 'taken' : result === true ? 'available' : 'idle');
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [appUsername, usernameValidation.valid, usernameValidation.normalized]);
+
+  // Plan payment panel state (WhatsApp manual flow; Karam Pay when enabled)
+  const [payingPlanId, setPayingPlanId] = useState<PlanTier | null>(null);
+  const [payRequestLoading, setPayRequestLoading] = useState(false);
+  const [payRequest, setPayRequest] = useState<{ paymentId: string; amount: number; planName: string } | null>(null);
+  const [karamPayReady, setKaramPayReady] = useState(false);
+  const [karamPayLoading, setKaramPayLoading] = useState(false);
+  // Stable key per payment-modal session: retries inside the same modal reuse
+  // it, so the server returns the existing invoice instead of duplicating it.
+  const karamPayIdemKey = useMemo(
+    () => (payingPlanId && currentStore ? crypto.randomUUID() : ''),
+    [payingPlanId, currentStore?.id]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void isKaramPayEnabled().then((enabled) => {
+      if (!cancelled) setKaramPayReady(enabled);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [storeInviteCode, setStoreInviteCode] = useState<string | null>(null);
+
+  // Founding stores (first 10 registered) each have exactly one invite code to give away.
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client || !currentStore?.id) return;
+    let cancelled = false;
+    client
+      .rpc('get_store_invite_code', { p_store_id: currentStore.id })
+      .then(({ data, error }) => {
+        if (!cancelled && !error && typeof data === 'string' && data) setStoreInviteCode(data);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentStore?.id]);
+
   // 1. AUTH & ONBOARDING
   const renderAuth = () => {
-    const handleRegisterSubmit = (e: React.FormEvent) => {
+    const handleRegisterSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!appStoreName.trim() || !appOwnerName.trim() || !appEmail.trim() || !appPhone.trim()) {
         setAppError('يرجى تعبئة اسم المتجر واسم المالك والبريد ورقم التواصل.');
@@ -211,7 +284,47 @@ export function MerchantApp() {
         setAppError(usernameValidation.error || 'اسم المستخدم غير صالح.');
         return;
       }
+      if (usernameRemoteStatus === 'checking') {
+        setAppError('جارٍ التحقق من توفر اسم المستخدم، انتظر لحظة.');
+        return;
+      }
+      const remoteAvailability = await checkUsernameAvailable(usernameValidation.normalized);
+      if (remoteAvailability === false) {
+        setUsernameRemoteStatus('taken');
+        setAppError('اسم المستخدم مستخدم بالفعل، جرّب اسماً آخر.');
+        return;
+      }
+      if (appPassword.length < 6) {
+        setAppError('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+        return;
+      }
+      if (appPassword !== appPasswordConfirm) {
+        setAppError('كلمتا المرور غير متطابقتين.');
+        return;
+      }
       setAppError(null);
+      setAppRegisterLoading(true);
+      // Reuse the live session when the visitor is already signed in;
+      // otherwise create the merchant account first so the password works
+      // immediately, then attach the application to that account.
+      let applicantUserId: string | null = authProfile?.id ?? null;
+      if (!applicantUserId) {
+        const signUp = await signUpSupabaseEmail({
+          email: appEmail.trim(),
+          password: appPassword,
+          fullName: appOwnerName.trim(),
+          role: 'merchant',
+          region: appRegion,
+          phone: appPhone.trim(),
+        });
+        if (!signUp.user) {
+          setAppRegisterLoading(false);
+          setAppError(signUp.error || 'تعذر إنشاء الحساب. تحقق من البريد أو جرّب لاحقاً.');
+          return;
+        }
+        applicantUserId = signUp.user.id;
+      }
+      setAppRegisterLoading(false);
       const created = submitStoreApplication({
         storeName: appStoreName.trim(),
         username: usernameValidation.normalized,
@@ -221,9 +334,12 @@ export function MerchantApp() {
         whatsapp: appPhone.trim().startsWith('970') ? appPhone.trim() : `970${appPhone.trim().replace(/^0/, '')}`,
         region: appRegion,
         description: appDescription.trim() || 'متجر محلي مسجل عبر تطبيق التاجر.',
-        proofDocumentName: appProofName,
+        proofDocumentName: appProofName || 'بدون مستند مرفق',
+        proofDocumentUrl: appProofUrl || undefined,
+        logoUrl: appLogoPreview || undefined,
+        coverUrl: appCoverPreview || undefined,
         proofSummary: 'مستند إثبات النشاط التجاري المرفوع من التاجر.',
-      });
+      }, applicantUserId);
       setLatestSubmittedAppId(created.id);
       setMerchantScreen('review-status');
     };
@@ -346,14 +462,27 @@ export function MerchantApp() {
                 value={appUsername}
                 onChange={(e) => setAppUsername(e.target.value)}
                 placeholder="gaza_crafts.01"
-                error={appUsername ? (usernameValidation.valid ? undefined : usernameValidation.error) : undefined}
+                error={
+                  appUsername
+                    ? !usernameValidation.valid
+                      ? usernameValidation.error
+                      : usernameRemoteStatus === 'taken'
+                        ? 'اسم المستخدم مستخدم بالفعل، جرّب اسماً آخر.'
+                        : undefined
+                    : undefined
+                }
               />
               <div className="text-[11px] text-[#78827D] space-y-0.5 bg-[#F6F4EE] p-2.5 rounded-xl">
                 <div>قواعد اسم المستخدم:</div>
                 <div>· يبدأ بحرف إنجليزي، 3 أحرف على الأقل</div>
                 <div>· يسمح بالإنجليزية والأرقام والنقطة (.) والشرطة السفلية (_)</div>
                 <div>· لا يتكرر بين المتاجر (غير حساس لحالة الأحرف)</div>
-                {appUsername && usernameValidation.valid && (
+                {appUsername && usernameValidation.valid && usernameRemoteStatus === 'checking' && (
+                  <div className="text-[#78827D] font-bold pt-1">
+                    جارٍ التحقق من توفر الاسم...
+                  </div>
+                )}
+                {appUsername && usernameValidation.valid && usernameRemoteStatus === 'available' && (
                   <div className="text-[#2F7D58] font-bold pt-1">
                     الاسم متاح وصالح: @{usernameValidation.normalized}
                   </div>
@@ -457,24 +586,45 @@ export function MerchantApp() {
               />
               <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] text-[11px] font-bold text-[#153D35] cursor-pointer hover:bg-[#E6EFEA]">
                 <Upload className="w-3.5 h-3.5" />
-                <span>إرفاق ملف إثبات من الجهاز (صورة أو PDF)</span>
+                <span>{appProofUrl ? 'تم رفع المستند — تغيير' : 'إرفاق ملف إثبات من الجهاز (صورة)'}</span>
                 <input
                   type="file"
-                  accept="image/*,.pdf"
+                  accept="image/*"
                   className="hidden"
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      setAppProofName(file.name);
-                      showToast(`تم إرفاق المستند: ${file.name}`, 'info');
-                    }
+                    void handleImageFileSelect(e.target.files?.[0], 'proofs', (url, fileName) => {
+                      setAppProofUrl(url);
+                      setAppProofName(fileName);
+                      showToast(`تم إرفاق المستند: ${fileName}`, 'info');
+                    });
                   }}
                 />
               </label>
+              {appProofUrl && (
+                <a href={appProofUrl} target="_blank" rel="noreferrer" className="block text-[11px] font-bold text-[#2F7D58] underline">
+                  معاينة المستند المرفوع
+                </a>
+              )}
             </div>
 
-            <Button type="submit" variant="primary" className="w-full">
-              إرسال الطلب للمراجعة الإدارية
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <TextInput
+                label="كلمة المرور لحساب التاجر"
+                type="password"
+                value={appPassword}
+                onChange={(e) => setAppPassword(e.target.value)}
+                hint="6 أحرف على الأقل"
+              />
+              <TextInput
+                label="تأكيد كلمة المرور"
+                type="password"
+                value={appPasswordConfirm}
+                onChange={(e) => setAppPasswordConfirm(e.target.value)}
+              />
+            </div>
+
+            <Button type="submit" variant="primary" className="w-full" disabled={appRegisterLoading || uploadingImage}>
+              {appRegisterLoading ? 'جارٍ إنشاء الحساب وإرسال الطلب...' : 'إرسال الطلب للمراجعة الإدارية'}
             </Button>
           </form>
         )}
@@ -486,6 +636,13 @@ export function MerchantApp() {
   const renderReviewStatus = () => {
     const selectedApp =
       applications.find((a) => a.id === latestSubmittedAppId) || applications[0];
+    if (!selectedApp) {
+      return (
+        <div className="p-4 pb-24">
+          <EmptyState title="لا يوجد طلب بعد" description="قدّم طلب إنشاء متجر أولاً." />
+        </div>
+      );
+    }
 
     return (
       <div className="p-4 space-y-4 pb-24">
@@ -596,6 +753,7 @@ export function MerchantApp() {
 
   // 3. MERCHANT DASHBOARD
   const renderDashboard = () => {
+    if (!currentStore) return null;
     const activeProducts = storeProducts.filter((p) => !p.archived && p.available);
     const totalSales = storeOrders
       .filter((o) => o.status !== 'rejected' && o.status !== 'cancelled')
@@ -616,17 +774,6 @@ export function MerchantApp() {
             <VerifiedBadge verified={currentStore.verified} />
           </div>
 
-          <SelectInput
-            label="تبديل المتجر للمعاينة"
-            value={currentStore.id}
-            onChange={(e) => setActiveMerchantStoreId(e.target.value)}
-          >
-            {stores.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </SelectInput>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -636,7 +783,7 @@ export function MerchantApp() {
             value={activeProducts.length}
             subtext={`من أصل ${storeProducts.length} منتجات`}
           />
-          <StatCard title="زيارات المتجر" value={currentStore.views} subtext="آخر 30 يوماً" />
+          <StatCard title="زيارات المتجر" value={currentStore.views} subtext="إجمالي مسجل" />
           <StatCard
             title="الطلبات الجديدة"
             value={storeOrders.filter((o) => o.status === 'new').length}
@@ -679,7 +826,8 @@ export function MerchantApp() {
                   sizes: 'قياسي, كبير',
                   colors: 'أخضر, عاجي',
                   description: '',
-                  image: '',
+                  images: [],
+                  imageUrl: '',
                 });
                 setProductModalOpen(true);
               }}
@@ -751,6 +899,7 @@ export function MerchantApp() {
 
   // 4. PRODUCTS MANAGEMENT
   const renderProducts = () => {
+    if (!currentStore) return null;
     const canAdd = canAddProductForPlan(currentStore.plan, storeProducts.length);
     const remaining = getPlanRemainingProducts(currentStore.plan, storeProducts.length);
     const filtered = storeProducts.filter((p) => {
@@ -773,7 +922,8 @@ export function MerchantApp() {
         sizes: p.sizes.join(', '),
         colors: p.colors.join(', '),
         description: p.description,
-        image: p.images[0] || '',
+        images: [...p.images],
+        imageUrl: '',
       });
       setProductModalOpen(true);
     };
@@ -1062,9 +1212,9 @@ export function MerchantApp() {
 
   // 6. ANALYTICS (Recharts Interactive Weekly & Monthly Charts)
   const renderAnalytics = () => {
+    if (!currentStore) return null;
     const totalProdViews = storeProducts.reduce((s, p) => s + p.views, 0);
     const analyticsData = buildStoreAnalyticsSeries({
-      store: currentStore,
       orders: storeOrders,
       products: storeProducts,
       period: comparePeriod,
@@ -1104,7 +1254,7 @@ export function MerchantApp() {
               comparePeriod === 'week' ? 'bg-white text-[#153D35] shadow-2xs' : 'text-[#78827D]'
             }`}
           >
-            المبيعات والزيارات الأسبوعية
+            المبيعات والطلبات الأسبوعية
           </button>
           <button
             type="button"
@@ -1113,16 +1263,11 @@ export function MerchantApp() {
               comparePeriod === 'month' ? 'bg-white text-[#153D35] shadow-2xs' : 'text-[#78827D]'
             }`}
           >
-            المبيعات والزيارات الشهرية
+            المبيعات والطلبات الشهرية
           </button>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <StatCard
-            title="إجمالي الزيارات"
-            value={analyticsData.totalVisits}
-            subtext={comparePeriod === 'week' ? 'خلال آخر 7 أيام' : 'خلال آخر 6 أشهر'}
-          />
           <StatCard
             title="مشاهدات المنتجات"
             value={totalProdViews}
@@ -1130,8 +1275,8 @@ export function MerchantApp() {
           />
           <StatCard
             title="الطلبات المسجلة"
-            value={storeOrders.length}
-            subtext={`معدل التحويل ${analyticsData.conversionRate}%`}
+            value={analyticsData.totalOrders}
+            subtext={comparePeriod === 'week' ? 'آخر 7 أيام من الرسم' : 'آخر 6 أشهر من الرسم'}
           />
           <StatCard
             title="المبيعات المسجلة"
@@ -1151,7 +1296,10 @@ export function MerchantApp() {
 
   // 7. SUBSCRIPTIONS & PROMOTIONS
   const renderSubscriptions = () => {
+    if (!currentStore) return null;
     const storePayments = payments.filter((p) => p.storeId === currentStore.id);
+    const currentPlanFeaturedQuota =
+      plans.find((p) => p.id === currentStore.plan)?.featuredHoursMonthly ?? 0;
 
     return (
       <div className="p-4 space-y-4 pb-24">
@@ -1168,7 +1316,7 @@ export function MerchantApp() {
             من {currentStore.planStartDate} إلى {currentStore.planEndDate}
           </div>
           <div className="text-xs text-white/80 tabular-nums">
-            الحد المسموح: {PLAN_LIMITS[currentStore.plan].maxProducts === 999 ? 'غير محدود' : `${PLAN_LIMITS[currentStore.plan].maxProducts} منتجاً`}
+            الحد المسموح: {PLAN_LIMITS[currentStore.plan].maxProducts >= 1000000 ? 'غير محدود' : `${PLAN_LIMITS[currentStore.plan].maxProducts} منتجاً`}
           </div>
         </div>
 
@@ -1200,20 +1348,158 @@ export function MerchantApp() {
                     </li>
                   ))}
                 </ul>
-                {!isCurrent && (
+                {!isCurrent && pl.id !== 'free' && (
                   <Button
                     variant="secondary"
                     size="sm"
                     className="w-full"
-                    onClick={() => upgradeStorePlan(currentStore.id, pl.id as PlanTier)}
+                    onClick={() => {
+                      setPayingPlanId(pl.id as PlanTier);
+                      setPayRequest(null);
+                    }}
                   >
                     الترقية إلى {pl.name}
+                  </Button>
+                )}
+                {!isCurrent && pl.id === 'free' && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => upgradeStorePlan(currentStore.id, 'free')}
+                  >
+                    التحويل إلى الخطة المجانية
                   </Button>
                 )}
               </div>
             );
           })}
         </div>
+
+        {/* Plan payment panel: WhatsApp manual activation (Karam Pay later) */}
+        {payingPlanId && (
+          <div className="bg-white border border-[#D5A64A]/60 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold text-[#252A28]">
+                دفع اشتراك {plans.find((p) => p.id === payingPlanId)?.name || ''}
+              </h2>
+              <button
+                type="button"
+                onClick={() => { setPayingPlanId(null); setPayRequest(null); }}
+                className="text-[11px] font-bold text-[#78827D] cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+            {!payRequest ? (
+              <>
+                <p className="text-xs text-[#78827D]">
+                  اختر طريقة الدفع. عبر واتساب: ترسل طلبك وتنسّق الدفع مع الإدارة، ثم يتم تفعيل الخطة يدوياً.
+                </p>
+                <TextInput
+                  label="كود الدعوة (اختياري)"
+                  value={inviteCodeInput}
+                  onChange={(e) => setInviteCodeInput(e.target.value)}
+                  placeholder="SOUQNA-XXXX"
+                  dir="ltr"
+                />
+                <Button
+                  variant="primary"
+                  className="w-full"
+                  disabled={payRequestLoading}
+                  onClick={async () => {
+                    setPayRequestLoading(true);
+                    const res = await requestPlanUpgrade(currentStore.id, payingPlanId, inviteCodeInput.trim() || undefined);
+                    setPayRequestLoading(false);
+                    if (res) {
+                      setPayRequest({
+                        paymentId: res.paymentId,
+                        amount: res.amount,
+                        planName: plans.find((p) => p.id === payingPlanId)?.name || '',
+                      });
+                    }
+                  }}
+                >
+                  {payRequestLoading ? 'جارٍ تسجيل الطلب...' : 'الدفع والتفعيل عبر واتساب'}
+                </Button>
+                {karamPayReady ? (
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    disabled={karamPayLoading || payRequestLoading}
+                    onClick={async () => {
+                      setKaramPayLoading(true);
+                      try {
+                        const res = await createPlatformPayment(
+                          {
+                            storeId: currentStore.id,
+                            service: 'subscription',
+                            planId: payingPlanId as 'pro' | 'business' | 'ultra',
+                            ...(inviteCodeInput.trim() ? { inviteCode: inviteCodeInput.trim() } : {}),
+                          },
+                          karamPayIdemKey || undefined
+                        );
+                        if (res.checkoutUrl) window.location.href = res.checkoutUrl;
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'تعذر بدء الدفع عبر Karam Pay', 'danger');
+                      } finally {
+                        setKaramPayLoading(false);
+                      }
+                    }}
+                  >
+                    {karamPayLoading ? 'جارٍ تحويلك لصفحة الدفع...' : 'الدفع الفوري عبر Karam Pay'}
+                  </Button>
+                ) : (
+                  <Button variant="outline" className="w-full" disabled>
+                    الدفع عبر Karam Pay (قريباً)
+                  </Button>
+                )}
+              </>
+            ) : (
+              <div className="space-y-2.5">
+                <StatusBadge tone="info" label="بانتظار تأكيد الدفع والتفعيل من الإدارة" />
+                <p className="text-xs text-[#78827D]">
+                  أرسل رسالة واتساب للإدارة لإتمام الدفع ({payRequest.amount} ₪ شهرياً)، وسيتم تفعيل
+                  الخطة فور تأكيد الاستلام.
+                </p>
+                <a
+                  href={`https://wa.me/${platformSettings.supportWhatsapp}?text=${encodeURIComponent(
+                    `مرحباً، أريد تفعيل اشتراك ${payRequest.planName} لمتجر ${currentStore.name} (@${currentStore.username}) بقيمة ${payRequest.amount} ₪ شهرياً. رقم عملية الدفع: ${payRequest.paymentId}`
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block"
+                >
+                  <Button variant="primary" className="w-full">
+                    فتح واتساب لإتمام الدفع
+                  </Button>
+                </a>
+                <div className="text-[11px] text-[#78827D] tabular-nums" dir="ltr">
+                  {payRequest.paymentId}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Founding-store invite code (first 10 registered stores) */}
+        {storeInviteCode && (
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+            <h2 className="text-sm font-extrabold text-[#252A28]">كود الدعوة الخاص بمتجرك</h2>
+            <p className="text-xs text-[#78827D]">
+              لأن متجرك من أوائل 10 متاجر مسجلة، لديك كود واحد يمنح تاجراً جديداً خصم 15% على
+              Business و10% على Pro لأول شهرين. يُستخدم مرة واحدة فقط.
+            </p>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 text-center font-mono font-bold text-[#153D35] bg-[#F5F7F4] rounded-xl py-2" dir="ltr">
+                {storeInviteCode}
+              </code>
+              <Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(storeInviteCode)}>
+                <Copy className="w-4 h-4" />
+              </Button>
+            </div>
+          </div>
+        )}
 
         {/* Featured Storefront Toggle */}
         <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 flex items-center justify-between gap-3">
@@ -1228,15 +1514,26 @@ export function MerchantApp() {
             <p className="text-[11px] text-[#78827D]">
               يظهر المتجر ضمن قسم "متاجر مميزة" في شاشة المشتري الرئيسية لزيادة الزيارات.
             </p>
+            {currentPlanFeaturedQuota > 0 && (
+              <p className="text-[11px] text-[#78827D] tabular-nums">
+                حصة هذا الشهر: {Math.round((currentStore.featuredHoursUsed || 0) * 10) / 10} من{' '}
+                {currentPlanFeaturedQuota} ساعة مستهلكة
+                {currentStore.featured ? ' (العداد يعمل الآن)' : ''}
+              </p>
+            )}
           </div>
-          <Button
-            size="sm"
-            variant={currentStore.featured ? 'outline' : 'gold'}
-            onClick={() => toggleStoreFeatured(currentStore.id)}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            {currentStore.featured ? 'إلغاء الإبراز' : 'تفعيل الإبراز'}
-          </Button>
+          {currentPlanFeaturedQuota > 0 ? (
+            <Button
+              size="sm"
+              variant={currentStore.featured ? 'outline' : 'gold'}
+              onClick={() => toggleStoreFeatured(currentStore.id)}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {currentStore.featured ? 'إلغاء الإبراز' : 'تفعيل الإبراز'}
+            </Button>
+          ) : (
+            <StatusBadge tone="neutral" label="متاح في Business و Ultra فقط" />
+          )}
         </div>
 
         {/* Payments History */}
@@ -1264,6 +1561,7 @@ export function MerchantApp() {
 
   // 8. STAFF MANAGEMENT (BUSINESS PLAN)
   const renderStaff = () => {
+    if (!currentStore) return null;
     const allowsStaff = PLAN_LIMITS[currentStore.plan].allowsStaff;
     const storeStaff = staff.filter((s) => s.storeId === currentStore.id);
 
@@ -1447,6 +1745,7 @@ export function MerchantApp() {
 
   // 9. STORE SETTINGS
   const renderSettings = () => {
+    if (!currentStore) return null;
     const checkUsername = validateStoreUsername(settingsUsername, stores, currentStore.id);
 
     return (
@@ -1527,6 +1826,12 @@ export function MerchantApp() {
     );
   };
 
+  // Payment return screen: Karam Pay sends the merchant back to
+  // /seller/payment/pending|failed?payment_id=... and this polls the platform API.
+  const renderPaymentReturn = () => {
+    return <PaymentReturnPanel onGoSubscriptions={() => setMerchantScreen('subscriptions')} />;
+  };
+
   const merchantAuthorized = Boolean(
     authProfile &&
       authProfile.status === 'active' &&
@@ -1534,10 +1839,36 @@ export function MerchantApp() {
   );
 
   const renderScreen = () => {
-    if (!merchantAuthorized && merchantScreen !== 'auth') return renderAuth();
+    if (!merchantAuthorized && merchantScreen !== 'auth' && merchantScreen !== 'payment-return') return renderAuth();
+    if (merchantAuthorized && merchantScreen !== 'payment-return' && !currentStore) {
+      // A signed-in merchant with no store yet: show their application's
+      // review status when one exists, otherwise a way to apply - never a
+      // dead end, and never to a signed-out visitor (they get renderAuth).
+      const myApplication =
+        applications.find((a) => a.applicantId && a.applicantId === authProfile?.id) ||
+        applications.find(
+          (a) => a.email && authProfile?.email && a.email.toLowerCase() === authProfile.email.toLowerCase()
+        );
+      if (myApplication && (myApplication.status === 'pending' || myApplication.status === 'needs_info')) {
+        return renderReviewStatus();
+      }
+      return (
+        <div className="p-4 pb-24 flex-1 flex flex-col items-center justify-center gap-4">
+          <EmptyState
+            title="لا يوجد متجر مرتبط بحسابك بعد"
+            description="قدّم طلب إنشاء متجرك وسيراجعه فريق الإدارة، وبعد الاعتماد سيظهر متجرك هنا."
+          />
+          <Button variant="primary" onClick={() => setMerchantScreen('auth')}>
+            تقديم طلب إنشاء متجر
+          </Button>
+        </div>
+      );
+    }
     switch (merchantScreen) {
       case 'auth':
         return renderAuth();
+      case 'payment-return':
+        return renderPaymentReturn();
       case 'review-status':
         return renderReviewStatus();
       case 'dashboard':
@@ -1560,7 +1891,7 @@ export function MerchantApp() {
   };
 
   return (
-    <div className="min-h-full flex flex-col justify-between bg-[#F6F4EE] max-w-5xl mx-auto w-full">
+    <div className="min-h-[100dvh] flex flex-col justify-between bg-[#F6F4EE] max-w-5xl mx-auto w-full">
       {isOffline && (
         <div className="p-3 pb-0">
           <OfflineBanner onReconnect={() => window.location.reload()} />
@@ -1599,6 +1930,9 @@ export function MerchantApp() {
       </div>
 
       {/* Add/Edit Product Modal (available directly from Dashboard & Products without page transition) */}
+      {/* ModalDialog evaluates children eagerly, so the whole modal must stay
+          unmounted until a store exists - otherwise a no-store account crashes. */}
+      {currentStore && (
       <ModalDialog
         open={productModalOpen}
         title={editingProductId ? 'تعديل المنتج' : 'إضافة منتج جديد'}
@@ -1617,7 +1951,7 @@ export function MerchantApp() {
               compareAtPrice: prodForm.compareAtPrice
                 ? Number(prodForm.compareAtPrice)
                 : undefined,
-              images: prodForm.image.trim() ? [prodForm.image.trim()] : [],
+              images: prodForm.images,
               sizes: prodForm.sizes
                 .split(',')
                 .map((s) => s.trim())
@@ -1689,43 +2023,86 @@ export function MerchantApp() {
             onChange={(e) => setProdForm({ ...prodForm, colors: e.target.value })}
           />
           <div className="space-y-2">
-            <TextInput
-              label="رابط صورة المنتج (Cloudflare R2 CDN)"
-              dir="ltr"
-              value={prodForm.image}
-              onChange={(e) => setProdForm({ ...prodForm, image: e.target.value })}
-              placeholder="https://cdn.souqna.ps/products/..."
-              hint={
-                integrationsStatus.cloudflareR2Configured
-                  ? 'متصل بـ Cloudflare R2 — الرفع السحابي مفعل'
-                  : 'أدخل رابط Cloudflare CDN أو ارفع صورة مباشرة من الجهاز'
-              }
-            />
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl overflow-hidden border border-[#E4E7E2] shrink-0">
-                <ImageWithFallback
-                  src={prodForm.image}
-                  alt="معاينة صورة المنتج"
-                  className="w-full h-full object-cover"
-                  fallbackTitle="صورة"
-                />
-              </div>
-              <label className="flex-1 px-3 py-2 rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] text-xs font-bold text-[#153D35] flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#E6EFEA]">
-                <Upload className="w-3.5 h-3.5" />
-                <span>{uploadingImage ? 'جاري الرفع...' : 'رفع صورة إلى Cloudflare R2'}</span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/avif"
-                  disabled={uploadingImage}
-                  className="hidden"
-                  onChange={(e) =>
-                    void handleImageFileSelect(e.target.files?.[0], 'products', (url) => {
-                      setProdForm((prev) => ({ ...prev, image: url }));
-                    })
-                  }
-                />
-              </label>
+            <div className="text-xs font-bold text-[#252A28]">
+              صور المنتج ({prodForm.images.length}/{PLAN_LIMITS[currentStore.plan].maxImagesPerProduct} حسب باقتك)
             </div>
+            {prodForm.images.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {prodForm.images.map((url, idx) => (
+                  <div key={url + idx} className="relative w-14 h-14 rounded-xl overflow-hidden border border-[#E4E7E2]">
+                    <ImageWithFallback
+                      src={url}
+                      alt={`صورة المنتج ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                      fallbackTitle="صورة"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProdForm((prev) => ({ ...prev, images: prev.images.filter((_, i) => i !== idx) }))
+                      }
+                      className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-black/60 text-white text-[10px] leading-none cursor-pointer"
+                      aria-label="إزالة الصورة"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {prodForm.images.length < PLAN_LIMITS[currentStore.plan].maxImagesPerProduct ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1">
+                    <TextInput
+                      label="رابط صورة (Cloudflare R2 CDN)"
+                      dir="ltr"
+                      value={prodForm.imageUrl}
+                      onChange={(e) => setProdForm({ ...prodForm, imageUrl: e.target.value })}
+                      placeholder="https://cdn.souqna.ps/products/..."
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!prodForm.imageUrl.trim()}
+                    onClick={() =>
+                      setProdForm((prev) => ({
+                        ...prev,
+                        images: [...prev.images, prev.imageUrl.trim()],
+                        imageUrl: '',
+                      }))
+                    }
+                  >
+                    إضافة
+                  </Button>
+                </div>
+                <label className="px-3 py-2 rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] text-xs font-bold text-[#153D35] flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#E6EFEA]">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingImage ? 'جاري الرفع...' : 'رفع صورة من الجهاز إلى Cloudflare R2'}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif"
+                    disabled={uploadingImage}
+                    className="hidden"
+                    onChange={(e) =>
+                      void handleImageFileSelect(e.target.files?.[0], 'products', (url) => {
+                        setProdForm((prev) =>
+                          prev.images.length < PLAN_LIMITS[currentStore.plan].maxImagesPerProduct
+                            ? { ...prev, images: [...prev.images, url] }
+                            : prev
+                        );
+                      })
+                    }
+                  />
+                </label>
+              </>
+            ) : (
+              <p className="text-[11px] text-[#78827D]">
+                وصلت لحد الصور في باقتك. رقِّ الباقة لإضافة صور أكثر لكل منتج.
+              </p>
+            )}
           </div>
           <TextInput
             label="وصف المنتج"
@@ -1742,6 +2119,7 @@ export function MerchantApp() {
           </div>
         </form>
       </ModalDialog>
+      )}
 
       <nav
         aria-label="تنقل التاجر السفلي"
@@ -1771,6 +2149,87 @@ export function MerchantApp() {
           );
         })}
       </nav>
+    </div>
+  );
+}
+
+function PaymentReturnPanel({ onGoSubscriptions }: { onGoSubscriptions: () => void }) {
+  const [status, setStatus] = useState<'loading' | 'paid' | 'failed' | 'processing' | 'error'>('loading');
+  const [message, setMessage] = useState<string>('');
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paymentId = params.get('payment_id') || '';
+    const cancelled = window.location.pathname.includes('/failed');
+    if (!paymentId) {
+      setStatus('error');
+      setMessage('لم يصل معرف عملية الدفع في الرابط.');
+      return;
+    }
+    let attempts = 0;
+    let timer: number | undefined;
+    const poll = async () => {
+      attempts += 1;
+      try {
+        const result = await getPlatformPaymentStatus(paymentId);
+        if (result.status === 'paid') {
+          setStatus('paid');
+          return;
+        }
+        if (result.status === 'failed' || result.status === 'cancelled' || result.status === 'expired') {
+          setStatus('failed');
+          return;
+        }
+      } catch (err) {
+        if (attempts > 6) {
+          setStatus('error');
+          setMessage(err instanceof Error ? err.message : 'تعذر التحقق من عملية الدفع.');
+          return;
+        }
+      }
+      if (attempts > 20) {
+        setStatus(cancelled ? 'failed' : 'processing');
+        return;
+      }
+      setStatus('processing');
+      timer = window.setTimeout(poll, 3000);
+    };
+    void poll();
+    return () => {
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
+
+  return (
+    <div className="min-h-[480px] flex items-center justify-center p-6">
+      <div className="w-full max-w-md bg-white border border-[#E4E7E2] rounded-2xl p-6 space-y-4 text-center">
+        <StatusBadge
+          tone={status === 'paid' ? 'success' : status === 'failed' || status === 'error' ? 'danger' : 'info'}
+          label={
+            status === 'paid'
+              ? 'تم الدفع بنجاح'
+              : status === 'failed'
+              ? 'فشل الدفع'
+              : status === 'error'
+              ? 'تعذر التحقق'
+              : 'جارٍ التحقق من الدفع'
+          }
+        />
+        <p className="text-xs text-[#78827D] leading-relaxed">
+          {status === 'paid'
+            ? 'وصل تأكيد الدفع. يتم تفعيل الخدمة على متجرك تلقائياً.'
+            : status === 'failed'
+            ? 'لم تكتمل عملية الدفع. يمكنك المحاولة مرة أخرى من صفحة الاشتراكات.'
+            : status === 'error'
+            ? message || 'حدث خطأ غير متوقع أثناء التحقق.'
+            : 'نتحقق من نتيجة الدفع مع بوابة Karam Pay، انتظر لحظات ولا تغلق الصفحة.'}
+        </p>
+        {status !== 'loading' && status !== 'processing' && (
+          <Button variant="primary" className="w-full" onClick={onGoSubscriptions}>
+            العودة إلى الاشتراكات
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

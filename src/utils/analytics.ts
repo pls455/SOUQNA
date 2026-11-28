@@ -1,11 +1,10 @@
-import type { Order, Product, Store } from '../types/marketplace';
+import type { Order, Product } from '../types/marketplace';
 
 export type AnalyticsPeriod = 'week' | 'month';
 
 export interface AnalyticsPoint {
   label: string;
   sales: number;
-  visits: number;
   orders: number;
 }
 
@@ -15,14 +14,24 @@ export interface ProductChartPoint {
   stock: number;
 }
 
-const WEEK_LABELS = ['السبت', 'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
-const WEEK_WEIGHTS = [0.11, 0.13, 0.12, 0.15, 0.16, 0.19, 0.14];
+const DAY_FMT = new Intl.DateTimeFormat('ar', { weekday: 'short' });
+const MONTH_FMT = new Intl.DateTimeFormat('ar', { month: 'long' });
 
-const MONTH_LABELS = ['أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر', 'يناير'];
-const MONTH_WEIGHTS = [0.12, 0.14, 0.17, 0.19, 0.21, 0.17];
+function parseOrderDate(order: Order): Date | null {
+  const d = new Date(order.createdAt);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 
+function isCountable(order: Order): boolean {
+  return order.status !== 'rejected' && order.status !== 'cancelled';
+}
+
+/**
+ * Builds the merchant analytics series from REAL orders only.
+ * No synthetic weights, no floors: an empty bucket is a zero, and a store
+ * with no orders sees an honest empty chart.
+ */
 export function buildStoreAnalyticsSeries(params: {
-  store: Pick<Store, 'views'>;
   orders: Order[];
   products: Product[];
   period: AnalyticsPeriod;
@@ -30,32 +39,41 @@ export function buildStoreAnalyticsSeries(params: {
   series: AnalyticsPoint[];
   productBreakdown: ProductChartPoint[];
   totalSales: number;
-  totalVisits: number;
-  conversionRate: number;
+  totalOrders: number;
+  totalProductViews: number;
 } {
-  const { store, orders, products, period } = params;
-  const totalSales = orders.reduce((sum, o) => sum + o.total, 0);
-  const totalProductViews = products.reduce((sum, p) => sum + p.views, 0);
-  const baseVisits = Math.max(store.views, totalProductViews);
-  const labels = period === 'week' ? WEEK_LABELS : MONTH_LABELS;
-  const weights = period === 'week' ? WEEK_WEIGHTS : MONTH_WEIGHTS;
+  const { orders, products, period } = params;
+  const countable = orders.filter(isCountable);
 
-  const visitScale = period === 'week' ? 0.32 : 1;
-  const salesScale = period === 'week' ? 1 : 3.4;
+  const buckets: { start: Date; end: Date; label: string }[] = [];
+  const now = new Date();
 
-  const series: AnalyticsPoint[] = labels.map((label, idx) => {
-    const w = weights[idx];
-    const visits = Math.max(12, Math.round(baseVisits * visitScale * w));
-    const sales = Math.round(Math.max(totalSales, 120) * salesScale * w);
-    const estOrders = Math.max(
-      idx === labels.length - 1 ? Math.min(orders.length, 3) : 0,
-      Math.round((orders.length || 1) * (period === 'week' ? 1.4 : 4.2) * w)
-    );
+  if (period === 'week') {
+    for (let i = 6; i >= 0; i--) {
+      const start = new Date(now);
+      start.setHours(0, 0, 0, 0);
+      start.setDate(start.getDate() - i);
+      const end = new Date(start);
+      end.setDate(end.getDate() + 1);
+      buckets.push({ start, end, label: DAY_FMT.format(start) });
+    }
+  } else {
+    for (let i = 5; i >= 0; i--) {
+      const start = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const end = new Date(now.getFullYear(), now.getMonth() - i + 1, 1);
+      buckets.push({ start, end, label: MONTH_FMT.format(start) });
+    }
+  }
+
+  const series: AnalyticsPoint[] = buckets.map(({ start, end, label }) => {
+    const inBucket = countable.filter((o) => {
+      const d = parseOrderDate(o);
+      return d !== null && d >= start && d < end;
+    });
     return {
       label,
-      sales,
-      visits,
-      orders: estOrders,
+      sales: inBucket.reduce((s, o) => s + o.total, 0),
+      orders: inBucket.length,
     };
   });
 
@@ -68,16 +86,11 @@ export function buildStoreAnalyticsSeries(params: {
       stock: p.stock,
     }));
 
-  const totalVisits = series.reduce((s, d) => s + d.visits, 0);
-  const totalPeriodOrders = series.reduce((s, d) => s + d.orders, 0);
-  const conversionRate =
-    totalVisits > 0 ? Number(((totalPeriodOrders / totalVisits) * 100).toFixed(1)) : 0;
-
   return {
     series,
     productBreakdown,
-    totalSales,
-    totalVisits,
-    conversionRate,
+    totalSales: countable.reduce((s, o) => s + o.total, 0),
+    totalOrders: countable.length,
+    totalProductViews: products.reduce((s, p) => s + p.views, 0),
   };
 }

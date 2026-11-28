@@ -17,6 +17,7 @@ import {
   Phone,
   Plus,
   Search,
+  Share2,
   ShoppingBag,
   ShoppingCart,
   SlidersHorizontal,
@@ -28,6 +29,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { GAZA_REGIONS } from '../../data/seedData';
+import { signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import type { GazaRegion } from '../../types/marketplace';
 import {
@@ -89,7 +91,8 @@ export function BuyerApp() {
     updateCartQty,
     removeCartItem,
     buyerAccount,
-    toggleBuyerSignIn,
+    authProfile,
+    signOut,
     addBuyerAddress,
     removeBuyerAddress,
     categories,
@@ -100,6 +103,7 @@ export function BuyerApp() {
     updateOrderStatus,
     addProductReview,
     showToast,
+    platformSettings,
   } = useMarketplace();
 
   // Search & Filter states
@@ -124,11 +128,67 @@ export function BuyerApp() {
     return () => window.clearTimeout(t);
   }, [justAddedDetail]);
 
+  // Prefill checkout with the signed-in profile once auth resolves.
+  useEffect(() => {
+    if (authProfile) {
+      setGuestName(authProfile.full_name || '');
+      if (authProfile.phone) setGuestPhone(authProfile.phone);
+    }
+  }, [authProfile]);
+
   // Storefront category filter
   const [storeCatFilter, setStoreCatFilter] = useState<string>('all');
 
   // Checkout states
   const [guestName, setGuestName] = useState(buyerAccount.signedIn ? buyerAccount.name : '');
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authName, setAuthName] = useState('');
+  const [authPhone, setAuthPhone] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  const submitBuyerAuth = async () => {
+    setAuthError('');
+    const email = authEmail.trim();
+    if (!email || !authPassword) {
+      setAuthError('أدخل البريد الإلكتروني وكلمة المرور.');
+      return;
+    }
+    if (authMode === 'signup' && !authName.trim()) {
+      setAuthError('أدخل الاسم الكامل.');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      if (authMode === 'login') {
+        const result = await signInSupabaseEmail(email, authPassword);
+        if (result.error || !result.user) {
+          console.error('buyer login failed:', result.error);
+          setAuthError(`تعذر تسجيل الدخول: ${result.error || 'خطأ غير معروف'}`);
+          return;
+        }
+        showToast('تم تسجيل الدخول بنجاح', 'success');
+      } else {
+        const result = await signUpSupabaseEmail({
+          email,
+          password: authPassword,
+          fullName: authName.trim(),
+          role: 'buyer',
+          region: 'مدينة غزة',
+          phone: authPhone.trim() || undefined,
+        });
+        if (result.error || !result.user) {
+          setAuthError(result.error || 'تعذر إنشاء الحساب. جرّب بريداً آخر.');
+          return;
+        }
+        showToast('تم إنشاء حسابك وتسجيل دخولك', 'success');
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
   const [guestPhone, setGuestPhone] = useState(buyerAccount.signedIn ? buyerAccount.phone : '');
   const [guestRegion, setGuestRegion] = useState<GazaRegion>(
     selectedRegion === 'الكل' ? 'مدينة غزة' : selectedRegion
@@ -1229,21 +1289,45 @@ export function BuyerApp() {
               </div>
             </div>
 
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-full"
-              onClick={() =>
-                openWhatsAppSheet(
-                  store.name,
-                  store.whatsapp,
-                  `مرحباً ${store.name}، أتواصل معكم عبر متجركم على منصة سوقنا.`
-                )
-              }
-            >
-              <MessageCircle className="w-4 h-4" />
-              مراسلة المتجر عبر واتساب
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="flex-1"
+                onClick={() =>
+                  openWhatsAppSheet(
+                    store.name,
+                    store.whatsapp,
+                    `مرحباً ${store.name}، أتواصل معكم عبر متجركم على منصة سوقنا.`
+                  )
+                }
+              >
+                <MessageCircle className="w-4 h-4" />
+                مراسلة المتجر عبر واتساب
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  const link = `${window.location.origin}/store/${store.username}`;
+                  const shared = typeof navigator.share === 'function'
+                    ? await navigator.share({ title: store.name, text: `تسوّق من ${store.name} عبر سوقنا`, url: link }).then(() => true).catch(() => false)
+                    : false;
+                  if (!shared) {
+                    try {
+                      await navigator.clipboard.writeText(link);
+                      showToast('تم نسخ رابط المتجر', 'success');
+                    } catch {
+                      showToast(link, 'info');
+                    }
+                  }
+                }}
+                aria-label="مشاركة رابط المتجر"
+              >
+                <Share2 className="w-4 h-4" />
+                مشاركة
+              </Button>
+            </div>
           </div>
 
           {/* Store Categories */}
@@ -1536,7 +1620,7 @@ export function BuyerApp() {
             </button>
             <h1 className="text-base font-extrabold text-[#252A28]">إتمام الطلب</h1>
           </div>
-          <StatusBadge tone="info" label="طلب كضيف بدون تسجيل" />
+          <StatusBadge tone="info" label={authProfile ? 'طلب بحسابك المسجل' : 'طلب كضيف بدون تسجيل'} />
         </div>
 
         {orderFailedBanner && (
@@ -1824,21 +1908,90 @@ export function BuyerApp() {
                 </p>
               </div>
             </div>
-            <Button
-              variant={buyerAccount.signedIn ? 'outline' : 'primary'}
-              size="sm"
-              onClick={() => {
-                toggleBuyerSignIn();
-                showToast(
-                  buyerAccount.signedIn ? 'تم تسجيل الخروج والعودة لوضع الضيف' : 'تم تسجيل الدخول بنجاح',
-                  'info'
-                );
-              }}
-            >
-              {buyerAccount.signedIn ? 'تسجيل الخروج' : 'تسجيل الدخول'}
-            </Button>
+            {authProfile && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void signOut().then(() => showToast('تم تسجيل الخروج والعودة لوضع الضيف', 'info'));
+                }}
+              >
+                تسجيل الخروج
+              </Button>
+            )}
           </div>
         </div>
+
+        {!authProfile && (
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
+              {(
+                [
+                  { id: 'login', label: 'تسجيل الدخول' },
+                  { id: 'signup', label: 'حساب جديد' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setAuthMode(m.id);
+                    setAuthError('');
+                  }}
+                  className={`py-2 rounded-lg font-bold cursor-pointer ${
+                    authMode === m.id ? 'bg-white text-[#153D35]' : 'text-[#78827D]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            {authMode === 'signup' && (
+              <input
+                type="text"
+                value={authName}
+                onChange={(e) => setAuthName(e.target.value)}
+                placeholder="الاسم الكامل"
+                className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35]"
+              />
+            )}
+            <input
+              type="email"
+              dir="ltr"
+              value={authEmail}
+              onChange={(e) => setAuthEmail(e.target.value)}
+              placeholder="البريد الإلكتروني"
+              className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
+            />
+            <input
+              type="password"
+              dir="ltr"
+              value={authPassword}
+              onChange={(e) => setAuthPassword(e.target.value)}
+              placeholder="كلمة المرور"
+              className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
+            />
+            {authMode === 'signup' && (
+              <input
+                type="tel"
+                dir="ltr"
+                value={authPhone}
+                onChange={(e) => setAuthPhone(e.target.value)}
+                placeholder="رقم الجوال (اختياري)"
+                className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
+              />
+            )}
+            {authError ? <p className="text-xs font-bold text-[#B54747]">{authError}</p> : null}
+            <Button
+              variant="primary"
+              className="w-full"
+              disabled={authBusy}
+              onClick={() => void submitBuyerAuth()}
+            >
+              {authBusy ? 'جارٍ المعالجة...' : authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}
+            </Button>
+          </div>
+        )}
 
         {/* Account tabs */}
         <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
@@ -1863,6 +2016,11 @@ export function BuyerApp() {
 
         {accountTab === 'orders' && (
           <div className="space-y-2.5">
+            {orders.length === 0 && (
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+                لا توجد طلبات بعد. عند إتمام أول طلب سيظهر هنا مع حالته.
+              </div>
+            )}
             {orders.map((ord) => (
               <button
                 key={ord.id}
@@ -1979,14 +2137,8 @@ export function BuyerApp() {
         )}
 
         {accountTab === 'notifications' && (
-          <div className="bg-white border border-[#E4E7E2] rounded-2xl divide-y divide-[#E4E7E2]">
-            <div className="p-3.5 flex items-start gap-2.5 text-xs">
-              <Bell className="w-4 h-4 text-[#153D35] shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold text-[#252A28]">تحديث حالة الطلب #SG-1047</div>
-                <p className="text-[#78827D] mt-0.5">تم تحويل طلبك إلى حالة قيد التجهيز.</p>
-              </div>
-            </div>
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+            لا توجد إشعارات بعد. ستصلك هنا تحديثات حالة طلباتك.
           </div>
         )}
       </div>
@@ -2018,6 +2170,24 @@ export function BuyerApp() {
     }
   };
 
+  // Maintenance mode gates the buyer storefront only. The merchant portal and
+  // the admin panel stay reachable so the admin can always turn it back off.
+  if (platformSettings.maintenanceMode) {
+    return (
+      <div dir="rtl" className="min-h-[80vh] flex items-center justify-center p-6 bg-[#F6F4EE]">
+        <div className="text-center space-y-3 max-w-sm">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#153D35] text-white flex items-center justify-center text-xl font-extrabold">
+            س
+          </div>
+          <h1 className="text-lg font-extrabold text-[#252A28]">المنصة في وضع الصيانة</h1>
+          <p className="text-sm text-[#78827D] leading-relaxed">
+            نجري تحديثات لتحسين الخدمة. نعود إليك قريباً بإذن الله.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-full flex flex-col justify-between bg-[#F6F4EE] relative max-w-6xl mx-auto w-full">
       {isOffline && (
@@ -2026,15 +2196,16 @@ export function BuyerApp() {
         </div>
       )}
 
-      <div className="flex-1">
+      <div className="flex-1 pb-20 md:pb-0">
         <PageTransition screenKey={buyerScreen}>{renderScreenBody()}</PageTransition>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (fixed so it never floats mid-page) */}
       <nav
         aria-label="تنقل المشتري السفلي"
-        className="md:hidden sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E7E2] grid grid-cols-5 h-16 px-1"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E7E2]"
       >
+        <div className="grid grid-cols-5 h-16 px-1 max-w-6xl mx-auto w-full">
         {[
           { id: 'home', label: 'الرئيسية', icon: Home },
           { id: 'categories', label: 'التصنيفات', icon: LayoutGrid },
@@ -2082,6 +2253,7 @@ export function BuyerApp() {
             </button>
           );
         })}
+        </div>
       </nav>
 
       {/* WhatsApp Prefilled Message Modal */}

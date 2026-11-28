@@ -20,6 +20,10 @@ import {
   PageTransition,
   SmoothMenuOverlay,
 } from './components/ui/MotionPrimitives';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { InstallPrompt } from './components/ui/InstallPrompt';
+import { NotificationBell } from './components/ui/NotificationBell';
+import { ensurePushSubscription } from './lib/push';
 import { MarketplaceProvider, useMarketplace } from './store/MarketplaceContext';
 import type { BuyerScreenId, WorkspaceId } from './types/marketplace';
 
@@ -41,6 +45,10 @@ const WORKSPACE_TABS: {
   { id: 'admin', label: 'لوحة الإدارة', icon: ShieldCheck },
 ];
 
+// لوحة الإدارة مخفية من الواجهة العامة: تُفتح فقط عبر الرابط المباشر /admin.
+// بوابة التاجر تظهر للتجار والإداريين فقط، وتُفتح للآخرين عبر /merchant مباشرة.
+const PRIVILEGED_ROLES = ['merchant', 'platform_admin', 'platform_owner', 'admin'];
+
 function WorkspaceShell() {
   const {
     workspace,
@@ -48,12 +56,76 @@ function WorkspaceShell() {
     buyerScreen,
     setBuyerScreen,
     merchantScreen,
+    setMerchantScreen,
     adminScreen,
+    setAdminScreen,
     cartsByStore,
     toast,
+    authProfile,
+    stores,
+    selectedStoreId,
+    openStore,
   } = useMarketplace();
 
+  // Keep the URL in sync with the active portal so reloads/share keep context.
+  useEffect(() => {
+    const want = workspace === 'admin' ? '/admin' : workspace === 'merchant' ? '/merchant' : null;
+    if (want && window.location.pathname !== want) {
+      window.history.pushState({}, '', want);
+    } else if (workspace === 'buyer' && (window.location.pathname === '/admin' || window.location.pathname === '/merchant')) {
+      window.history.pushState({}, '', '/');
+    }
+  }, [workspace]);
+
+  // Ask for notification permission and subscribe this device to Web Push
+  // once a signed-in profile exists (best-effort, silently skipped on iOS
+  // unless the app is installed as a PWA).
+  useEffect(() => {
+    if (!authProfile?.id) return;
+    void ensurePushSubscription();
+  }, [authProfile?.id]);
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const canMerchant = PRIVILEGED_ROLES.includes(authProfile?.role || '');
+  const visibleTabs = WORKSPACE_TABS.filter((t) => t.id === 'buyer' || (t.id === 'merchant' && canMerchant));
+
+  // Deep links: /admin, /merchant, /store/<username> (cold loads land here
+  // through the catch-all Pages Function, which also injects store OG tags).
+  useEffect(() => {
+    const applyPath = () => {
+      const path = window.location.pathname;
+      if (path === '/admin' || path.startsWith('/admin/')) setWorkspace('admin');
+      else if (path === '/merchant' || path.startsWith('/merchant/')) setWorkspace('merchant');
+      else if (path.startsWith('/store/')) setWorkspace('buyer');
+    };
+    applyPath();
+    window.addEventListener('popstate', applyPath);
+    return () => window.removeEventListener('popstate', applyPath);
+  }, []);
+
+  // Open the store named in /store/<username> once stores load.
+  useEffect(() => {
+    const match = window.location.pathname.match(/^\/store\/([^/]+)/);
+    if (!match) return;
+    const username = decodeURIComponent(match[1]).replace(/^@/, '').toLowerCase();
+    const store = stores.find((s) => s.username?.toLowerCase() === username);
+    if (store && selectedStoreId !== store.id) openStore(store.id);
+  }, [stores]);
+
+  // Minimal URL handling: honor portal and payment-return paths on first load
+  // (the app is a single-page experience without a full router yet).
+  useEffect(() => {
+    const path = window.location.pathname;
+    if (path.startsWith('/seller/payment/pending') || path.startsWith('/seller/payment/failed')) {
+      setWorkspace('merchant');
+      setMerchantScreen('payment-return');
+    } else if (path.startsWith('/seller')) {
+      setWorkspace('merchant');
+    } else if (path.startsWith('/admin')) {
+      setWorkspace('admin');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const totalCartItems = useMemo(
     () =>
@@ -84,8 +156,8 @@ function WorkspaceShell() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F4EE] text-[#252A28]">
-      {/* Full-Screen Brand Green Transition Curtain (#153D35) */}
-      <GlobalGreenCurtain transitionKey={transitionKey} />
+      {/* Brand curtain only on major portal transitions (storefront/merchant/admin) */}
+      <GlobalGreenCurtain transitionKey={workspace} />
 
       {/* Production Top Bar */}
       <header className="sticky top-0 z-40 h-16 bg-white/95 backdrop-blur-md border-b border-[#E4E7E2]">
@@ -132,6 +204,7 @@ function WorkspaceShell() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <NotificationBell userId={authProfile?.id ?? null} />
             {workspace === 'buyer' && (
               <div className="flex items-center gap-1.5">
                 <button
@@ -164,7 +237,7 @@ function WorkspaceShell() {
               role="navigation"
               aria-label="التبديل بين بوابات المنصة"
             >
-              {WORKSPACE_TABS.map((tab) => {
+              {visibleTabs.map((tab) => {
                 const Icon = tab.icon;
                 const active = workspace === tab.id;
                 return (
@@ -218,7 +291,7 @@ function WorkspaceShell() {
         </div>
 
         <div className="grid grid-cols-3 gap-1.5">
-          {WORKSPACE_TABS.map((tab) => {
+          {visibleTabs.map((tab) => {
             const Icon = tab.icon;
             const active = workspace === tab.id;
             return (
@@ -283,13 +356,15 @@ function WorkspaceShell() {
 
       {/* Main Production Viewport */}
       <PageTransition screenKey={workspace} className="flex-1 flex flex-col">
-        {workspace === 'admin' ? (
-          <AdminApp />
-        ) : (
-          <main className="flex-1 w-full bg-[#F6F4EE]">
-            {workspace === 'buyer' ? <BuyerApp /> : <MerchantApp />}
-          </main>
-        )}
+        <ErrorBoundary>
+          {workspace === 'admin' ? (
+            <AdminApp />
+          ) : (
+            <main className="flex-1 w-full bg-[#F6F4EE]">
+              {workspace === 'buyer' ? <BuyerApp /> : <MerchantApp />}
+            </main>
+          )}
+        </ErrorBoundary>
       </PageTransition>
 
       {/* Global Toast */}
@@ -315,6 +390,7 @@ function WorkspaceShell() {
           </motion.div>
         )}
       </AnimatePresence>
+      <InstallPrompt />
     </div>
   );
 }

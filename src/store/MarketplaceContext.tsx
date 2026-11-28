@@ -7,12 +7,22 @@ import {
   type SupabaseProfile,
 } from '../lib/supabaseClient';
 import {
+  CURRENT_VERSION,
   localMarketplaceRepository,
   type BuyerAccountState,
 } from '../services/marketplaceRepository';
 import {
+  deleteProductFromSupabase,
   fetchSupabaseMarketplaceData,
+  insertProductToSupabase,
+  insertStoreFromApplicationToSupabase,
+  updateProductInSupabase,
+  updateStoreApplicationStatusInSupabase,
+  updateStoreRowInSupabase,
   persistOrderToSupabase,
+  updateOrderStatusInSupabase,
+  persistPlatformSettingsToSupabase,
+  persistPlanToSupabase,
   persistStoreApplicationToSupabase,
 } from '../services/supabaseRepository';
 import type {
@@ -48,7 +58,7 @@ import {
   removeFromStoreCart,
   updateStoreCartQuantity,
 } from '../utils/marketplace';
-import { createPlatformPayment } from '../services/paymentService';
+import { createPlatformPayment, requestManualPlanPayment } from '../services/paymentService';
 
 interface IntegrationStatus {
   supabaseConfigured: boolean;
@@ -152,15 +162,15 @@ interface MarketplaceContextValue {
     total: number;
   }) => Order;
 
-  submitStoreApplication: (app: Omit<StoreApplication, 'id' | 'status' | 'submittedAt'>) => StoreApplication;
+  submitStoreApplication: (app: Omit<StoreApplication, 'id' | 'status' | 'submittedAt'>, applicantId?: string | null) => StoreApplication;
   reviewStoreApplication: (
     appId: string,
     decision: 'approved' | 'rejected' | 'needs_info',
     options?: { reason?: string; verifyStore?: boolean }
-  ) => void;
+  ) => Promise<void>;
   updateStoreStatus: (storeId: string, status: StoreStatus, reason: string) => void;
   toggleStoreVerification: (storeId: string) => void;
-  toggleStoreFeatured: (storeId: string) => void;
+  toggleStoreFeatured: (storeId: string) => Promise<void>;
   updateStoreSettings: (storeId: string, patch: Partial<Store>) => void;
 
   addProduct: (product: Omit<Product, 'id' | 'views' | 'rating' | 'reviewCount' | 'createdAt' | 'reviews'>) => Product;
@@ -173,6 +183,8 @@ interface MarketplaceContextValue {
   updateOrderInternalNote: (orderId: string, note: string) => void;
 
   upgradeStorePlan: (storeId: string, tier: PlanTier) => void;
+  requestPlanUpgrade: (storeId: string, tier: PlanTier, inviteCode?: string) => Promise<{ paymentId: string; amount: number } | null>;
+  adminActivatePlanPayment: (paymentId: string) => Promise<void>;
   updatePlan: (planId: PlanTier, patch: Partial<SubscriptionPlan>) => void;
   addStaffMember: (member: Omit<StaffMember, 'id' | 'lastActivity'>) => void;
   toggleStaffActive: (staffId: string) => void;
@@ -185,13 +197,21 @@ interface MarketplaceContextValue {
   resolveReport: (reportId: string, status: 'resolved' | 'dismissed') => void;
   updateComplaintStatus: (complaintId: string, status: OrderComplaint['status']) => void;
   toggleUserStatus: (userId: string) => void;
-  updatePlatformSettings: (patch: Partial<PlatformSettings>) => void;
+  updatePlatformSettings: (patch: Partial<PlatformSettings>) => Promise<void>;
 }
 
 const MarketplaceContext = createContext<MarketplaceContextValue | null>(null);
 
 export function MarketplaceProvider({ children }: { children: React.ReactNode }) {
-  const [workspace, setWorkspace] = useState<WorkspaceId>('buyer');
+  // Initialize the portal from the URL so deep links (/admin, /merchant,
+  // /seller) survive the first render before any effect runs.
+  const [workspace, setWorkspace] = useState<WorkspaceId>(() => {
+    if (typeof window === 'undefined') return 'buyer';
+    const p = window.location.pathname;
+    if (p.startsWith('/admin')) return 'admin';
+    if (p.startsWith('/merchant') || p.startsWith('/seller')) return 'merchant';
+    return 'buyer';
+  });
   const [buyerScreen, setBuyerScreen] = useState<BuyerScreenId>('home');
   const [merchantScreen, setMerchantScreen] = useState<MerchantScreenId>('dashboard');
   const [adminScreen, setAdminScreen] = useState<AdminScreenId>('dashboard');
@@ -205,10 +225,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const [selectedRegion, setSelectedRegion] = useState<GazaRegion | 'الكل'>('الكل');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
-  const [selectedProductId, setSelectedProductId] = useState<string>('prod-1');
-  const [selectedStoreId, setSelectedStoreId] = useState<string>('store-1');
-  const [checkoutStoreId, setCheckoutStoreId] = useState<string>('store-1');
-  const [activeOrderId, setActiveOrderId] = useState<string>('ord-1047');
+  const [selectedProductId, setSelectedProductId] = useState<string>('');
+  const [selectedStoreId, setSelectedStoreId] = useState<string>('');
+  const [checkoutStoreId, setCheckoutStoreId] = useState<string>('');
+  const [activeOrderId, setActiveOrderId] = useState<string>('');
   const [initialSnap] = useState(() => localMarketplaceRepository.load());
 
   const [favorites, setFavorites] = useState<string[]>(initialSnap.favorites);
@@ -221,8 +241,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [products, setProducts] = useState<Product[]>(initialSnap.products);
   const [orders, setOrders] = useState<Order[]>(initialSnap.orders);
   const [applications, setApplications] = useState<StoreApplication[]>(initialSnap.applications);
-  const [selectedApplicationId, setSelectedApplicationId] = useState<string>('app-1');
-  const [activeMerchantStoreId, setActiveMerchantStoreId] = useState<string>('store-1');
+  const [selectedApplicationId, setSelectedApplicationId] = useState<string>('');
+  const [activeMerchantStoreId, setActiveMerchantStoreId] = useState<string>('');
   const [plans, setPlans] = useState<SubscriptionPlan[]>(initialSnap.plans);
   const [staff, setStaff] = useState<StaffMember[]>(initialSnap.staff);
   const [staffActivity, setStaffActivity] = useState<StaffActivityEntry[]>(initialSnap.staffActivity);
@@ -262,6 +282,20 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       data.subscription.unsubscribe();
     };
   }, []);
+
+  // Keep the buyer account mirror in sync with the real Supabase session:
+  // a signed-in user is never a guest, and sign-out returns to guest mode.
+  useEffect(() => {
+    setBuyerAccount((prev) => {
+      if (!authProfile) return prev.signedIn ? { ...prev, signedIn: false } : prev;
+      return {
+        ...prev,
+        signedIn: true,
+        name: authProfile.full_name || authProfile.email,
+        phone: authProfile.phone || prev.phone,
+      };
+    });
+  }, [authProfile]);
 
   const signOut = async () => {
     await signOutSupabase();
@@ -303,8 +337,18 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       fetchSupabaseMarketplaceData().then((remote) => {
         if (!active || !remote) return;
         if (remote.categories.length > 0) setCategories(remote.categories);
-        if (remote.stores.length > 0) setStores(remote.stores);
-        if (remote.products.length > 0) setProducts(remote.products);
+        // Empty remote is authoritative for live data: a store/product/payment
+        // deleted in the dashboard must disappear, not linger from localStorage.
+        setStores(remote.stores);
+        setProducts(remote.products);
+        setApplications(remote.applications);
+        setPayments(remote.payments);
+        // Server orders first; keep any local order that never synced (offline).
+        setOrders((prev) => {
+          const remoteNumbers = new Set(remote.orders.map((o) => o.orderNumber));
+          const unsynced = prev.filter((o) => !remoteNumbers.has(o.orderNumber));
+          return [...remote.orders, ...unsynced];
+        });
         if (remote.plans.length > 0) setPlans(remote.plans);
         if (remote.platformSettings) setPlatformSettings(remote.platformSettings);
       });
@@ -317,7 +361,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     localMarketplaceRepository.save({
-      version: 2,
+      version: CURRENT_VERSION,
       categories,
       stores,
       products,
@@ -402,6 +446,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       prev.map((s) => (s.id === storeId ? { ...s, views: s.views + 1 } : s))
     );
     setBuyerScreen('store');
+    const username = stores.find((s) => s.id === storeId)?.username;
+    if (username && typeof window !== 'undefined' && window.location.pathname !== `/store/${username}`) {
+      window.history.pushState({}, '', `/store/${username}`);
+    }
   };
 
   const startCheckoutForStore = (storeId: string) => {
@@ -528,7 +576,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       address: payload.address,
       notes: payload.notes,
       channel: payload.channel,
-      isGuest: !buyerAccount.signedIn,
+      isGuest: !authProfile,
       items,
       subtotal: payload.subtotal,
       deliveryFee: payload.deliveryFee,
@@ -546,11 +594,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           actor: buyerAccount.signedIn ? buyerAccount.name : 'المشتري (ضيف)',
         },
       ],
-      createdAt: 'الآن',
+      createdAt: new Date().toISOString(),
     };
 
     setOrders((prev) => [newOrder, ...prev]);
-    void persistOrderToSupabase(newOrder);
+    void persistOrderToSupabase(newOrder, authProfile?.id ?? null);
     setCartsByStore((prev) => {
       const { [payload.storeId]: _, ...rest } = prev;
       return rest;
@@ -561,7 +609,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return newOrder;
   };
 
-  const submitStoreApplication: MarketplaceContextValue['submitStoreApplication'] = (app) => {
+  const submitStoreApplication: MarketplaceContextValue['submitStoreApplication'] = (app, applicantId) => {
     const created: StoreApplication = {
       ...app,
       id: `app-${Date.now()}`,
@@ -570,12 +618,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
     setApplications((prev) => [created, ...prev]);
     setSelectedApplicationId(created.id);
-    void persistStoreApplicationToSupabase(created);
+    void persistStoreApplicationToSupabase(created, applicantId ?? authProfile?.id ?? null);
     showToast('تم إرسال طلب إنشاء المتجر للمراجعة الإدارية', 'success');
     return created;
   };
 
-  const reviewStoreApplication: MarketplaceContextValue['reviewStoreApplication'] = (
+  const reviewStoreApplication: MarketplaceContextValue['reviewStoreApplication'] = async (
     appId,
     decision,
     options
@@ -595,12 +643,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           : a
       )
     );
+    await updateStoreApplicationStatusInSupabase(appId, decision, options?.reason);
 
     if (decision === 'approved') {
       const existing = stores.find(
         (s) => s.username.toLowerCase() === targetApp.username.toLowerCase()
       );
       if (!existing) {
+        const start = new Date();
+        const end = new Date();
+        end.setMonth(end.getMonth() + 1);
         const newStore: Store = {
           id: `store-${Date.now()}`,
           name: targetApp.storeName,
@@ -611,24 +663,32 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           whatsapp: targetApp.whatsapp,
           region: targetApp.region,
           description: targetApp.description,
-          coverImage: '',
+          coverImage: targetApp.coverUrl || '',
           logoText: targetApp.storeName.trim().slice(0, 1) || 'م',
           verified: Boolean(options?.verifyStore),
           featured: false,
           status: 'approved',
-          rating: 5.0,
+          rating: 0,
           reviewCount: 0,
           workingHours: 'السبت - الخميس: 9:00 صباحاً - 6:00 مساءً',
           plan: 'free',
-          planStartDate: '2026-11-27',
-          planEndDate: '2026-12-27',
+          planStartDate: start.toISOString().slice(0, 10),
+          planEndDate: end.toISOString().slice(0, 10),
           deliveryFees: { [targetApp.region]: 10 },
           policies: 'الدفع بالتنسيق المباشر مع المتجر عند الاستلام.',
           orderNotificationsEnabled: true,
-          views: 1,
-          createdAt: '2026-11-27',
+          views: 0,
+          createdAt: start.toISOString(),
         };
-        setStores((prev) => [newStore, ...prev]);
+        const remoteId = await insertStoreFromApplicationToSupabase(
+          targetApp,
+          newStore.verified
+        );
+        if (isSupabaseConfigured && !remoteId) {
+          showToast('تعذر حفظ المتجر في قاعدة البيانات — حاول مرة أخرى', 'danger');
+          return;
+        }
+        setStores((prev) => [{ ...newStore, id: remoteId || newStore.id }, ...prev]);
       }
       pushAudit(
         'اعتماد طلب إنشاء متجر',
@@ -659,6 +719,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const updateStoreStatus = (storeId: string, status: StoreStatus, reason: string) => {
     const target = stores.find((s) => s.id === storeId);
     setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, status } : s)));
+    void updateStoreRowInSupabase(storeId, { status });
     if (target) {
       const actionMap: Record<StoreStatus, string> = {
         approved: 'إعادة تفعيل متجر',
@@ -680,6 +741,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (!target) return;
     const next = !target.verified;
     setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, verified: next } : s)));
+    void updateStoreRowInSupabase(storeId, { verified: next });
     pushAudit(
       next ? 'توثيق متجر' : 'إلغاء توثيق متجر',
       `${target.name} (@${target.username})`,
@@ -697,13 +759,23 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const addProduct: MarketplaceContextValue['addProduct'] = (product) => {
     const created: Product = {
       ...product,
-      id: `prod-${Date.now()}`,
-      views: 1,
-      rating: 5.0,
+      id: `prod-${crypto.randomUUID()}`,
+      views: 0,
+      rating: 0,
       reviewCount: 0,
-      createdAt: '2026-11-27',
+      createdAt: new Date().toISOString(),
       reviews: [],
     };
+    void insertProductToSupabase(created).then((remoteId) => {
+      if (remoteId) {
+        setProducts((prev) => prev.map((p) => (p.id === created.id ? { ...p, id: remoteId } : p)));
+      } else if (isSupabaseConfigured) {
+        // Roll the optimistic insert back: a product that only exists locally
+        // disappears on reload and the merchant would never know why.
+        setProducts((prev) => prev.filter((p) => p.id !== created.id));
+        showToast('تعذر حفظ المنتج في قاعدة البيانات — حاول مرة أخرى', 'danger');
+      }
+    });
     setProducts((prev) => [created, ...prev]);
     showToast(`تمت إضافة المنتج "${created.name}"`, 'success');
     return created;
@@ -711,6 +783,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const updateProduct = (productId: string, patch: Partial<Product>) => {
     setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, ...patch } : p)));
+    void updateProductInSupabase(productId, patch);
     showToast('تم تحديث بيانات المنتج', 'success');
   };
 
@@ -719,17 +792,23 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (!original) return;
     const copy: Product = {
       ...original,
-      id: `prod-${Date.now()}`,
+      id: `prod-${crypto.randomUUID()}`,
       name: `${original.name} (نسخة)`,
       views: 0,
-      createdAt: '2026-11-27',
+      createdAt: new Date().toISOString(),
     };
+    void insertProductToSupabase(copy).then((remoteId) => {
+      if (remoteId) {
+        setProducts((prev) => prev.map((p) => (p.id === copy.id ? { ...p, id: remoteId } : p)));
+      }
+    });
     setProducts((prev) => [copy, ...prev]);
     showToast('تم نسخ المنتج بنجاح', 'success');
   };
 
   const deleteProduct = (productId: string) => {
     setProducts((prev) => prev.filter((p) => p.id !== productId));
+    void deleteProductFromSupabase(productId);
     showToast('تم حذف المنتج', 'danger');
   };
 
@@ -739,11 +818,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     actor: string,
     note?: string
   ) => {
+    const target = orders.find((o) => o.id === orderId);
     setOrders((prev) =>
       prev.map((o) =>
         o.id === orderId ? appendOrderTimeline(o, nextStatus, actor, note, 'الآن') : o
       )
     );
+    if (target) {
+      const updated = appendOrderTimeline(target, nextStatus, actor, note, 'الآن');
+      void updateOrderStatusInSupabase(target.orderNumber, nextStatus, updated.timeline);
+    }
     showToast('تم تحديث حالة الطلب وتسجيلها في التسلسل الزمني', 'success');
   };
 
@@ -784,6 +868,110 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'تعذر بدء عملية الدفع', 'danger');
     }
+  };
+
+  // Manual (WhatsApp) plan payment: creates a pending payment and leaves
+  // activation to the admin after payment is coordinated over WhatsApp.
+  const requestPlanUpgrade: MarketplaceContextValue['requestPlanUpgrade'] = async (storeId, tier, inviteCode) => {
+    const store = stores.find((s) => s.id === storeId);
+    const planObj = plans.find((p) => p.id === tier);
+    if (!store || !planObj) return null;
+    if (tier === 'free') {
+      setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, plan: tier } : s)));
+      showToast('تم تحويل المتجر إلى الخطة المجانية', 'info');
+      return null;
+    }
+    try {
+      const res = await requestManualPlanPayment(storeId, tier, inviteCode);
+      setPayments((prev) => [
+        {
+          id: res.paymentId,
+          storeId,
+          storeName: store.name,
+          type: 'subscription',
+          description: `طلب اشتراك ${planObj.name} عبر واتساب`,
+          amount: res.amount,
+          status: 'pending',
+          activated: false,
+          planId: tier,
+          date: new Date().toISOString().slice(0, 10),
+        },
+        ...prev,
+      ]);
+      return { paymentId: res.paymentId, amount: res.amount };
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'تعذر تسجيل طلب الدفع', 'danger');
+      return null;
+    }
+  };
+
+  // Admin: mark a subscription payment paid and activate the store's plan.
+  const adminActivatePlanPayment: MarketplaceContextValue['adminActivatePlanPayment'] = async (paymentId) => {
+    const payment = payments.find((p) => p.id === paymentId);
+    if (!payment || payment.status === 'paid') return;
+    let planId = payment.planId
+      || (/subscription (pro|business|ultra)/i.exec(payment.description)?.[1] as PlanTier | undefined);
+    const nowIso = new Date().toISOString();
+    const client = getSupabaseClient();
+    if (client && isSupabaseConfigured) {
+      // Read the live payment row: the admin's local state can predate the
+      // request or lack the invite code / plan fields.
+      const { data: paymentRow } = await client
+        .from('payments')
+        .select('invite_code_id, plan_id')
+        .eq('id', paymentId)
+        .maybeSingle();
+      const inviteCodeId = (paymentRow?.invite_code_id as string | undefined) || payment.inviteCodeId;
+      const livePlanId = (paymentRow?.plan_id as PlanTier | undefined) || planId;
+      // Update the store's plan BEFORE marking the payment paid, and fail
+      // loudly: a paid payment on a store still on free used to be silent.
+      if (livePlanId) {
+        const start = nowIso.slice(0, 10);
+        const endDate = new Date();
+        endDate.setMonth(endDate.getMonth() + 1);
+        const end = endDate.toISOString().slice(0, 10);
+        const { error: storeError } = await client
+          .from('stores')
+          .update({ plan: livePlanId, plan_start_date: start, plan_end_date: end })
+          .eq('id', payment.storeId);
+        if (storeError) {
+          showToast(`تعذر تحديث باقة المتجر: ${storeError.message}`, 'danger');
+          return;
+        }
+      }
+      const { error: paymentError } = await client
+        .from('payments')
+        .update({ status: 'paid', paid_at: nowIso, activated_at: nowIso })
+        .eq('id', paymentId);
+      if (paymentError) {
+        showToast(`تعذر تفعيل الدفعة: ${paymentError.message}`, 'danger');
+        return;
+      }
+      if (inviteCodeId) {
+        await client.rpc('redeem_invite_code', {
+          p_code_id: inviteCodeId,
+          p_store_id: payment.storeId,
+          p_plan_id: livePlanId || 'pro',
+        });
+      }
+      planId = livePlanId;
+    }
+    setPayments((prev) =>
+      prev.map((p) => (p.id === paymentId ? { ...p, status: 'paid', activated: true } : p))
+    );
+    if (planId) {
+      const start = nowIso.slice(0, 10);
+      const endDate = new Date();
+      endDate.setMonth(endDate.getMonth() + 1);
+      const end = endDate.toISOString().slice(0, 10);
+      setStores((prev) =>
+        prev.map((s) =>
+          s.id === payment.storeId ? { ...s, plan: planId, planStartDate: start, planEndDate: end } : s
+        )
+      );
+    }
+    pushAudit('تفعيل اشتراك يدوي', payment.storeName, `خطة ${planId || 'غير محددة'} · ${payment.amount} ₪`, 'info');
+    showToast('تم تفعيل الاشتراك للمتجر بنجاح', 'success');
   };
 
   const addStaffMember: MarketplaceContextValue['addStaffMember'] = (member) => {
@@ -848,7 +1036,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         usageCount: 0,
         maxUsage: 50,
         active: true,
-        expiresAt: '2027-01-31',
+        expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
       },
       ...prev,
     ]);
@@ -878,11 +1066,33 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('تم تحديث حالة المستخدم', 'info');
   };
 
-  const toggleStoreFeatured = (storeId: string) => {
+  // Monthly featured-hours quota (Business/Ultra) is enforced server-side by
+  // set_store_featured; hours accrue while featured and reset each month.
+  const toggleStoreFeatured = async (storeId: string) => {
     const target = stores.find((s) => s.id === storeId);
     if (!target) return;
     const next = !target.featured;
-    setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, featured: next } : s)));
+    const client = getSupabaseClient();
+    if (client && isSupabaseConfigured) {
+      const { data, error } = await client.rpc('set_store_featured', {
+        p_store_id: storeId,
+        p_featured: next,
+      });
+      const result = data as { ok?: boolean; reason?: string; used_hours?: number } | null;
+      if (error || !result?.ok) {
+        showToast(result?.reason || 'تعذر تحديث إبراز المتجر', 'danger');
+        return;
+      }
+      setStores((prev) =>
+        prev.map((s) =>
+          s.id === storeId
+            ? { ...s, featured: next, featuredHoursUsed: Number(result.used_hours ?? s.featuredHoursUsed ?? 0) }
+            : s
+        )
+      );
+    } else {
+      setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, featured: next } : s)));
+    }
     showToast(next ? 'تم إبراز المتجر في الواجهة الرئيسية' : 'تم إلغاء إبراز المتجر', 'success');
   };
 
@@ -897,8 +1107,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('شكراً لك، تمت إضافة تقييمك للمنتج', 'success');
   };
 
-  const updatePlan = (planId: PlanTier, patch: Partial<SubscriptionPlan>) => {
-    setPlans((prev) => prev.map((pl) => (pl.id === planId ? { ...pl, ...patch } : pl)));
+  const updatePlan = async (planId: PlanTier, patch: Partial<SubscriptionPlan>) => {
+    const next = plans.find((p) => p.id === planId);
+    if (!next) return;
+    const merged = { ...next, ...patch };
+    setPlans((prev) => prev.map((pl) => (pl.id === planId ? merged : pl)));
+    await persistPlanToSupabase(merged);
     pushAudit('تحديث باقة اشتراك', planId, 'تم تعديل تفاصيل الباقة وحدودها', 'info');
     showToast('تم تحديث تفاصيل الباقة', 'success');
   };
@@ -911,8 +1125,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('تم تعديل اسم التصنيف', 'success');
   };
 
-  const updatePlatformSettings = (patch: Partial<PlatformSettings>) => {
-    setPlatformSettings((prev) => ({ ...prev, ...patch }));
+  const updatePlatformSettings = async (patch: Partial<PlatformSettings>) => {
+    const next = { ...platformSettings, ...patch };
+    setPlatformSettings(next);
+    const persisted = await persistPlatformSettingsToSupabase(next);
+    if (isSupabaseConfigured && !persisted) {
+      showToast('حُفظت الإعدادات محلياً فقط — تعذر الحفظ في قاعدة البيانات', 'danger');
+      return;
+    }
     pushAudit('تحديث إعدادات المنصة', 'الإعدادات العامة', 'تعديل إعدادات التشغيل والمناطق', 'info');
     showToast('تم حفظ إعدادات المنصة', 'success');
   };
@@ -998,6 +1218,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         updateOrderStatus,
         updateOrderInternalNote,
         upgradeStorePlan,
+        requestPlanUpgrade,
+        adminActivatePlanPayment,
         updatePlan,
         addStaffMember,
         toggleStaffActive,

@@ -3,6 +3,10 @@ export type Env = {
   KARAM_PAY_ENABLED?: string;
   KARAM_PAY_API_KEY?: string;
   KARAM_PAY_WEBHOOK_SECRET?: string;
+  PAYUNIT_ACTIVATION_SECRET?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  PUSH_SEND_SECRET?: string;
   APP_URL?: string;
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
@@ -70,8 +74,9 @@ export function hasValidImageSignature(bytes: Uint8Array, mime: string) {
 }
 
 export const PLATFORM_PRICES: Record<string, number> = {
-  pro: 19,
-  business: 39,
+  pro: 15,
+  business: 25,
+  ultra: 100,
   product_promotion_3d: 5,
   product_promotion_7d: 10,
   store_feature_7d: 10,
@@ -81,3 +86,50 @@ export const PLATFORM_PRICES: Record<string, number> = {
 };
 
 export const paymentMemory = new Map<string, { id: string; status: string; activated: boolean; externalPaymentId?: string; checkoutUrl?: string }>();
+
+/**
+ * Calls Supabase PostgREST with the caller's own Bearer token so RLS applies
+ * as that user. Returns null when Supabase env is missing or the call fails.
+ */
+export async function supabaseRest(
+  ctx: PagesContext,
+  path: string,
+  init: { method?: string; body?: unknown; prefer?: string } = {}
+): Promise<{ ok: boolean; status: number; data: unknown } | null> {
+  const supabaseUrl = ctx.env.SUPABASE_URL?.trim().replace(/\/+$/, '');
+  const anonKey = ctx.env.SUPABASE_ANON_KEY?.trim();
+  if (!supabaseUrl || !anonKey) return null;
+  const authHeader = ctx.request.headers.get('Authorization') || '';
+  try {
+    const response = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
+      method: init.method || 'GET',
+      headers: {
+        apikey: anonKey,
+        Authorization: authHeader || `Bearer ${anonKey}`,
+        'Content-Type': 'application/json',
+        ...(init.prefer ? { Prefer: init.prefer } : {}),
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+    const text = await response.text();
+    let data: unknown = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+    return { ok: response.ok, status: response.status, data };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fixed-window rate limit backed by the rate_limits table (SECURITY DEFINER
+ * RPC, so RLS does not apply). Fails open when Supabase is unreachable so a
+ * limiter outage never takes down checkout or uploads.
+ */
+export async function checkRateLimit(ctx: PagesContext, key: string, limit: number, windowSeconds: number): Promise<boolean> {
+  const res = await supabaseRest(ctx, 'rpc/check_rate_limit', {
+    method: 'POST',
+    body: { p_key: key, p_limit: limit, p_window_seconds: windowSeconds },
+  }).catch(() => null);
+  if (!res || !res.ok) return true;
+  return res.data !== false;
+}

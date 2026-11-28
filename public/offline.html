@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>سوقنا — لا يوجد اتصال</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #F6F4EE; color: #252A28; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      .card { text-align: center; padding: 2rem; max-width: 22rem; }
+      img { width: 96px; height: 96px; border-radius: 24px; }
+      h1 { font-size: 1.25rem; margin: 1rem 0 0.5rem; color: #153D35; }
+      p { margin: 0 0 1.25rem; line-height: 1.7; color: #4b5551; }
+      button { background: #153D35; color: #fff; border: 0; border-radius: 999px; padding: 0.75rem 2rem; font-size: 1rem; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img src="/pwa/icon-192.png" alt="سوقنا" />
+      <h1>لا يوجد اتصال بالإنترنت</h1>
+      <p>تعذر تحميل الصفحة حالياً. تحقق من اتصالك ثم أعد المحاولة.</p>
+      <button onclick="location.reload()">إعادة المحاولة</button>
+    </div>
+  </body>
+</html>

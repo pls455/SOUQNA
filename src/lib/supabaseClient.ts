@@ -33,6 +33,20 @@ export async function getSupabaseAccessToken(): Promise<string | null> {
   return session?.access_token ?? null;
 }
 
+/**
+ * Case-insensitive store username availability check via the
+ * username_available RPC (security definer: answers yes/no without
+ * exposing other people's applications under RLS).
+ * Returns null when Supabase is not configured or the check failed.
+ */
+export async function checkUsernameAvailable(username: string): Promise<boolean | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  const { data, error } = await client.rpc('username_available', { p_username: username });
+  if (error || typeof data !== 'boolean') return null;
+  return data;
+}
+
 export type SupabaseProfile = {
   id: string;
   full_name: string;
@@ -40,6 +54,7 @@ export type SupabaseProfile = {
   role: string;
   status: 'active' | 'blocked';
   region: string;
+  phone?: string;
 };
 
 export async function getSupabaseProfile(userId?: string): Promise<SupabaseProfile | null> {
@@ -49,7 +64,7 @@ export async function getSupabaseProfile(userId?: string): Promise<SupabaseProfi
   if (!user) return null;
   const { data, error } = await client
     .from('profiles')
-    .select('id, full_name, email, role, status, region')
+    .select('id, full_name, email, role, status, region, phone')
     .eq('id', user.id)
     .maybeSingle();
   if (error || !data) return null;

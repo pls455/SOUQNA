@@ -12,7 +12,7 @@ import {
 } from 'recharts';
 import type { AnalyticsPeriod, AnalyticsPoint, ProductChartPoint } from '../../utils/analytics';
 
-function SalesVisitsTooltip({
+function SalesOrdersTooltip({
   active,
   payload,
   label,
@@ -38,7 +38,7 @@ function SalesVisitsTooltip({
             {entry.name}
           </span>
           <span className="font-bold text-[#252A28] tabular-nums">
-            {entry.dataKey === 'sales' ? `${entry.value} ₪` : `${entry.value} زيارة`}
+            {entry.dataKey === 'sales' ? `${entry.value} ₪` : `${entry.value} طلب`}
           </span>
         </div>
       ))}
@@ -80,15 +80,15 @@ export function MerchantAnalyticsCharts({
 }) {
   return (
     <div className="space-y-4">
-      {/* Sales & Visits Interactive Area Chart */}
+      {/* Sales & Orders Interactive Area Chart (real orders only) */}
       <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
             <h2 className="text-sm font-extrabold text-[#252A28]">
-              {period === 'week' ? 'المبيعات والزيارات الأسبوعية' : 'المبيعات والزيارات الشهرية'}
+              {period === 'week' ? 'المبيعات والطلبات الأسبوعية' : 'المبيعات والطلبات الشهرية'}
             </h2>
             <p className="text-[11px] text-[#78827D]">
-              مخطط تفاعلي يوضح حركة الزيارات مقابل إجمالي المبيعات بالشيكل
+              مخطط تفاعلي من طلباتك الفعلية: عدد الطلبات مقابل إجمالي المبيعات بالشيكل
             </p>
           </div>
           <div className="flex items-center gap-3 text-[11px] font-bold">
@@ -98,11 +98,16 @@ export function MerchantAnalyticsCharts({
             </span>
             <span className="inline-flex items-center gap-1.5 text-[#7a5812]">
               <span className="w-2.5 h-2.5 rounded-full bg-[#D5A64A]" />
-              الزيارات
+              الطلبات
             </span>
           </div>
         </div>
 
+        {series.every((d) => d.sales === 0 && d.orders === 0) ? (
+          <div className="h-60 flex items-center justify-center text-center text-xs text-[#78827D] bg-[#F6F4EE] rounded-xl px-6">
+            لا توجد طلبات مسجلة بعد. عند وصول أول طلب ستظهر هنا المبيعات والطلبات يوماً بيوم.
+          </div>
+        ) : (
         <div className="w-full h-60" dir="ltr">
           <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <AreaChart data={series} margin={{ top: 10, right: 8, left: -12, bottom: 0 }}>
@@ -111,7 +116,7 @@ export function MerchantAnalyticsCharts({
                   <stop offset="5%" stopColor="#153D35" stopOpacity={0.28} />
                   <stop offset="95%" stopColor="#153D35" stopOpacity={0.02} />
                 </linearGradient>
-                <linearGradient id="souqVisitsGrad" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id="souqOrdersGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#D5A64A" stopOpacity={0.28} />
                   <stop offset="95%" stopColor="#D5A64A" stopOpacity={0.02} />
                 </linearGradient>
@@ -128,7 +133,7 @@ export function MerchantAnalyticsCharts({
                 axisLine={false}
                 tickLine={false}
               />
-              <Tooltip content={<SalesVisitsTooltip />} />
+              <Tooltip content={<SalesOrdersTooltip />} />
               <Area
                 type="monotone"
                 dataKey="sales"
@@ -141,17 +146,18 @@ export function MerchantAnalyticsCharts({
               />
               <Area
                 type="monotone"
-                dataKey="visits"
-                name="الزيارات"
+                dataKey="orders"
+                name="الطلبات"
                 stroke="#D5A64A"
                 strokeWidth={2.2}
                 fillOpacity={1}
-                fill="url(#souqVisitsGrad)"
+                fill="url(#souqOrdersGrad)"
                 activeDot={{ r: 5, fill: '#D5A64A', stroke: '#fff', strokeWidth: 2 }}
               />
             </AreaChart>
           </ResponsiveContainer>
         </div>
+        )}
       </div>
 
       {/* Top Products Bar Chart */}

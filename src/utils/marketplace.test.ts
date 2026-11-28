@@ -155,7 +155,9 @@ test('buildWhatsAppOrderMessage includes items, currency, and address', () => {
 test('plan product cap and product filtering work accurately', () => {
   assert.equal(canAddProductForPlan('free', 14), true);
   assert.equal(canAddProductForPlan('free', 15), false);
-  assert.equal(canAddProductForPlan('business', 100), true);
+  assert.equal(canAddProductForPlan('business', 74), true);
+  assert.equal(canAddProductForPlan('business', 75), false);
+  assert.equal(canAddProductForPlan('ultra', 100000), true);
 
   const products: Product[] = [
     {
@@ -265,22 +267,51 @@ test('appendProductReview recalculates average rating and review count', () => {
   assert.equal(reviewed.reviews[0].author, 'أحمد');
 });
 
-test('buildStoreAnalyticsSeries produces weekly (7d) and monthly (6m) sales and visits datasets', () => {
+test('buildStoreAnalyticsSeries produces weekly (7d) and monthly (6m) real order datasets', () => {
   const weekly = buildStoreAnalyticsSeries({
-    store: sampleStores[0],
     orders: [],
     products: [],
     period: 'week',
   });
   assert.equal(weekly.series.length, 7);
-  assert.ok(weekly.totalVisits > 0);
+  // No orders means honest zeros, never fabricated traffic.
+  assert.ok(weekly.series.every((d) => d.sales === 0 && d.orders === 0));
 
   const monthly = buildStoreAnalyticsSeries({
-    store: sampleStores[0],
     orders: [],
     products: [],
     period: 'month',
   });
   assert.equal(monthly.series.length, 6);
-  assert.ok(monthly.totalVisits >= weekly.totalVisits);
+  assert.equal(monthly.totalSales, 0);
+  assert.equal(monthly.totalOrders, 0);
+
+  const withOrder = buildStoreAnalyticsSeries({
+    orders: [
+      {
+        id: 'o1',
+        orderNumber: '#SG-1',
+        storeId: 's1',
+        storeName: 'متجر',
+        customerName: 'مشتري',
+        customerPhone: '0599',
+        region: 'مدينة غزة',
+        address: 'شارع',
+        channel: 'platform',
+        isGuest: true,
+        items: [],
+        subtotal: 50,
+        deliveryFee: 10,
+        total: 60,
+        status: 'completed',
+        timeline: [],
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    products: [],
+    period: 'week',
+  });
+  assert.equal(withOrder.totalSales, 60);
+  assert.equal(withOrder.totalOrders, 1);
+  assert.equal(withOrder.series[6].sales, 60);
 });

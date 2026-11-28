@@ -14,6 +14,7 @@ export type BuyerScreenId =
 export type MerchantScreenId =
   | 'auth'
   | 'review-status'
+  | 'payment-return'
   | 'dashboard'
   | 'products'
   | 'orders'
@@ -47,7 +48,7 @@ export type GazaRegion =
   | 'خانيونس'
   | 'رفح';
 
-export type PlanTier = 'free' | 'pro' | 'business';
+export type PlanTier = 'free' | 'pro' | 'business' | 'ultra';
 
 export type StoreStatus = 'approved' | 'suspended' | 'archived';
 
@@ -74,6 +75,8 @@ export interface Category {
 
 export interface Store {
   id: string;
+  /** Supabase auth user id of the owner; undefined for seed/demo stores. */
+  ownerId?: string;
   name: string;
   username: string;
   ownerName: string;
@@ -86,6 +89,7 @@ export interface Store {
   logoText: string;
   verified: boolean;
   featured: boolean;
+  featuredHoursUsed?: number;
   status: StoreStatus;
   rating: number;
   reviewCount: number;
@@ -172,6 +176,7 @@ export interface Order {
 
 export interface StoreApplication {
   id: string;
+  applicantId?: string | null;
   storeName: string;
   username: string;
   ownerName: string;
@@ -181,6 +186,9 @@ export interface StoreApplication {
   region: GazaRegion;
   description: string;
   proofDocumentName: string;
+  proofDocumentUrl?: string;
+  logoUrl?: string;
+  coverUrl?: string;
   proofSummary: string;
   status: ApplicationStatus;
   rejectionReason?: string;
@@ -216,6 +224,7 @@ export interface SubscriptionPlan {
   subtitle: string;
   monthlyPrice: number;
   maxProducts: number;
+  featuredHoursMonthly?: number;
   features: string[];
 }
 
@@ -229,6 +238,8 @@ export interface PaymentRecord {
   status: 'pending' | 'processing' | 'paid' | 'failed' | 'cancelled' | 'expired' | 'refunded';
   externalPaymentId?: string;
   activated?: boolean;
+  planId?: PlanTier;
+  inviteCodeId?: string;
   date: string;
 }
 

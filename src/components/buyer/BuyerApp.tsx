@@ -1979,14 +1979,8 @@ export function BuyerApp() {
         )}
 
         {accountTab === 'notifications' && (
-          <div className="bg-white border border-[#E4E7E2] rounded-2xl divide-y divide-[#E4E7E2]">
-            <div className="p-3.5 flex items-start gap-2.5 text-xs">
-              <Bell className="w-4 h-4 text-[#153D35] shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold text-[#252A28]">تحديث حالة الطلب #SG-1047</div>
-                <p className="text-[#78827D] mt-0.5">تم تحويل طلبك إلى حالة قيد التجهيز.</p>
-              </div>
-            </div>
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+            لا توجد إشعارات بعد. ستصلك هنا تحديثات حالة طلباتك.
           </div>
         )}
       </div>

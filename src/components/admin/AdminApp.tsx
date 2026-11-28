@@ -492,8 +492,27 @@ export function AdminApp() {
                       <FileText className="w-4 h-4" />
                       <span>مستند إثبات المشروع: {app.proofDocumentName}</span>
                     </div>
-                    <StatusBadge tone="info" label="مرفق للمعاينة" />
+                    <StatusBadge tone="info" label={app.proofDocumentUrl ? 'مرفق للمعاينة' : 'بدون مرفق'} />
                   </div>
+                  {app.proofDocumentUrl && (
+                    <a href={app.proofDocumentUrl} target="_blank" rel="noreferrer" className="block">
+                      <img
+                        src={app.proofDocumentUrl}
+                        alt="مستند إثبات المشروع"
+                        className="w-full max-h-64 object-contain rounded-lg border border-[#E4E7E2] bg-[#F6F4EE]"
+                      />
+                    </a>
+                  )}
+                  {(app.logoUrl || app.coverUrl) && (
+                    <div className="flex items-center gap-3 pt-1">
+                      {app.logoUrl && (
+                        <img src={app.logoUrl} alt="شعار المتجر" className="w-14 h-14 rounded-lg object-cover border border-[#E4E7E2]" />
+                      )}
+                      {app.coverUrl && (
+                        <img src={app.coverUrl} alt="غلاف المتجر" className="h-14 rounded-lg object-cover border border-[#E4E7E2]" />
+                      )}
+                    </div>
+                  )}
                   <p className="text-xs text-[#78827D]">{app.proofSummary}</p>
                 </div>
               </div>

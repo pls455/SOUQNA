@@ -50,7 +50,7 @@ import {
 } from '../ui/DesignSystemKit';
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
-import { getSupabaseProfile, inviteTeamMember, signInSupabaseEmail } from '../../lib/supabaseClient';
+import { getSupabaseProfile, inviteTeamMember, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { getPlatformPaymentStatus } from '../../services/paymentService';
 
 export function MerchantApp() {
@@ -119,13 +119,17 @@ export function MerchantApp() {
   const [appPhone, setAppPhone] = useState('');
   const [appRegion, setAppRegion] = useState<GazaRegion>('مدينة غزة');
   const [appDescription, setAppDescription] = useState('');
-  const [appProofName, setAppProofName] = useState('project_proof_document.pdf');
+  const [appProofName, setAppProofName] = useState('');
+  const [appProofUrl, setAppProofUrl] = useState('');
+  const [appPassword, setAppPassword] = useState('');
+  const [appPasswordConfirm, setAppPasswordConfirm] = useState('');
+  const [appRegisterLoading, setAppRegisterLoading] = useState(false);
   const [appLogoUploaded, setAppLogoUploaded] = useState(true);
   const [appCoverUploaded, setAppCoverUploaded] = useState(true);
   const [appLogoPreview, setAppLogoPreview] = useState<string>('');
   const [appCoverPreview, setAppCoverPreview] = useState<string>('');
   const [appError, setAppError] = useState<string | null>(null);
-  const [latestSubmittedAppId, setLatestSubmittedAppId] = useState<string>('app-1');
+  const [latestSubmittedAppId, setLatestSubmittedAppId] = useState<string>('');
   const [uploadingImage, setUploadingImage] = useState(false);
 
   const handleImageFileSelect = async (
@@ -206,7 +210,7 @@ export function MerchantApp() {
 
   // 1. AUTH & ONBOARDING
   const renderAuth = () => {
-    const handleRegisterSubmit = (e: React.FormEvent) => {
+    const handleRegisterSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!appStoreName.trim() || !appOwnerName.trim() || !appEmail.trim() || !appPhone.trim()) {
         setAppError('يرجى تعبئة اسم المتجر واسم المالك والبريد ورقم التواصل.');
@@ -216,7 +220,31 @@ export function MerchantApp() {
         setAppError(usernameValidation.error || 'اسم المستخدم غير صالح.');
         return;
       }
+      if (appPassword.length < 6) {
+        setAppError('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+        return;
+      }
+      if (appPassword !== appPasswordConfirm) {
+        setAppError('كلمتا المرور غير متطابقتين.');
+        return;
+      }
       setAppError(null);
+      setAppRegisterLoading(true);
+      // Create the merchant account first so the password works immediately,
+      // then attach the application to that account.
+      const signUp = await signUpSupabaseEmail({
+        email: appEmail.trim(),
+        password: appPassword,
+        fullName: appOwnerName.trim(),
+        role: 'merchant',
+        region: appRegion,
+        phone: appPhone.trim(),
+      });
+      setAppRegisterLoading(false);
+      if (!signUp.user) {
+        setAppError(signUp.error || 'تعذر إنشاء الحساب. تحقق من البريد أو جرّب لاحقاً.');
+        return;
+      }
       const created = submitStoreApplication({
         storeName: appStoreName.trim(),
         username: usernameValidation.normalized,
@@ -226,9 +254,12 @@ export function MerchantApp() {
         whatsapp: appPhone.trim().startsWith('970') ? appPhone.trim() : `970${appPhone.trim().replace(/^0/, '')}`,
         region: appRegion,
         description: appDescription.trim() || 'متجر محلي مسجل عبر تطبيق التاجر.',
-        proofDocumentName: appProofName,
+        proofDocumentName: appProofName || 'بدون مستند مرفق',
+        proofDocumentUrl: appProofUrl || undefined,
+        logoUrl: appLogoPreview || undefined,
+        coverUrl: appCoverPreview || undefined,
         proofSummary: 'مستند إثبات النشاط التجاري المرفوع من التاجر.',
-      });
+      }, signUp.user.id);
       setLatestSubmittedAppId(created.id);
       setMerchantScreen('review-status');
     };
@@ -462,24 +493,45 @@ export function MerchantApp() {
               />
               <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] text-[11px] font-bold text-[#153D35] cursor-pointer hover:bg-[#E6EFEA]">
                 <Upload className="w-3.5 h-3.5" />
-                <span>إرفاق ملف إثبات من الجهاز (صورة أو PDF)</span>
+                <span>{appProofUrl ? 'تم رفع المستند — تغيير' : 'إرفاق ملف إثبات من الجهاز (صورة)'}</span>
                 <input
                   type="file"
-                  accept="image/*,.pdf"
+                  accept="image/*"
                   className="hidden"
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      setAppProofName(file.name);
-                      showToast(`تم إرفاق المستند: ${file.name}`, 'info');
-                    }
+                    void handleImageFileSelect(e.target.files?.[0], 'proofs', (url, fileName) => {
+                      setAppProofUrl(url);
+                      setAppProofName(fileName);
+                      showToast(`تم إرفاق المستند: ${fileName}`, 'info');
+                    });
                   }}
                 />
               </label>
+              {appProofUrl && (
+                <a href={appProofUrl} target="_blank" rel="noreferrer" className="block text-[11px] font-bold text-[#2F7D58] underline">
+                  معاينة المستند المرفوع
+                </a>
+              )}
             </div>
 
-            <Button type="submit" variant="primary" className="w-full">
-              إرسال الطلب للمراجعة الإدارية
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <TextInput
+                label="كلمة المرور لحساب التاجر"
+                type="password"
+                value={appPassword}
+                onChange={(e) => setAppPassword(e.target.value)}
+                hint="6 أحرف على الأقل"
+              />
+              <TextInput
+                label="تأكيد كلمة المرور"
+                type="password"
+                value={appPasswordConfirm}
+                onChange={(e) => setAppPasswordConfirm(e.target.value)}
+              />
+            </div>
+
+            <Button type="submit" variant="primary" className="w-full" disabled={appRegisterLoading || uploadingImage}>
+              {appRegisterLoading ? 'جارٍ إنشاء الحساب وإرسال الطلب...' : 'إرسال الطلب للمراجعة الإدارية'}
             </Button>
           </form>
         )}
@@ -491,6 +543,13 @@ export function MerchantApp() {
   const renderReviewStatus = () => {
     const selectedApp =
       applications.find((a) => a.id === latestSubmittedAppId) || applications[0];
+    if (!selectedApp) {
+      return (
+        <div className="p-4 pb-24">
+          <EmptyState title="لا يوجد طلب بعد" description="قدّم طلب إنشاء متجر أولاً." />
+        </div>
+      );
+    }
 
     return (
       <div className="p-4 space-y-4 pb-24">
@@ -1546,6 +1605,16 @@ export function MerchantApp() {
 
   const renderScreen = () => {
     if (!merchantAuthorized && merchantScreen !== 'auth' && merchantScreen !== 'payment-return') return renderAuth();
+    if (merchantAuthorized && merchantScreen !== 'payment-return' && !currentStore) {
+      return (
+        <div className="p-4 pb-24">
+          <EmptyState
+            title="لا يوجد متجر مرتبط بحسابك بعد"
+            description="عند اعتماد طلب إنشاء المتجر من الإدارة سيظهر متجرك هنا."
+          />
+        </div>
+      );
+    }
     switch (merchantScreen) {
       case 'auth':
         return renderAuth();

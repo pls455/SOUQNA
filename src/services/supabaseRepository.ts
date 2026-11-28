@@ -15,6 +15,7 @@ export interface SupabaseBootstrapPayload {
   products: Product[];
   plans: SubscriptionPlan[];
   platformSettings: PlatformSettings | null;
+  applications: StoreApplication[];
 }
 
 /**
@@ -26,12 +27,13 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
   if (!isSupabaseConfigured || !client) return null;
 
   try {
-    const [catRes, storeRes, prodRes, planRes, settingsRes] = await Promise.all([
+    const [catRes, storeRes, prodRes, planRes, settingsRes, appRes] = await Promise.all([
       client.from('categories').select('*').order('sort_order', { ascending: true }),
       client.from('stores').select('*').order('created_at', { ascending: false }),
       client.from('products').select('*').eq('archived', false).order('created_at', { ascending: false }),
       client.from('subscription_plans').select('*'),
       client.from('platform_settings').select('*').eq('id', 1).maybeSingle(),
+      client.from('store_applications').select('*').order('submitted_at', { ascending: false }).limit(100),
     ]);
 
     if (catRes.error || storeRes.error || prodRes.error) {
@@ -119,7 +121,26 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
         }
       : null;
 
-    return { categories, stores, products, plans, platformSettings };
+    const applications: StoreApplication[] = (appRes.data || []).map((row) => ({
+      id: String(row.id),
+      storeName: String(row.store_name),
+      username: String(row.username),
+      ownerName: String(row.owner_name),
+      email: String(row.email),
+      phone: String(row.phone),
+      whatsapp: String(row.whatsapp),
+      region: row.region,
+      description: String(row.description || ''),
+      proofDocumentName: String(row.proof_document_name || ''),
+      proofDocumentUrl: row.proof_document_url ? String(row.proof_document_url) : undefined,
+      logoUrl: row.logo_url ? String(row.logo_url) : undefined,
+      coverUrl: row.cover_url ? String(row.cover_url) : undefined,
+      proofSummary: String(row.proof_summary || ''),
+      status: row.status,
+      submittedAt: String(row.submitted_at || ''),
+    }));
+
+    return { categories, stores, products, plans, platformSettings, applications };
   } catch {
     return null;
   }
@@ -166,6 +187,9 @@ export async function persistStoreApplicationToSupabase(
     region: app.region,
     description: app.description,
     proof_document_name: app.proofDocumentName,
+    proof_document_url: app.proofDocumentUrl || '',
+    logo_url: app.logoUrl || '',
+    cover_url: app.coverUrl || '',
     proof_summary: app.proofSummary,
     status: app.status,
   });

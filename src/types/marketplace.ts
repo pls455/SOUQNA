@@ -184,6 +184,9 @@ export interface StoreApplication {
   region: GazaRegion;
   description: string;
   proofDocumentName: string;
+  proofDocumentUrl?: string;
+  logoUrl?: string;
+  coverUrl?: string;
   proofSummary: string;
   status: ApplicationStatus;
   rejectionReason?: string;

@@ -153,7 +153,7 @@ interface MarketplaceContextValue {
     total: number;
   }) => Order;
 
-  submitStoreApplication: (app: Omit<StoreApplication, 'id' | 'status' | 'submittedAt'>) => StoreApplication;
+  submitStoreApplication: (app: Omit<StoreApplication, 'id' | 'status' | 'submittedAt'>, applicantId?: string | null) => StoreApplication;
   reviewStoreApplication: (
     appId: string,
     decision: 'approved' | 'rejected' | 'needs_info',
@@ -206,10 +206,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const [selectedRegion, setSelectedRegion] = useState<GazaRegion | 'الكل'>('الكل');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
-  const [selectedProductId, setSelectedProductId] = useState<string>('prod-1');
-  const [selectedStoreId, setSelectedStoreId] = useState<string>('store-1');
-  const [checkoutStoreId, setCheckoutStoreId] = useState<string>('store-1');
-  const [activeOrderId, setActiveOrderId] = useState<string>('ord-1047');
+  const [selectedProductId, setSelectedProductId] = useState<string>('');
+  const [selectedStoreId, setSelectedStoreId] = useState<string>('');
+  const [checkoutStoreId, setCheckoutStoreId] = useState<string>('');
+  const [activeOrderId, setActiveOrderId] = useState<string>('');
   const [initialSnap] = useState(() => localMarketplaceRepository.load());
 
   const [favorites, setFavorites] = useState<string[]>(initialSnap.favorites);
@@ -222,8 +222,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [products, setProducts] = useState<Product[]>(initialSnap.products);
   const [orders, setOrders] = useState<Order[]>(initialSnap.orders);
   const [applications, setApplications] = useState<StoreApplication[]>(initialSnap.applications);
-  const [selectedApplicationId, setSelectedApplicationId] = useState<string>('app-1');
-  const [activeMerchantStoreId, setActiveMerchantStoreId] = useState<string>('store-1');
+  const [selectedApplicationId, setSelectedApplicationId] = useState<string>('');
+  const [activeMerchantStoreId, setActiveMerchantStoreId] = useState<string>('');
   const [plans, setPlans] = useState<SubscriptionPlan[]>(initialSnap.plans);
   const [staff, setStaff] = useState<StaffMember[]>(initialSnap.staff);
   const [staffActivity, setStaffActivity] = useState<StaffActivityEntry[]>(initialSnap.staffActivity);
@@ -307,6 +307,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         if (remote.stores.length > 0) setStores(remote.stores);
         if (remote.products.length > 0) setProducts(remote.products);
         if (remote.plans.length > 0) setPlans(remote.plans);
+        if (remote.applications.length > 0) setApplications(remote.applications);
         if (remote.platformSettings) setPlatformSettings(remote.platformSettings);
       });
     }
@@ -562,7 +563,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return newOrder;
   };
 
-  const submitStoreApplication: MarketplaceContextValue['submitStoreApplication'] = (app) => {
+  const submitStoreApplication: MarketplaceContextValue['submitStoreApplication'] = (app, applicantId) => {
     const created: StoreApplication = {
       ...app,
       id: `app-${Date.now()}`,
@@ -571,7 +572,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
     setApplications((prev) => [created, ...prev]);
     setSelectedApplicationId(created.id);
-    void persistStoreApplicationToSupabase(created, authProfile?.id ?? null);
+    void persistStoreApplicationToSupabase(created, applicantId ?? authProfile?.id ?? null);
     showToast('تم إرسال طلب إنشاء المتجر للمراجعة الإدارية', 'success');
     return created;
   };

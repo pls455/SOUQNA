@@ -67,7 +67,7 @@ export interface MarketplaceSnapshot {
 }
 
 const STORAGE_KEY = 'souqna_marketplace_v1';
-export const CURRENT_VERSION = 3;
+export const CURRENT_VERSION = 4;
 
 export function getInitialSnapshot(): MarketplaceSnapshot {
   return {
@@ -88,8 +88,8 @@ export function getInitialSnapshot(): MarketplaceSnapshot {
     auditLogs: INITIAL_AUDIT_LOGS,
     platformSettings: INITIAL_PLATFORM_SETTINGS,
     cartsByStore: {},
-    favorites: ['prod-1'],
-    searchHistory: ['زيت زيتون', 'خزف', 'سماعة'],
+    favorites: [],
+    searchHistory: [],
     buyerAccount: {
       signedIn: false,
       name: 'زائر كريم',

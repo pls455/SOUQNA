@@ -1863,6 +1863,11 @@ export function BuyerApp() {
 
         {accountTab === 'orders' && (
           <div className="space-y-2.5">
+            {orders.length === 0 && (
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+                لا توجد طلبات بعد. عند إتمام أول طلب سيظهر هنا مع حالته.
+              </div>
+            )}
             {orders.map((ord) => (
               <button
                 key={ord.id}
@@ -2020,15 +2025,16 @@ export function BuyerApp() {
         </div>
       )}
 
-      <div className="flex-1">
+      <div className="flex-1 pb-20 md:pb-0">
         <PageTransition screenKey={buyerScreen}>{renderScreenBody()}</PageTransition>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (fixed so it never floats mid-page) */}
       <nav
         aria-label="تنقل المشتري السفلي"
-        className="md:hidden sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E7E2] grid grid-cols-5 h-16 px-1"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E7E2]"
       >
+        <div className="grid grid-cols-5 h-16 px-1 max-w-6xl mx-auto w-full">
         {[
           { id: 'home', label: 'الرئيسية', icon: Home },
           { id: 'categories', label: 'التصنيفات', icon: LayoutGrid },
@@ -2076,6 +2082,7 @@ export function BuyerApp() {
             </button>
           );
         })}
+        </div>
       </nav>
 
       {/* WhatsApp Prefilled Message Modal */}

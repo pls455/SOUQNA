@@ -50,7 +50,7 @@ import {
 } from '../ui/DesignSystemKit';
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
-import { getSupabaseProfile, inviteTeamMember, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
+import { checkUsernameAvailable, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { getPlatformPaymentStatus } from '../../services/paymentService';
 
 export function MerchantApp() {
@@ -208,6 +208,29 @@ export function MerchantApp() {
     [appUsername, stores]
   );
 
+  // Live availability check against Supabase (stores + pending applications)
+  const [usernameRemoteStatus, setUsernameRemoteStatus] = useState<
+    'idle' | 'checking' | 'taken' | 'available'
+  >('idle');
+
+  useEffect(() => {
+    if (!usernameValidation.valid) {
+      setUsernameRemoteStatus('idle');
+      return;
+    }
+    setUsernameRemoteStatus('checking');
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const result = await checkUsernameAvailable(usernameValidation.normalized);
+      if (cancelled) return;
+      setUsernameRemoteStatus(result === false ? 'taken' : result === true ? 'available' : 'idle');
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [appUsername, usernameValidation.valid, usernameValidation.normalized]);
+
   // 1. AUTH & ONBOARDING
   const renderAuth = () => {
     const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -218,6 +241,16 @@ export function MerchantApp() {
       }
       if (!usernameValidation.valid) {
         setAppError(usernameValidation.error || 'اسم المستخدم غير صالح.');
+        return;
+      }
+      if (usernameRemoteStatus === 'checking') {
+        setAppError('جارٍ التحقق من توفر اسم المستخدم، انتظر لحظة.');
+        return;
+      }
+      const remoteAvailability = await checkUsernameAvailable(usernameValidation.normalized);
+      if (remoteAvailability === false) {
+        setUsernameRemoteStatus('taken');
+        setAppError('اسم المستخدم مستخدم بالفعل، جرّب اسماً آخر.');
         return;
       }
       if (appPassword.length < 6) {
@@ -382,14 +415,27 @@ export function MerchantApp() {
                 value={appUsername}
                 onChange={(e) => setAppUsername(e.target.value)}
                 placeholder="gaza_crafts.01"
-                error={appUsername ? (usernameValidation.valid ? undefined : usernameValidation.error) : undefined}
+                error={
+                  appUsername
+                    ? !usernameValidation.valid
+                      ? usernameValidation.error
+                      : usernameRemoteStatus === 'taken'
+                        ? 'اسم المستخدم مستخدم بالفعل، جرّب اسماً آخر.'
+                        : undefined
+                    : undefined
+                }
               />
               <div className="text-[11px] text-[#78827D] space-y-0.5 bg-[#F6F4EE] p-2.5 rounded-xl">
                 <div>قواعد اسم المستخدم:</div>
                 <div>· يبدأ بحرف إنجليزي، 3 أحرف على الأقل</div>
                 <div>· يسمح بالإنجليزية والأرقام والنقطة (.) والشرطة السفلية (_)</div>
                 <div>· لا يتكرر بين المتاجر (غير حساس لحالة الأحرف)</div>
-                {appUsername && usernameValidation.valid && (
+                {appUsername && usernameValidation.valid && usernameRemoteStatus === 'checking' && (
+                  <div className="text-[#78827D] font-bold pt-1">
+                    جارٍ التحقق من توفر الاسم...
+                  </div>
+                )}
+                {appUsername && usernameValidation.valid && usernameRemoteStatus === 'available' && (
                   <div className="text-[#2F7D58] font-bold pt-1">
                     الاسم متاح وصالح: @{usernameValidation.normalized}
                   </div>

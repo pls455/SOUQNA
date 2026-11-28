@@ -841,9 +841,17 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         .from('payments')
         .update({ status: 'paid', paid_at: nowIso, activated_at: nowIso })
         .eq('id', paymentId);
-      if (payment.inviteCodeId) {
+      // Read the invite code from the live row: the admin's local payment
+      // state can predate the request or lack the field.
+      const { data: paymentRow } = await client
+        .from('payments')
+        .select('invite_code_id')
+        .eq('id', paymentId)
+        .maybeSingle();
+      const inviteCodeId = (paymentRow?.invite_code_id as string | undefined) || payment.inviteCodeId;
+      if (inviteCodeId) {
         await client.rpc('redeem_invite_code', {
-          p_code_id: payment.inviteCodeId,
+          p_code_id: inviteCodeId,
           p_store_id: payment.storeId,
           p_plan_id: planId || 'pro',
         });

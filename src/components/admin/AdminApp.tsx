@@ -220,6 +220,12 @@ export function AdminApp() {
 
   // Platform settings draft & reset confirm
   const [settingsDraft, setSettingsDraft] = useState(platformSettings);
+
+  // Keep the settings form in sync with the shared settings (bootstrap can
+  // replace them after mount; a stale draft made toggles look stuck).
+  useEffect(() => {
+    setSettingsDraft(platformSettings);
+  }, [platformSettings]);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   useEffect(() => {

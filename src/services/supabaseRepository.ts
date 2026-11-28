@@ -214,3 +214,23 @@ export async function persistStoreApplicationToSupabase(
   });
   return !error;
 }
+
+export async function persistPlatformSettingsToSupabase(
+  settings: PlatformSettings
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client
+    .from('platform_settings')
+    .update({
+      platform_name: settings.platformName,
+      supported_regions: settings.supportedRegions,
+      username_min_length: settings.usernameMinLength,
+      guest_checkout_enabled: settings.guestCheckoutEnabled,
+      maintenance_mode: settings.maintenanceMode,
+      support_whatsapp: settings.supportWhatsapp,
+      buyer_terms_summary: settings.buyerTermsSummary,
+    })
+    .eq('id', 1);
+  return !error;
+}

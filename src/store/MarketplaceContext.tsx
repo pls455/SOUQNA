@@ -14,6 +14,7 @@ import {
 import {
   fetchSupabaseMarketplaceData,
   persistOrderToSupabase,
+  persistPlatformSettingsToSupabase,
   persistStoreApplicationToSupabase,
 } from '../services/supabaseRepository';
 import type {
@@ -188,7 +189,7 @@ interface MarketplaceContextValue {
   resolveReport: (reportId: string, status: 'resolved' | 'dismissed') => void;
   updateComplaintStatus: (complaintId: string, status: OrderComplaint['status']) => void;
   toggleUserStatus: (userId: string) => void;
-  updatePlatformSettings: (patch: Partial<PlatformSettings>) => void;
+  updatePlatformSettings: (patch: Partial<PlatformSettings>) => Promise<void>;
 }
 
 const MarketplaceContext = createContext<MarketplaceContextValue | null>(null);
@@ -1010,8 +1011,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('تم تعديل اسم التصنيف', 'success');
   };
 
-  const updatePlatformSettings = (patch: Partial<PlatformSettings>) => {
-    setPlatformSettings((prev) => ({ ...prev, ...patch }));
+  const updatePlatformSettings = async (patch: Partial<PlatformSettings>) => {
+    const next = { ...platformSettings, ...patch };
+    setPlatformSettings(next);
+    const persisted = await persistPlatformSettingsToSupabase(next);
+    if (isSupabaseConfigured && !persisted) {
+      showToast('حُفظت الإعدادات محلياً فقط — تعذر الحفظ في قاعدة البيانات', 'danger');
+      return;
+    }
     pushAudit('تحديث إعدادات المنصة', 'الإعدادات العامة', 'تعديل إعدادات التشغيل والمناطق', 'info');
     showToast('تم حفظ إعدادات المنصة', 'success');
   };

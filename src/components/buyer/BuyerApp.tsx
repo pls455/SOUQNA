@@ -100,6 +100,7 @@ export function BuyerApp() {
     updateOrderStatus,
     addProductReview,
     showToast,
+    platformSettings,
   } = useMarketplace();
 
   // Search & Filter states
@@ -2016,6 +2017,24 @@ export function BuyerApp() {
         return renderHome();
     }
   };
+
+  // Maintenance mode gates the buyer storefront only. The merchant portal and
+  // the admin panel stay reachable so the admin can always turn it back off.
+  if (platformSettings.maintenanceMode) {
+    return (
+      <div dir="rtl" className="min-h-[80vh] flex items-center justify-center p-6 bg-[#F6F4EE]">
+        <div className="text-center space-y-3 max-w-sm">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#153D35] text-white flex items-center justify-center text-xl font-extrabold">
+            س
+          </div>
+          <h1 className="text-lg font-extrabold text-[#252A28]">المنصة في وضع الصيانة</h1>
+          <p className="text-sm text-[#78827D] leading-relaxed">
+            نجري تحديثات لتحسين الخدمة. نعود إليك قريباً بإذن الله.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-full flex flex-col justify-between bg-[#F6F4EE] relative max-w-6xl mx-auto w-full">

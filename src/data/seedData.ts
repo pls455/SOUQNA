@@ -28,12 +28,12 @@ export const GAZA_REGIONS: GazaRegion[] = [
 // Platform taxonomy (configuration, not demo content). Counts are zero until
 // real products exist in Supabase.
 export const INITIAL_CATEGORIES: Category[] = [
-  { id: 'cat-food', name: 'المنتجات الغذائية والمونة', slug: 'food', iconName: 'Utensils', productCount: 0, active: true, sortOrder: 1 },
-  { id: 'cat-crafts', name: 'الحرف والخزف اليدوي', slug: 'crafts', iconName: 'Palette', productCount: 0, active: true, sortOrder: 2 },
-  { id: 'cat-fashion', name: 'الحقائب والجلديات', slug: 'leather', iconName: 'ShoppingBag', productCount: 0, active: true, sortOrder: 3 },
-  { id: 'cat-tech', name: 'الإلكترونيات والملحقات', slug: 'tech', iconName: 'Headphones', productCount: 0, active: true, sortOrder: 4 },
-  { id: 'cat-home', name: 'مستلزمات المنزل', slug: 'home', iconName: 'Home', productCount: 0, active: true, sortOrder: 5 },
-  { id: 'cat-care', name: 'العناية الطبيعية', slug: 'care', iconName: 'Sparkles', productCount: 0, active: true, sortOrder: 6 },
+  { id: 'a0000000-0000-4000-8000-000000000001', name: 'المنتجات الغذائية والمونة', slug: 'food', iconName: 'Utensils', productCount: 0, active: true, sortOrder: 1 },
+  { id: 'a0000000-0000-4000-8000-000000000002', name: 'الحرف والخزف اليدوي', slug: 'crafts', iconName: 'Palette', productCount: 0, active: true, sortOrder: 2 },
+  { id: 'a0000000-0000-4000-8000-000000000003', name: 'الحقائب والجلديات', slug: 'leather', iconName: 'ShoppingBag', productCount: 0, active: true, sortOrder: 3 },
+  { id: 'a0000000-0000-4000-8000-000000000004', name: 'الإلكترونيات والملحقات', slug: 'tech', iconName: 'Headphones', productCount: 0, active: true, sortOrder: 4 },
+  { id: 'a0000000-0000-4000-8000-000000000005', name: 'مستلزمات المنزل', slug: 'home', iconName: 'Home', productCount: 0, active: true, sortOrder: 5 },
+  { id: 'a0000000-0000-4000-8000-000000000006', name: 'العناية الطبيعية', slug: 'care', iconName: 'Sparkles', productCount: 0, active: true, sortOrder: 6 },
 ];
 
 // No demo content: the marketplace starts empty and fills from Supabase.

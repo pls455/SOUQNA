@@ -736,6 +736,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     void insertProductToSupabase(created).then((remoteId) => {
       if (remoteId) {
         setProducts((prev) => prev.map((p) => (p.id === created.id ? { ...p, id: remoteId } : p)));
+      } else if (isSupabaseConfigured) {
+        // Roll the optimistic insert back: a product that only exists locally
+        // disappears on reload and the merchant would never know why.
+        setProducts((prev) => prev.filter((p) => p.id !== created.id));
+        showToast('تعذر حفظ المنتج في قاعدة البيانات — حاول مرة أخرى', 'danger');
       }
     });
     setProducts((prev) => [created, ...prev]);

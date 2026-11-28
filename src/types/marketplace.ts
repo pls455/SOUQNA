@@ -237,6 +237,7 @@ export interface PaymentRecord {
   externalPaymentId?: string;
   activated?: boolean;
   planId?: PlanTier;
+  inviteCodeId?: string;
   date: string;
 }
 

@@ -50,7 +50,20 @@ import {
   VerifiedBadge,
 } from '../ui/DesignSystemKit';
 import { PageTransition, SmoothMenuOverlay } from '../ui/MotionPrimitives';
-import { getSupabaseProfile, inviteTeamMember, signInSupabaseEmail } from '../../lib/supabaseClient';
+import { getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail } from '../../lib/supabaseClient';
+
+interface AdminInviteCode {
+  id: string;
+  code: string;
+  kind: 'founding_store' | 'admin';
+  discount_pro_percent: number;
+  discount_business_percent: number;
+  discount_ultra_percent: number;
+  discount_months: number;
+  max_uses: number;
+  uses_count: number;
+  active: boolean;
+}
 
 const ADMIN_NAV_ITEMS: { id: AdminScreenId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'dashboard', label: 'لوحة المؤشرات', icon: LayoutDashboard },
@@ -145,6 +158,54 @@ export function AdminApp() {
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editingCatName, setEditingCatName] = useState('');
   const [newCouponCode, setNewCouponCode] = useState('');
+  const [inviteCodes, setInviteCodes] = useState<AdminInviteCode[]>([]);
+  const [newInviteCode, setNewInviteCode] = useState('');
+  const [newInviteUses, setNewInviteUses] = useState('1');
+  const [newInvitePro, setNewInvitePro] = useState('10');
+  const [newInviteBusiness, setNewInviteBusiness] = useState('15');
+  const [newInviteUltra, setNewInviteUltra] = useState('0');
+  const [newInviteMonths, setNewInviteMonths] = useState('2');
+
+  const refreshInviteCodes = async () => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { data } = await client
+      .from('invite_codes')
+      .select('id,code,kind,discount_pro_percent,discount_business_percent,discount_ultra_percent,discount_months,max_uses,uses_count,active')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    setInviteCodes((data as AdminInviteCode[]) || []);
+  };
+
+  useEffect(() => {
+    refreshInviteCodes();
+  }, []);
+
+  const createAdminInviteCode = async () => {
+    const client = getSupabaseClient();
+    const code = newInviteCode.trim().toUpperCase();
+    if (!client || !code) return;
+    const { error } = await client.from('invite_codes').insert({
+      code,
+      kind: 'admin',
+      max_uses: Math.max(Number(newInviteUses) || 1, 1),
+      discount_pro_percent: Math.max(Number(newInvitePro) || 0, 0),
+      discount_business_percent: Math.max(Number(newInviteBusiness) || 0, 0),
+      discount_ultra_percent: Math.max(Number(newInviteUltra) || 0, 0),
+      discount_months: Math.max(Number(newInviteMonths) || 1, 1),
+    });
+    if (!error) {
+      setNewInviteCode('');
+      refreshInviteCodes();
+    }
+  };
+
+  const toggleInviteCode = async (id: string, active: boolean) => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    await client.from('invite_codes').update({ active: !active }).eq('id', id);
+    refreshInviteCodes();
+  };
   const [newCouponPercent, setNewCouponPercent] = useState('15');
   const [newCouponScope, setNewCouponScope] = useState('ترقية الباقات');
 
@@ -1290,6 +1351,80 @@ export function AdminApp() {
                     </div>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
+              <h2 className="text-sm font-bold text-[#252A28]">أكواد الدعوة</h2>
+              <p className="text-[11px] text-[#78827D]">
+                أكواد "المتاجر الأولى" تُنشأ تلقائياً لأول 10 متاجر مسجلة (استخدام واحد: خصم 15% على
+                Business و10% على Pro لمدة شهرين). هنا تنشئ أكواداً مخصصة بعدد استخدامات وخصومات ومدة
+                تحددها.
+              </p>
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-2 items-end">
+                <TextInput
+                  label="الكود"
+                  value={newInviteCode}
+                  onChange={(e) => setNewInviteCode(e.target.value)}
+                  placeholder="RAMADAN30"
+                  dir="ltr"
+                />
+                <TextInput
+                  label="عدد الاستخدامات"
+                  type="number"
+                  value={newInviteUses}
+                  onChange={(e) => setNewInviteUses(e.target.value)}
+                />
+                <TextInput
+                  label="مدة الخصم (أشهر)"
+                  type="number"
+                  value={newInviteMonths}
+                  onChange={(e) => setNewInviteMonths(e.target.value)}
+                />
+                <TextInput
+                  label="خصم Pro %"
+                  type="number"
+                  value={newInvitePro}
+                  onChange={(e) => setNewInvitePro(e.target.value)}
+                />
+                <TextInput
+                  label="خصم Business %"
+                  type="number"
+                  value={newInviteBusiness}
+                  onChange={(e) => setNewInviteBusiness(e.target.value)}
+                />
+                <TextInput
+                  label="خصم Ultra %"
+                  type="number"
+                  value={newInviteUltra}
+                  onChange={(e) => setNewInviteUltra(e.target.value)}
+                />
+              </div>
+              <div>
+                <Button variant="primary" onClick={createAdminInviteCode}>
+                  إنشاء كود دعوة
+                </Button>
+              </div>
+              <div className="divide-y divide-[#E4E7E2]">
+                {inviteCodes.map((c) => (
+                  <div key={c.id} className="py-2.5 flex items-center justify-between text-xs">
+                    <div>
+                      <div className="font-mono font-bold text-[#153D35]" dir="ltr">{c.code}</div>
+                      <div className="text-[11px] text-[#78827D] tabular-nums">
+                        {c.kind === 'founding_store' ? 'متجر أولي' : 'كود إدارة'} · Pro {c.discount_pro_percent}%
+                        {' · '}Business {c.discount_business_percent}%
+                        {' · '}Ultra {c.discount_ultra_percent}% · {c.discount_months} شهر · استخدام{' '}
+                        {c.uses_count}/{c.max_uses}
+                      </div>
+                    </div>
+                    <Button size="sm" variant={c.active ? 'outline' : 'primary'} onClick={() => toggleInviteCode(c.id, c.active)}>
+                      {c.active ? 'تعطيل' : 'تفعيل'}
+                    </Button>
+                  </div>
+                ))}
+                {inviteCodes.length === 0 && (
+                  <p className="py-3 text-[11px] text-[#78827D]">لا توجد أكواد دعوة بعد.</p>
+                )}
               </div>
             </div>
           </div>

@@ -155,6 +155,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       externalPaymentId: row.external_payment_id ? String(row.external_payment_id) : undefined,
       activated: Boolean(row.activated_at),
       planId: row.plan_id || undefined,
+      inviteCodeId: row.invite_code_id ? String(row.invite_code_id) : undefined,
       date: String(row.created_at || '').slice(0, 10),
     }));
 

@@ -50,7 +50,7 @@ import {
 } from '../ui/DesignSystemKit';
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
-import { checkUsernameAvailable, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
+import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { getPlatformPaymentStatus } from '../../services/paymentService';
 
 export function MerchantApp() {
@@ -237,6 +237,23 @@ export function MerchantApp() {
   const [payingPlanId, setPayingPlanId] = useState<PlanTier | null>(null);
   const [payRequestLoading, setPayRequestLoading] = useState(false);
   const [payRequest, setPayRequest] = useState<{ paymentId: string; amount: number; planName: string } | null>(null);
+  const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [storeInviteCode, setStoreInviteCode] = useState<string | null>(null);
+
+  // Founding stores (first 10 registered) each have exactly one invite code to give away.
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client || !currentStore?.id) return;
+    let cancelled = false;
+    client
+      .rpc('get_store_invite_code', { p_store_id: currentStore.id })
+      .then(({ data, error }) => {
+        if (!cancelled && !error && typeof data === 'string' && data) setStoreInviteCode(data);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentStore?.id]);
 
   // 1. AUTH & ONBOARDING
   const renderAuth = () => {
@@ -1359,13 +1376,20 @@ export function MerchantApp() {
                 <p className="text-xs text-[#78827D]">
                   اختر طريقة الدفع. عبر واتساب: ترسل طلبك وتنسّق الدفع مع الإدارة، ثم يتم تفعيل الخطة يدوياً.
                 </p>
+                <TextInput
+                  label="كود الدعوة (اختياري)"
+                  value={inviteCodeInput}
+                  onChange={(e) => setInviteCodeInput(e.target.value)}
+                  placeholder="SOUQNA-XXXX"
+                  dir="ltr"
+                />
                 <Button
                   variant="primary"
                   className="w-full"
                   disabled={payRequestLoading}
                   onClick={async () => {
                     setPayRequestLoading(true);
-                    const res = await requestPlanUpgrade(currentStore.id, payingPlanId);
+                    const res = await requestPlanUpgrade(currentStore.id, payingPlanId, inviteCodeInput.trim() || undefined);
                     setPayRequestLoading(false);
                     if (res) {
                       setPayRequest({
@@ -1406,6 +1430,25 @@ export function MerchantApp() {
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Founding-store invite code (first 10 registered stores) */}
+        {storeInviteCode && (
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+            <h2 className="text-sm font-extrabold text-[#252A28]">كود الدعوة الخاص بمتجرك</h2>
+            <p className="text-xs text-[#78827D]">
+              لأن متجرك من أوائل 10 متاجر مسجلة، لديك كود واحد يمنح تاجراً جديداً خصم 15% على
+              Business و10% على Pro لأول شهرين. يُستخدم مرة واحدة فقط.
+            </p>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 text-center font-mono font-bold text-[#153D35] bg-[#F5F7F4] rounded-xl py-2" dir="ltr">
+                {storeInviteCode}
+              </code>
+              <Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(storeInviteCode)}>
+                <Copy className="w-4 h-4" />
+              </Button>
+            </div>
           </div>
         )}
 

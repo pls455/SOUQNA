@@ -174,7 +174,7 @@ interface MarketplaceContextValue {
   updateOrderInternalNote: (orderId: string, note: string) => void;
 
   upgradeStorePlan: (storeId: string, tier: PlanTier) => void;
-  requestPlanUpgrade: (storeId: string, tier: PlanTier) => Promise<{ paymentId: string; amount: number } | null>;
+  requestPlanUpgrade: (storeId: string, tier: PlanTier, inviteCode?: string) => Promise<{ paymentId: string; amount: number } | null>;
   adminActivatePlanPayment: (paymentId: string) => Promise<void>;
   updatePlan: (planId: PlanTier, patch: Partial<SubscriptionPlan>) => void;
   addStaffMember: (member: Omit<StaffMember, 'id' | 'lastActivity'>) => void;
@@ -793,7 +793,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   // Manual (WhatsApp) plan payment: creates a pending payment and leaves
   // activation to the admin after payment is coordinated over WhatsApp.
-  const requestPlanUpgrade: MarketplaceContextValue['requestPlanUpgrade'] = async (storeId, tier) => {
+  const requestPlanUpgrade: MarketplaceContextValue['requestPlanUpgrade'] = async (storeId, tier, inviteCode) => {
     const store = stores.find((s) => s.id === storeId);
     const planObj = plans.find((p) => p.id === tier);
     if (!store || !planObj) return null;
@@ -803,7 +803,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       return null;
     }
     try {
-      const res = await requestManualPlanPayment(storeId, tier);
+      const res = await requestManualPlanPayment(storeId, tier, inviteCode);
       setPayments((prev) => [
         {
           id: res.paymentId,
@@ -811,7 +811,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           storeName: store.name,
           type: 'subscription',
           description: `طلب اشتراك ${planObj.name} عبر واتساب`,
-          amount: planObj.monthlyPrice,
+          amount: res.amount,
           status: 'pending',
           activated: false,
           planId: tier,
@@ -839,6 +839,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         .from('payments')
         .update({ status: 'paid', paid_at: nowIso, activated_at: nowIso })
         .eq('id', paymentId);
+      if (payment.inviteCodeId) {
+        await client.rpc('redeem_invite_code', {
+          p_code_id: payment.inviteCodeId,
+          p_store_id: payment.storeId,
+          p_plan_id: planId || 'pro',
+        });
+      }
       if (planId) {
         const start = nowIso.slice(0, 10);
         const endDate = new Date();

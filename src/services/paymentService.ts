@@ -50,6 +50,8 @@ export interface ManualPlanPaymentResponse {
   paymentId: string;
   status: PaymentStatus;
   amount: number;
+  discountPercent?: number;
+  discountMonths?: number;
   karamPayEnabled: boolean;
   error?: string;
 }
@@ -57,15 +59,17 @@ export interface ManualPlanPaymentResponse {
 /**
  * Manual (WhatsApp) plan payment: creates a pending subscription payment row
  * that the admin activates after confirming payment over WhatsApp.
+ * An optional invite code discounts the amount and is redeemed on activation.
  */
 export async function requestManualPlanPayment(
   storeId: string,
-  planId: 'pro' | 'business' | 'ultra'
+  planId: 'pro' | 'business' | 'ultra',
+  inviteCode?: string
 ): Promise<ManualPlanPaymentResponse> {
   const response = await fetch('/api/payments/request-manual', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-    body: JSON.stringify({ storeId, planId }),
+    body: JSON.stringify({ storeId, planId, ...(inviteCode ? { inviteCode } : {}) }),
   });
   const data = (await response.json()) as ManualPlanPaymentResponse;
   if (!response.ok || !data.ok) {

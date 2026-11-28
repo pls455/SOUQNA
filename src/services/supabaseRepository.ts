@@ -18,6 +18,7 @@ export interface SupabaseBootstrapPayload {
   platformSettings: PlatformSettings | null;
   applications: StoreApplication[];
   payments: PaymentRecord[];
+  orders: Order[];
 }
 
 /**
@@ -29,7 +30,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
   if (!isSupabaseConfigured || !client) return null;
 
   try {
-    const [catRes, storeRes, prodRes, planRes, settingsRes, appRes, payRes] = await Promise.all([
+    const [catRes, storeRes, prodRes, planRes, settingsRes, appRes, payRes, ordRes] = await Promise.all([
       client.from('categories').select('*').order('sort_order', { ascending: true }),
       client.from('stores').select('*').order('created_at', { ascending: false }),
       client.from('products').select('*').eq('archived', false).order('created_at', { ascending: false }),
@@ -37,6 +38,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       client.from('platform_settings').select('*').eq('id', 1).maybeSingle(),
       client.from('store_applications').select('*').order('submitted_at', { ascending: false }).limit(100),
       client.from('payments').select('*').order('created_at', { ascending: false }).limit(100),
+      client.from('orders').select('*').order('created_at', { ascending: false }).limit(200),
     ]);
 
     if (catRes.error || storeRes.error || prodRes.error) {
@@ -161,7 +163,29 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       date: String(row.created_at || '').slice(0, 10),
     }));
 
-    return { categories, stores, products, plans, platformSettings, applications, payments };
+    const orders: Order[] = (ordRes.data || []).map((row) => ({
+      id: String(row.id),
+      orderNumber: String(row.order_number),
+      storeId: String(row.store_id),
+      storeName: String(row.store_name || ''),
+      customerName: String(row.customer_name || ''),
+      customerPhone: String(row.customer_phone || ''),
+      region: row.region,
+      address: String(row.address || ''),
+      notes: row.notes ? String(row.notes) : undefined,
+      channel: row.channel === 'whatsapp' ? 'whatsapp' : 'platform',
+      isGuest: Boolean(row.is_guest),
+      items: Array.isArray(row.items) ? (row.items as Order['items']) : [],
+      subtotal: Number(row.subtotal || 0),
+      deliveryFee: row.delivery_fee != null ? Number(row.delivery_fee) : null,
+      total: Number(row.total || 0),
+      status: row.status,
+      internalNote: row.internal_note ? String(row.internal_note) : undefined,
+      timeline: Array.isArray(row.timeline) ? (row.timeline as Order['timeline']) : [],
+      createdAt: String(row.created_at || ''),
+    }));
+
+    return { categories, stores, products, plans, platformSettings, applications, payments, orders };
   } catch {
     return null;
   }
@@ -370,5 +394,24 @@ export async function deleteProductFromSupabase(productId: string): Promise<bool
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return false;
   const { error } = await client.from('products').delete().eq('id', productId);
+  return !error;
+}
+
+/**
+ * Persists an order status change (and its appended timeline) by order number.
+ * The DB trigger notifies the buyer on status change.
+ */
+export async function updateOrderStatusInSupabase(
+  orderNumber: string,
+  status: string,
+  timeline: unknown,
+  internalNote?: string
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client
+    .from('orders')
+    .update({ status, timeline, ...(internalNote !== undefined ? { internal_note: internalNote } : {}) })
+    .eq('order_number', orderNumber);
   return !error;
 }

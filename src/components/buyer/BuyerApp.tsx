@@ -164,7 +164,8 @@ export function BuyerApp() {
       if (authMode === 'login') {
         const result = await signInSupabaseEmail(email, authPassword);
         if (result.error || !result.user) {
-          setAuthError('بيانات الدخول غير صحيحة. تحقق من البريد وكلمة المرور.');
+          console.error('buyer login failed:', result.error);
+          setAuthError(`تعذر تسجيل الدخول: ${result.error || 'خطأ غير معروف'}`);
           return;
         }
         showToast('تم تسجيل الدخول بنجاح', 'success');
@@ -1594,7 +1595,7 @@ export function BuyerApp() {
             </button>
             <h1 className="text-base font-extrabold text-[#252A28]">إتمام الطلب</h1>
           </div>
-          <StatusBadge tone="info" label="طلب كضيف بدون تسجيل" />
+          <StatusBadge tone="info" label={authProfile ? 'طلب بحسابك المسجل' : 'طلب كضيف بدون تسجيل'} />
         </div>
 
         {orderFailedBanner && (
@@ -1882,15 +1883,17 @@ export function BuyerApp() {
                 </p>
               </div>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                void signOut().then(() => showToast('تم تسجيل الخروج والعودة لوضع الضيف', 'info'));
-              }}
-            >
-              تسجيل الخروج
-            </Button>
+            {authProfile && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void signOut().then(() => showToast('تم تسجيل الخروج والعودة لوضع الضيف', 'info'));
+                }}
+              >
+                تسجيل الخروج
+              </Button>
+            )}
           </div>
         </div>
 

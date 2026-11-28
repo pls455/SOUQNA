@@ -20,6 +20,7 @@ import {
   updateStoreApplicationStatusInSupabase,
   updateStoreRowInSupabase,
   persistOrderToSupabase,
+  updateOrderStatusInSupabase,
   persistPlatformSettingsToSupabase,
   persistPlanToSupabase,
   persistStoreApplicationToSupabase,
@@ -334,6 +335,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         setProducts(remote.products);
         setApplications(remote.applications);
         setPayments(remote.payments);
+        // Server orders first; keep any local order that never synced (offline).
+        setOrders((prev) => {
+          const remoteNumbers = new Set(remote.orders.map((o) => o.orderNumber));
+          const unsynced = prev.filter((o) => !remoteNumbers.has(o.orderNumber));
+          return [...remote.orders, ...unsynced];
+        });
         if (remote.plans.length > 0) setPlans(remote.plans);
         if (remote.platformSettings) setPlatformSettings(remote.platformSettings);
       });
@@ -799,11 +806,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     actor: string,
     note?: string
   ) => {
+    const target = orders.find((o) => o.id === orderId);
     setOrders((prev) =>
       prev.map((o) =>
         o.id === orderId ? appendOrderTimeline(o, nextStatus, actor, note, 'الآن') : o
       )
     );
+    if (target) {
+      const updated = appendOrderTimeline(target, nextStatus, actor, note, 'الآن');
+      void updateOrderStatusInSupabase(target.orderNumber, nextStatus, updated.timeline);
+    }
     showToast('تم تحديث حالة الطلب وتسجيلها في التسلسل الزمني', 'success');
   };
 

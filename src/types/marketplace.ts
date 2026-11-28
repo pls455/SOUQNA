@@ -14,6 +14,7 @@ export type BuyerScreenId =
 export type MerchantScreenId =
   | 'auth'
   | 'review-status'
+  | 'payment-return'
   | 'dashboard'
   | 'products'
   | 'orders'
@@ -74,6 +75,8 @@ export interface Category {
 
 export interface Store {
   id: string;
+  /** Supabase auth user id of the owner; undefined for seed/demo stores. */
+  ownerId?: string;
   name: string;
   username: string;
   ownerName: string;

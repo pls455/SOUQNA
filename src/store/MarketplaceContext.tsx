@@ -7,6 +7,7 @@ import {
   type SupabaseProfile,
 } from '../lib/supabaseClient';
 import {
+  CURRENT_VERSION,
   localMarketplaceRepository,
   type BuyerAccountState,
 } from '../services/marketplaceRepository';
@@ -317,7 +318,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     localMarketplaceRepository.save({
-      version: 2,
+      version: CURRENT_VERSION,
       categories,
       stores,
       products,
@@ -570,7 +571,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
     setApplications((prev) => [created, ...prev]);
     setSelectedApplicationId(created.id);
-    void persistStoreApplicationToSupabase(created);
+    void persistStoreApplicationToSupabase(created, authProfile?.id ?? null);
     showToast('تم إرسال طلب إنشاء المتجر للمراجعة الإدارية', 'success');
     return created;
   };

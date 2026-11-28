@@ -50,6 +50,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
 
     const stores: Store[] = (storeRes.data || []).map((row) => ({
       id: String(row.id),
+      ownerId: row.owner_id ? String(row.owner_id) : undefined,
       name: String(row.name),
       username: String(row.username),
       ownerName: String(row.owner_name),
@@ -149,11 +150,13 @@ export async function persistOrderToSupabase(order: Order): Promise<boolean> {
 }
 
 export async function persistStoreApplicationToSupabase(
-  app: StoreApplication
+  app: StoreApplication,
+  applicantId?: string | null
 ): Promise<boolean> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return false;
   const { error } = await client.from('store_applications').insert({
+    applicant_id: applicantId || null,
     store_name: app.storeName,
     username: app.username,
     owner_name: app.ownerName,

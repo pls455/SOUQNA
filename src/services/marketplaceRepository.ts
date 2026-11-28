@@ -67,7 +67,7 @@ export interface MarketplaceSnapshot {
 }
 
 const STORAGE_KEY = 'souqna_marketplace_v1';
-const CURRENT_VERSION = 3;
+export const CURRENT_VERSION = 3;
 
 export function getInitialSnapshot(): MarketplaceSnapshot {
   return {

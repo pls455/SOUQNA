@@ -81,3 +81,36 @@ export const PLATFORM_PRICES: Record<string, number> = {
 };
 
 export const paymentMemory = new Map<string, { id: string; status: string; activated: boolean; externalPaymentId?: string; checkoutUrl?: string }>();
+
+/**
+ * Calls Supabase PostgREST with the caller's own Bearer token so RLS applies
+ * as that user. Returns null when Supabase env is missing or the call fails.
+ */
+export async function supabaseRest(
+  ctx: PagesContext,
+  path: string,
+  init: { method?: string; body?: unknown; prefer?: string } = {}
+): Promise<{ ok: boolean; status: number; data: unknown } | null> {
+  const supabaseUrl = ctx.env.SUPABASE_URL?.trim().replace(/\/+$/, '');
+  const anonKey = ctx.env.SUPABASE_ANON_KEY?.trim();
+  if (!supabaseUrl || !anonKey) return null;
+  const authHeader = ctx.request.headers.get('Authorization') || '';
+  try {
+    const response = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
+      method: init.method || 'GET',
+      headers: {
+        apikey: anonKey,
+        Authorization: authHeader || `Bearer ${anonKey}`,
+        'Content-Type': 'application/json',
+        ...(init.prefer ? { Prefer: init.prefer } : {}),
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+    const text = await response.text();
+    let data: unknown = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+    return { ok: response.ok, status: response.status, data };
+  } catch {
+    return null;
+  }
+}

@@ -1,4 +1,4 @@
-import { appBaseUrl, envFlag, json, PagesContext, PLATFORM_PRICES, randomId, verifySupabaseBearer } from '../../_shared';
+import { appBaseUrl, envFlag, json, PagesContext, PLATFORM_PRICES, paymentMemory, supabaseRest, verifySupabaseBearer } from '../../_shared';
 
 export const onRequestPost = async (ctx: PagesContext) => {
   if (!envFlag(ctx.env.KARAM_PAY_ENABLED)) {
@@ -15,7 +15,8 @@ export const onRequestPost = async (ctx: PagesContext) => {
   }
   const idempotencyKey = ctx.request.headers.get('Idempotency-Key')?.trim();
   if (!idempotencyKey || idempotencyKey.length > 180) return json({ ok: false, error: 'مفتاح Idempotency-Key مطلوب.' }, 400);
-  const paymentId = randomId('sqp');
+  // UUID so the same id can key the durable row in the payments table.
+  const paymentId = crypto.randomUUID();
   const upstreamUrl = (ctx.env.KARAM_PAY_API_URL?.trim() || 'https://karam-pay-api.karam-pay.workers.dev').replace(/\/+$/, '');
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey };
   if (ctx.env.KARAM_PAY_API_KEY?.trim()) headers.Authorization = `Bearer ${ctx.env.KARAM_PAY_API_KEY.trim()}`;
@@ -31,8 +32,26 @@ export const onRequestPost = async (ctx: PagesContext) => {
     const data = await upstream.json().catch(() => ({})) as { checkout_url?: string; payment_id?: string; error?: string };
     if (!upstream.ok || !data.checkout_url) return json({ ok: false, error: data.error || 'لم يرجع Karam Pay رابط الدفع المطلوب.' }, 502);
     const record = { id: paymentId, status: 'processing', activated: false, checkoutUrl: data.checkout_url, externalPaymentId: data.payment_id };
-    const { paymentMemory } = await import('../../_shared');
     paymentMemory.set(paymentId, record);
+    // Best-effort durable record in Supabase (memory above is per-isolate only).
+    // Fails harmlessly when storeId is a demo id or the store is not in the DB yet.
+    const description = `SOUQNA ${body.service === 'subscription' ? `subscription ${body.planId}` : body.service}`;
+    await supabaseRest(ctx, 'payments', {
+      method: 'POST',
+      prefer: 'return=minimal',
+      body: {
+        id: paymentId,
+        store_id: body.storeId,
+        store_name: '',
+        type: body.service === 'subscription' ? 'subscription' : 'service',
+        description,
+        amount,
+        status: 'processing',
+        currency: 'ILS',
+        external_payment_id: data.payment_id || null,
+        checkout_url: data.checkout_url,
+      },
+    }).catch(() => null);
     return json({ ok: true, paymentId, status: record.status, checkoutUrl: record.checkoutUrl });
   } catch {
     return json({ ok: false, error: 'تعذر الاتصال ببوابة Karam Pay.' }, 502);

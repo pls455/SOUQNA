@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -51,6 +51,7 @@ import {
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
 import { getSupabaseProfile, inviteTeamMember, signInSupabaseEmail } from '../../lib/supabaseClient';
+import { getPlatformPaymentStatus } from '../../services/paymentService';
 
 export function MerchantApp() {
   const {
@@ -86,8 +87,12 @@ export function MerchantApp() {
     authProfile,
   } = useMarketplace();
 
+  // Bind the portal to the merchant's own store (from Supabase owner_id),
+  // falling back to the selected store, then to the first store for demo data.
   const currentStore =
-    stores.find((s) => s.id === activeMerchantStoreId) || stores[0];
+    (authProfile && stores.find((s) => s.ownerId && s.ownerId === authProfile.id)) ||
+    stores.find((s) => s.id === activeMerchantStoreId) ||
+    stores[0];
   const storeProducts = useMemo(
     () => products.filter((p) => p.storeId === currentStore?.id),
     [products, currentStore?.id]
@@ -1527,6 +1532,12 @@ export function MerchantApp() {
     );
   };
 
+  // Payment return screen: Karam Pay sends the merchant back to
+  // /seller/payment/pending|failed?payment_id=... and this polls the platform API.
+  const renderPaymentReturn = () => {
+    return <PaymentReturnPanel onGoSubscriptions={() => setMerchantScreen('subscriptions')} />;
+  };
+
   const merchantAuthorized = Boolean(
     authProfile &&
       authProfile.status === 'active' &&
@@ -1534,10 +1545,12 @@ export function MerchantApp() {
   );
 
   const renderScreen = () => {
-    if (!merchantAuthorized && merchantScreen !== 'auth') return renderAuth();
+    if (!merchantAuthorized && merchantScreen !== 'auth' && merchantScreen !== 'payment-return') return renderAuth();
     switch (merchantScreen) {
       case 'auth':
         return renderAuth();
+      case 'payment-return':
+        return renderPaymentReturn();
       case 'review-status':
         return renderReviewStatus();
       case 'dashboard':
@@ -1771,6 +1784,87 @@ export function MerchantApp() {
           );
         })}
       </nav>
+    </div>
+  );
+}
+
+function PaymentReturnPanel({ onGoSubscriptions }: { onGoSubscriptions: () => void }) {
+  const [status, setStatus] = useState<'loading' | 'paid' | 'failed' | 'processing' | 'error'>('loading');
+  const [message, setMessage] = useState<string>('');
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paymentId = params.get('payment_id') || '';
+    const cancelled = window.location.pathname.includes('/failed');
+    if (!paymentId) {
+      setStatus('error');
+      setMessage('لم يصل معرف عملية الدفع في الرابط.');
+      return;
+    }
+    let attempts = 0;
+    let timer: number | undefined;
+    const poll = async () => {
+      attempts += 1;
+      try {
+        const result = await getPlatformPaymentStatus(paymentId);
+        if (result.status === 'paid') {
+          setStatus('paid');
+          return;
+        }
+        if (result.status === 'failed' || result.status === 'cancelled' || result.status === 'expired') {
+          setStatus('failed');
+          return;
+        }
+      } catch (err) {
+        if (attempts > 6) {
+          setStatus('error');
+          setMessage(err instanceof Error ? err.message : 'تعذر التحقق من عملية الدفع.');
+          return;
+        }
+      }
+      if (attempts > 20) {
+        setStatus(cancelled ? 'failed' : 'processing');
+        return;
+      }
+      setStatus('processing');
+      timer = window.setTimeout(poll, 3000);
+    };
+    void poll();
+    return () => {
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
+
+  return (
+    <div className="min-h-[480px] flex items-center justify-center p-6">
+      <div className="w-full max-w-md bg-white border border-[#E4E7E2] rounded-2xl p-6 space-y-4 text-center">
+        <StatusBadge
+          tone={status === 'paid' ? 'success' : status === 'failed' || status === 'error' ? 'danger' : 'info'}
+          label={
+            status === 'paid'
+              ? 'تم الدفع بنجاح'
+              : status === 'failed'
+              ? 'فشل الدفع'
+              : status === 'error'
+              ? 'تعذر التحقق'
+              : 'جارٍ التحقق من الدفع'
+          }
+        />
+        <p className="text-xs text-[#78827D] leading-relaxed">
+          {status === 'paid'
+            ? 'وصل تأكيد الدفع. يتم تفعيل الخدمة على متجرك تلقائياً.'
+            : status === 'failed'
+            ? 'لم تكتمل عملية الدفع. يمكنك المحاولة مرة أخرى من صفحة الاشتراكات.'
+            : status === 'error'
+            ? message || 'حدث خطأ غير متوقع أثناء التحقق.'
+            : 'نتحقق من نتيجة الدفع مع بوابة Karam Pay، انتظر لحظات ولا تغلق الصفحة.'}
+        </p>
+        {status !== 'loading' && status !== 'processing' && (
+          <Button variant="primary" className="w-full" onClick={onGoSubscriptions}>
+            العودة إلى الاشتراكات
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

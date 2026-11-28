@@ -1,3 +1,5 @@
+import { getSupabaseAccessToken } from '../lib/supabaseClient';
+
 export type PaymentStatus =
   | 'pending'
   | 'processing'
@@ -22,13 +24,18 @@ export interface PlatformPaymentResponse {
   error?: string;
 }
 
+async function authHeaders(): Promise<Record<string, string>> {
+  const token = await getSupabaseAccessToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export async function createPlatformPayment(
   input: CreatePlatformPaymentInput,
   idempotencyKey = crypto.randomUUID()
 ): Promise<PlatformPaymentResponse> {
   const response = await fetch('/api/payments/create', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, ...(await authHeaders()) },
     body: JSON.stringify(input),
   });
   const data = (await response.json()) as PlatformPaymentResponse;
@@ -41,6 +48,7 @@ export async function createPlatformPayment(
 export async function getPlatformPaymentStatus(paymentId: string) {
   const response = await fetch(`/api/payments/${encodeURIComponent(paymentId)}`, {
     cache: 'no-store',
+    headers: { ...(await authHeaders()) },
   });
   const data = (await response.json()) as {
     ok: boolean;

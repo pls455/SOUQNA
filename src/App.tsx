@@ -48,12 +48,29 @@ function WorkspaceShell() {
     buyerScreen,
     setBuyerScreen,
     merchantScreen,
+    setMerchantScreen,
     adminScreen,
+    setAdminScreen,
     cartsByStore,
     toast,
   } = useMarketplace();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Minimal URL handling: honor portal and payment-return paths on first load
+  // (the app is a single-page experience without a full router yet).
+  useEffect(() => {
+    const path = window.location.pathname;
+    if (path.startsWith('/seller/payment/pending') || path.startsWith('/seller/payment/failed')) {
+      setWorkspace('merchant');
+      setMerchantScreen('payment-return');
+    } else if (path.startsWith('/seller')) {
+      setWorkspace('merchant');
+    } else if (path.startsWith('/admin')) {
+      setWorkspace('admin');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const totalCartItems = useMemo(
     () =>

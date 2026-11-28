@@ -176,6 +176,7 @@ export interface Order {
 
 export interface StoreApplication {
   id: string;
+  applicantId?: string | null;
   storeName: string;
   username: string;
   ownerName: string;

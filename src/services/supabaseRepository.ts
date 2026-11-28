@@ -128,6 +128,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
 
     const applications: StoreApplication[] = (appRes.data || []).map((row) => ({
       id: String(row.id),
+      applicantId: row.applicant_id ? String(row.applicant_id) : null,
       storeName: String(row.store_name),
       username: String(row.username),
       ownerName: String(row.owner_name),
@@ -250,5 +251,123 @@ export async function persistPlanToSupabase(plan: SubscriptionPlan): Promise<boo
       features: plan.features,
     })
     .eq('id', plan.id);
+  return !error;
+}
+
+export async function updateStoreApplicationStatusInSupabase(
+  appId: string,
+  status: 'pending' | 'approved' | 'rejected' | 'needs_info',
+  reason?: string
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client
+    .from('store_applications')
+    .update({
+      status,
+      rejection_reason: status === 'rejected' ? reason || null : null,
+      info_request_note: status === 'needs_info' ? reason || null : null,
+    })
+    .eq('id', appId);
+  return !error;
+}
+
+export async function insertStoreFromApplicationToSupabase(
+  app: StoreApplication,
+  verified: boolean
+): Promise<string | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const id = crypto.randomUUID();
+  const start = new Date();
+  const end = new Date();
+  end.setMonth(end.getMonth() + 1);
+  const { error } = await client.from('stores').insert({
+    id,
+    owner_id: app.applicantId || null,
+    name: app.storeName,
+    username: app.username,
+    owner_name: app.ownerName,
+    email: app.email,
+    phone: app.phone,
+    whatsapp: app.whatsapp,
+    region: app.region,
+    description: app.description,
+    cover_image_url: app.coverUrl || '',
+    logo_text: app.storeName.trim().slice(0, 1) || 'م',
+    verified,
+    featured: false,
+    status: 'approved',
+    rating: 0,
+    review_count: 0,
+    plan: 'free',
+    plan_start_date: start.toISOString().slice(0, 10),
+    plan_end_date: end.toISOString().slice(0, 10),
+    delivery_fees: { [app.region]: 10 },
+    policies: 'الدفع بالتنسيق المباشر مع المتجر عند الاستلام.',
+    views: 0,
+  });
+  return error ? null : id;
+}
+
+export async function updateStoreRowInSupabase(
+  storeId: string,
+  patch: { status?: string; verified?: boolean; plan?: string }
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('stores').update(patch).eq('id', storeId);
+  return !error;
+}
+
+export async function insertProductToSupabase(product: Product): Promise<string | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const id = crypto.randomUUID();
+  const { error } = await client.from('products').insert({
+    id,
+    store_id: product.storeId,
+    category_id: product.categoryId || null,
+    name: product.name,
+    description: product.description,
+    price: product.price,
+    compare_at_price: product.compareAtPrice ?? null,
+    images: product.images,
+    sizes: product.sizes,
+    colors: product.colors,
+    stock: product.stock,
+    available: product.available,
+    archived: product.archived,
+  });
+  return error ? null : id;
+}
+
+export async function updateProductInSupabase(
+  productId: string,
+  patch: Partial<Product>
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const row: Record<string, unknown> = {};
+  if (patch.name !== undefined) row.name = patch.name;
+  if (patch.description !== undefined) row.description = patch.description;
+  if (patch.price !== undefined) row.price = patch.price;
+  if (patch.compareAtPrice !== undefined) row.compare_at_price = patch.compareAtPrice ?? null;
+  if (patch.images !== undefined) row.images = patch.images;
+  if (patch.sizes !== undefined) row.sizes = patch.sizes;
+  if (patch.colors !== undefined) row.colors = patch.colors;
+  if (patch.stock !== undefined) row.stock = patch.stock;
+  if (patch.available !== undefined) row.available = patch.available;
+  if (patch.archived !== undefined) row.archived = patch.archived;
+  if (patch.categoryId !== undefined) row.category_id = patch.categoryId || null;
+  if (Object.keys(row).length === 0) return true;
+  const { error } = await client.from('products').update(row).eq('id', productId);
+  return !error;
+}
+
+export async function deleteProductFromSupabase(productId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('products').delete().eq('id', productId);
   return !error;
 }

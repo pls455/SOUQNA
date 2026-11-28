@@ -170,7 +170,8 @@ export function MerchantApp() {
     sizes: 'قياسي, كبير',
     colors: 'أخضر, عاجي',
     description: '',
-    image: '',
+    images: [] as string[],
+    imageUrl: '',
   });
   const [confirmDeleteProd, setConfirmDeleteProd] = useState<Product | null>(null);
 
@@ -813,7 +814,8 @@ export function MerchantApp() {
                   sizes: 'قياسي, كبير',
                   colors: 'أخضر, عاجي',
                   description: '',
-                  image: '',
+                  images: [],
+                  imageUrl: '',
                 });
                 setProductModalOpen(true);
               }}
@@ -907,7 +909,8 @@ export function MerchantApp() {
         sizes: p.sizes.join(', '),
         colors: p.colors.join(', '),
         description: p.description,
-        image: p.images[0] || '',
+        images: [...p.images],
+        imageUrl: '',
       });
       setProductModalOpen(true);
     };
@@ -1885,7 +1888,7 @@ export function MerchantApp() {
               compareAtPrice: prodForm.compareAtPrice
                 ? Number(prodForm.compareAtPrice)
                 : undefined,
-              images: prodForm.image.trim() ? [prodForm.image.trim()] : [],
+              images: prodForm.images,
               sizes: prodForm.sizes
                 .split(',')
                 .map((s) => s.trim())
@@ -1957,43 +1960,86 @@ export function MerchantApp() {
             onChange={(e) => setProdForm({ ...prodForm, colors: e.target.value })}
           />
           <div className="space-y-2">
-            <TextInput
-              label="رابط صورة المنتج (Cloudflare R2 CDN)"
-              dir="ltr"
-              value={prodForm.image}
-              onChange={(e) => setProdForm({ ...prodForm, image: e.target.value })}
-              placeholder="https://cdn.souqna.ps/products/..."
-              hint={
-                integrationsStatus.cloudflareR2Configured
-                  ? 'متصل بـ Cloudflare R2 — الرفع السحابي مفعل'
-                  : 'أدخل رابط Cloudflare CDN أو ارفع صورة مباشرة من الجهاز'
-              }
-            />
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl overflow-hidden border border-[#E4E7E2] shrink-0">
-                <ImageWithFallback
-                  src={prodForm.image}
-                  alt="معاينة صورة المنتج"
-                  className="w-full h-full object-cover"
-                  fallbackTitle="صورة"
-                />
-              </div>
-              <label className="flex-1 px-3 py-2 rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] text-xs font-bold text-[#153D35] flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#E6EFEA]">
-                <Upload className="w-3.5 h-3.5" />
-                <span>{uploadingImage ? 'جاري الرفع...' : 'رفع صورة إلى Cloudflare R2'}</span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/avif"
-                  disabled={uploadingImage}
-                  className="hidden"
-                  onChange={(e) =>
-                    void handleImageFileSelect(e.target.files?.[0], 'products', (url) => {
-                      setProdForm((prev) => ({ ...prev, image: url }));
-                    })
-                  }
-                />
-              </label>
+            <div className="text-xs font-bold text-[#252A28]">
+              صور المنتج ({prodForm.images.length}/{PLAN_LIMITS[currentStore.plan].maxImagesPerProduct} حسب باقتك)
             </div>
+            {prodForm.images.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {prodForm.images.map((url, idx) => (
+                  <div key={url + idx} className="relative w-14 h-14 rounded-xl overflow-hidden border border-[#E4E7E2]">
+                    <ImageWithFallback
+                      src={url}
+                      alt={`صورة المنتج ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                      fallbackTitle="صورة"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProdForm((prev) => ({ ...prev, images: prev.images.filter((_, i) => i !== idx) }))
+                      }
+                      className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-black/60 text-white text-[10px] leading-none cursor-pointer"
+                      aria-label="إزالة الصورة"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {prodForm.images.length < PLAN_LIMITS[currentStore.plan].maxImagesPerProduct ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1">
+                    <TextInput
+                      label="رابط صورة (Cloudflare R2 CDN)"
+                      dir="ltr"
+                      value={prodForm.imageUrl}
+                      onChange={(e) => setProdForm({ ...prodForm, imageUrl: e.target.value })}
+                      placeholder="https://cdn.souqna.ps/products/..."
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!prodForm.imageUrl.trim()}
+                    onClick={() =>
+                      setProdForm((prev) => ({
+                        ...prev,
+                        images: [...prev.images, prev.imageUrl.trim()],
+                        imageUrl: '',
+                      }))
+                    }
+                  >
+                    إضافة
+                  </Button>
+                </div>
+                <label className="px-3 py-2 rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] text-xs font-bold text-[#153D35] flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#E6EFEA]">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingImage ? 'جاري الرفع...' : 'رفع صورة من الجهاز إلى Cloudflare R2'}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif"
+                    disabled={uploadingImage}
+                    className="hidden"
+                    onChange={(e) =>
+                      void handleImageFileSelect(e.target.files?.[0], 'products', (url) => {
+                        setProdForm((prev) =>
+                          prev.images.length < PLAN_LIMITS[currentStore.plan].maxImagesPerProduct
+                            ? { ...prev, images: [...prev.images, url] }
+                            : prev
+                        );
+                      })
+                    }
+                  />
+                </label>
+              </>
+            ) : (
+              <p className="text-[11px] text-[#78827D]">
+                وصلت لحد الصور في باقتك. رقِّ الباقة لإضافة صور أكثر لكل منتج.
+              </p>
+            )}
           </div>
           <TextInput
             label="وصف المنتج"

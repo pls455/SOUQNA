@@ -12,7 +12,13 @@ import {
   type BuyerAccountState,
 } from '../services/marketplaceRepository';
 import {
+  deleteProductFromSupabase,
   fetchSupabaseMarketplaceData,
+  insertProductToSupabase,
+  insertStoreFromApplicationToSupabase,
+  updateProductInSupabase,
+  updateStoreApplicationStatusInSupabase,
+  updateStoreRowInSupabase,
   persistOrderToSupabase,
   persistPlatformSettingsToSupabase,
   persistPlanToSupabase,
@@ -160,7 +166,7 @@ interface MarketplaceContextValue {
     appId: string,
     decision: 'approved' | 'rejected' | 'needs_info',
     options?: { reason?: string; verifyStore?: boolean }
-  ) => void;
+  ) => Promise<void>;
   updateStoreStatus: (storeId: string, status: StoreStatus, reason: string) => void;
   toggleStoreVerification: (storeId: string) => void;
   toggleStoreFeatured: (storeId: string) => Promise<void>;
@@ -584,7 +590,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return created;
   };
 
-  const reviewStoreApplication: MarketplaceContextValue['reviewStoreApplication'] = (
+  const reviewStoreApplication: MarketplaceContextValue['reviewStoreApplication'] = async (
     appId,
     decision,
     options
@@ -604,12 +610,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           : a
       )
     );
+    await updateStoreApplicationStatusInSupabase(appId, decision, options?.reason);
 
     if (decision === 'approved') {
       const existing = stores.find(
         (s) => s.username.toLowerCase() === targetApp.username.toLowerCase()
       );
       if (!existing) {
+        const start = new Date();
+        const end = new Date();
+        end.setMonth(end.getMonth() + 1);
         const newStore: Store = {
           id: `store-${Date.now()}`,
           name: targetApp.storeName,
@@ -620,24 +630,32 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           whatsapp: targetApp.whatsapp,
           region: targetApp.region,
           description: targetApp.description,
-          coverImage: '',
+          coverImage: targetApp.coverUrl || '',
           logoText: targetApp.storeName.trim().slice(0, 1) || 'م',
           verified: Boolean(options?.verifyStore),
           featured: false,
           status: 'approved',
-          rating: 5.0,
+          rating: 0,
           reviewCount: 0,
           workingHours: 'السبت - الخميس: 9:00 صباحاً - 6:00 مساءً',
           plan: 'free',
-          planStartDate: '2026-11-27',
-          planEndDate: '2026-12-27',
+          planStartDate: start.toISOString().slice(0, 10),
+          planEndDate: end.toISOString().slice(0, 10),
           deliveryFees: { [targetApp.region]: 10 },
           policies: 'الدفع بالتنسيق المباشر مع المتجر عند الاستلام.',
           orderNotificationsEnabled: true,
-          views: 1,
-          createdAt: '2026-11-27',
+          views: 0,
+          createdAt: start.toISOString(),
         };
-        setStores((prev) => [newStore, ...prev]);
+        const remoteId = await insertStoreFromApplicationToSupabase(
+          targetApp,
+          newStore.verified
+        );
+        if (isSupabaseConfigured && !remoteId) {
+          showToast('تعذر حفظ المتجر في قاعدة البيانات — حاول مرة أخرى', 'danger');
+          return;
+        }
+        setStores((prev) => [{ ...newStore, id: remoteId || newStore.id }, ...prev]);
       }
       pushAudit(
         'اعتماد طلب إنشاء متجر',
@@ -668,6 +686,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const updateStoreStatus = (storeId: string, status: StoreStatus, reason: string) => {
     const target = stores.find((s) => s.id === storeId);
     setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, status } : s)));
+    void updateStoreRowInSupabase(storeId, { status });
     if (target) {
       const actionMap: Record<StoreStatus, string> = {
         approved: 'إعادة تفعيل متجر',
@@ -689,6 +708,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (!target) return;
     const next = !target.verified;
     setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, verified: next } : s)));
+    void updateStoreRowInSupabase(storeId, { verified: next });
     pushAudit(
       next ? 'توثيق متجر' : 'إلغاء توثيق متجر',
       `${target.name} (@${target.username})`,
@@ -706,13 +726,18 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const addProduct: MarketplaceContextValue['addProduct'] = (product) => {
     const created: Product = {
       ...product,
-      id: `prod-${Date.now()}`,
-      views: 1,
-      rating: 5.0,
+      id: `prod-${crypto.randomUUID()}`,
+      views: 0,
+      rating: 0,
       reviewCount: 0,
-      createdAt: '2026-11-27',
+      createdAt: new Date().toISOString(),
       reviews: [],
     };
+    void insertProductToSupabase(created).then((remoteId) => {
+      if (remoteId) {
+        setProducts((prev) => prev.map((p) => (p.id === created.id ? { ...p, id: remoteId } : p)));
+      }
+    });
     setProducts((prev) => [created, ...prev]);
     showToast(`تمت إضافة المنتج "${created.name}"`, 'success');
     return created;
@@ -720,6 +745,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const updateProduct = (productId: string, patch: Partial<Product>) => {
     setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, ...patch } : p)));
+    void updateProductInSupabase(productId, patch);
     showToast('تم تحديث بيانات المنتج', 'success');
   };
 
@@ -728,17 +754,23 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (!original) return;
     const copy: Product = {
       ...original,
-      id: `prod-${Date.now()}`,
+      id: `prod-${crypto.randomUUID()}`,
       name: `${original.name} (نسخة)`,
       views: 0,
-      createdAt: '2026-11-27',
+      createdAt: new Date().toISOString(),
     };
+    void insertProductToSupabase(copy).then((remoteId) => {
+      if (remoteId) {
+        setProducts((prev) => prev.map((p) => (p.id === copy.id ? { ...p, id: remoteId } : p)));
+      }
+    });
     setProducts((prev) => [copy, ...prev]);
     showToast('تم نسخ المنتج بنجاح', 'success');
   };
 
   const deleteProduct = (productId: string) => {
     setProducts((prev) => prev.filter((p) => p.id !== productId));
+    void deleteProductFromSupabase(productId);
     showToast('تم حذف المنتج', 'danger');
   };
 

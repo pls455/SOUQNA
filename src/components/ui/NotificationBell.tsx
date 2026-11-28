@@ -14,8 +14,10 @@ export interface AppNotification {
 const TYPE_ICONS: Record<string, string> = {
   order_new: '🛒',
   order_status: '📦',
+  application_new: '📝',
   application_approved: '🎉',
   application_rejected: '⚠️',
+  complaint_new: '🚨',
   payment_paid: '💳',
 };
 

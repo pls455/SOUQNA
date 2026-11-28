@@ -8,12 +8,16 @@ type PaymentRow = {
 };
 
 async function refreshFromUpstream(ctx: PagesContext, externalPaymentId: string): Promise<string | null> {
-  const api = (ctx.env.KARAM_PAY_API_URL?.trim() || 'https://karam-pay-api.karam-pay.workers.dev').replace(/\/+$/, '');
+  const api = (ctx.env.KARAM_PAY_API_URL?.trim() || 'https://payunit.co/api/v1').replace(/\/+$/, '');
+  const apiKey = ctx.env.KARAM_PAY_API_KEY?.trim();
+  if (!apiKey) return null;
   try {
-    const upstream = await fetch(`${api}/api/payments/${encodeURIComponent(externalPaymentId)}`);
+    const upstream = await fetch(`${api}/invoices/${encodeURIComponent(externalPaymentId)}`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
     const data = await upstream.json().catch(() => ({})) as { status?: string };
     if (data.status === 'paid') return 'paid';
-    if (data.status === 'failed' || data.status === 'reversed') return 'failed';
+    if (data.status === 'cancelled' || data.status === 'expired' || data.status === 'failed' || data.status === 'voided') return 'failed';
   } catch { /* keep last known state; never activate on uncertainty */ }
   return null;
 }

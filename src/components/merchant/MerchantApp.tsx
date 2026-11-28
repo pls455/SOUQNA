@@ -51,7 +51,7 @@ import {
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
 import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
-import { getPlatformPaymentStatus } from '../../services/paymentService';
+import { createPlatformPayment, getPlatformPaymentStatus, isKaramPayEnabled } from '../../services/paymentService';
 
 export function MerchantApp() {
   const {
@@ -238,6 +238,18 @@ export function MerchantApp() {
   const [payingPlanId, setPayingPlanId] = useState<PlanTier | null>(null);
   const [payRequestLoading, setPayRequestLoading] = useState(false);
   const [payRequest, setPayRequest] = useState<{ paymentId: string; amount: number; planName: string } | null>(null);
+  const [karamPayReady, setKaramPayReady] = useState(false);
+  const [karamPayLoading, setKaramPayLoading] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void isKaramPayEnabled().then((enabled) => {
+      if (!cancelled) setKaramPayReady(enabled);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [storeInviteCode, setStoreInviteCode] = useState<string | null>(null);
 
@@ -1413,9 +1425,35 @@ export function MerchantApp() {
                 >
                   {payRequestLoading ? 'جارٍ تسجيل الطلب...' : 'الدفع والتفعيل عبر واتساب'}
                 </Button>
-                <Button variant="outline" className="w-full" disabled>
-                  الدفع عبر Karam Pay (قريباً)
-                </Button>
+                {karamPayReady ? (
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    disabled={karamPayLoading || payRequestLoading}
+                    onClick={async () => {
+                      setKaramPayLoading(true);
+                      try {
+                        const res = await createPlatformPayment({
+                          storeId: currentStore.id,
+                          service: 'subscription',
+                          planId: payingPlanId as 'pro' | 'business' | 'ultra',
+                          ...(inviteCodeInput.trim() ? { inviteCode: inviteCodeInput.trim() } : {}),
+                        });
+                        if (res.checkoutUrl) window.location.href = res.checkoutUrl;
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'تعذر بدء الدفع عبر Karam Pay', 'danger');
+                      } finally {
+                        setKaramPayLoading(false);
+                      }
+                    }}
+                  >
+                    {karamPayLoading ? 'جارٍ تحويلك لصفحة الدفع...' : 'الدفع الفوري عبر Karam Pay'}
+                  </Button>
+                ) : (
+                  <Button variant="outline" className="w-full" disabled>
+                    الدفع عبر Karam Pay (قريباً)
+                  </Button>
+                )}
               </>
             ) : (
               <div className="space-y-2.5">

@@ -14,6 +14,7 @@ export interface CreatePlatformPaymentInput {
   service: 'subscription' | 'product_promotion' | 'store_feature' | 'advertisement';
   planId?: 'pro' | 'business' | 'ultra';
   serviceId?: string;
+  inviteCode?: string;
 }
 
 export interface PlatformPaymentResponse {
@@ -76,6 +77,21 @@ export async function requestManualPlanPayment(
     throw new Error(data.error || 'تعذر تسجيل طلب الدفع');
   }
   return data;
+}
+
+let karamPayEnabledCache: boolean | null = null;
+
+/** Server-reported flag: Karam Pay is fully configured and accepting payments. */
+export async function isKaramPayEnabled(): Promise<boolean> {
+  if (karamPayEnabledCache !== null) return karamPayEnabledCache;
+  try {
+    const response = await fetch('/api/health', { cache: 'no-store' });
+    const data = (await response.json()) as { karamPayConfigured?: boolean };
+    karamPayEnabledCache = Boolean(data.karamPayConfigured);
+  } catch {
+    karamPayEnabledCache = false;
+  }
+  return karamPayEnabledCache;
 }
 
 export async function getPlatformPaymentStatus(paymentId: string) {

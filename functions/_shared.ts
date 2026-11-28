@@ -3,6 +3,7 @@ export type Env = {
   KARAM_PAY_ENABLED?: string;
   KARAM_PAY_API_KEY?: string;
   KARAM_PAY_WEBHOOK_SECRET?: string;
+  PAYUNIT_ACTIVATION_SECRET?: string;
   APP_URL?: string;
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;

@@ -306,11 +306,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       fetchSupabaseMarketplaceData().then((remote) => {
         if (!active || !remote) return;
         if (remote.categories.length > 0) setCategories(remote.categories);
-        if (remote.stores.length > 0) setStores(remote.stores);
-        if (remote.products.length > 0) setProducts(remote.products);
+        // Empty remote is authoritative for live data: a store/product/payment
+        // deleted in the dashboard must disappear, not linger from localStorage.
+        setStores(remote.stores);
+        setProducts(remote.products);
+        setApplications(remote.applications);
+        setPayments(remote.payments);
         if (remote.plans.length > 0) setPlans(remote.plans);
-        if (remote.applications.length > 0) setApplications(remote.applications);
-        if (remote.payments.length > 0) setPayments(remote.payments);
         if (remote.platformSettings) setPlatformSettings(remote.platformSettings);
       });
     }

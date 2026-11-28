@@ -114,7 +114,7 @@ export function NotificationBell({ userId }: { userId: string | null }) {
       {open ? (
         <div
           dir="rtl"
-          className="absolute left-0 top-full z-[80] mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-black/10 bg-white shadow-xl"
+          className="fixed inset-x-3 top-16 z-[80] overflow-hidden rounded-2xl border border-black/10 bg-white shadow-xl sm:absolute sm:inset-x-auto sm:left-0 sm:top-full sm:mt-2 sm:w-80"
         >
           <div className="flex items-center justify-between border-b border-black/5 px-4 py-2.5">
             <span className="text-sm font-bold text-[#153D35]">الإشعارات</span>

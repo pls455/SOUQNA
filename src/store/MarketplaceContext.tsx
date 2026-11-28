@@ -438,6 +438,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       prev.map((s) => (s.id === storeId ? { ...s, views: s.views + 1 } : s))
     );
     setBuyerScreen('store');
+    const username = stores.find((s) => s.id === storeId)?.username;
+    if (username && typeof window !== 'undefined' && window.location.pathname !== `/store/${username}`) {
+      window.history.pushState({}, '', `/store/${username}`);
+    }
   };
 
   const startCheckoutForStore = (storeId: string) => {

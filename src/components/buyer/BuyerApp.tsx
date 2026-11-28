@@ -17,6 +17,7 @@ import {
   Phone,
   Plus,
   Search,
+  Share2,
   ShoppingBag,
   ShoppingCart,
   SlidersHorizontal,
@@ -1288,21 +1289,45 @@ export function BuyerApp() {
               </div>
             </div>
 
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-full"
-              onClick={() =>
-                openWhatsAppSheet(
-                  store.name,
-                  store.whatsapp,
-                  `مرحباً ${store.name}، أتواصل معكم عبر متجركم على منصة سوقنا.`
-                )
-              }
-            >
-              <MessageCircle className="w-4 h-4" />
-              مراسلة المتجر عبر واتساب
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="flex-1"
+                onClick={() =>
+                  openWhatsAppSheet(
+                    store.name,
+                    store.whatsapp,
+                    `مرحباً ${store.name}، أتواصل معكم عبر متجركم على منصة سوقنا.`
+                  )
+                }
+              >
+                <MessageCircle className="w-4 h-4" />
+                مراسلة المتجر عبر واتساب
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  const link = `${window.location.origin}/store/${store.username}`;
+                  const shared = typeof navigator.share === 'function'
+                    ? await navigator.share({ title: store.name, text: `تسوّق من ${store.name} عبر سوقنا`, url: link }).then(() => true).catch(() => false)
+                    : false;
+                  if (!shared) {
+                    try {
+                      await navigator.clipboard.writeText(link);
+                      showToast('تم نسخ رابط المتجر', 'success');
+                    } catch {
+                      showToast(link, 'info');
+                    }
+                  }
+                }}
+                aria-label="مشاركة رابط المتجر"
+              >
+                <Share2 className="w-4 h-4" />
+                مشاركة
+              </Button>
+            </div>
           </div>
 
           {/* Store Categories */}

@@ -10,9 +10,21 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { AdminApp } from './components/admin/AdminApp';
 import { BuyerApp } from './components/buyer/BuyerApp';
-import { MerchantApp } from './components/merchant/MerchantApp';
+
+// Admin and merchant portals are code-split: buyers never download them.
+const AdminApp = React.lazy(() =>
+  import('./components/admin/AdminApp').then((m) => ({ default: m.AdminApp }))
+);
+const MerchantApp = React.lazy(() =>
+  import('./components/merchant/MerchantApp').then((m) => ({ default: m.MerchantApp }))
+);
+
+const PortalFallback = (
+  <div className="flex-1 w-full bg-[#F6F4EE] flex items-center justify-center p-10" aria-busy="true">
+    <div className="w-10 h-10 rounded-2xl bg-[#153D35]/10 border border-[#153D35]/20 animate-pulse" />
+  </div>
+);
 import { BrandLogo } from './components/ui/DesignSystemKit';
 import {
   EASE_OUT_EXPO,
@@ -358,10 +370,18 @@ function WorkspaceShell() {
       <PageTransition screenKey={workspace} className="flex-1 flex flex-col">
         <ErrorBoundary>
           {workspace === 'admin' ? (
-            <AdminApp />
+            <React.Suspense fallback={PortalFallback}>
+              <AdminApp />
+            </React.Suspense>
           ) : (
             <main className="flex-1 w-full bg-[#F6F4EE]">
-              {workspace === 'buyer' ? <BuyerApp /> : <MerchantApp />}
+              {workspace === 'buyer' ? (
+                <BuyerApp />
+              ) : (
+                <React.Suspense fallback={PortalFallback}>
+                  <MerchantApp />
+                </React.Suspense>
+              )}
             </main>
           )}
         </ErrorBoundary>

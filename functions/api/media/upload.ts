@@ -14,8 +14,18 @@ export const onRequestPost = async (ctx: PagesContext) => {
   const body = new Uint8Array(await ctx.request.arrayBuffer());
   if (!body.length || body.length > 5 * 1024 * 1024) return json({ ok: false, error: 'حجم الصورة يجب أن يكون أقل من 5 ميجابايت.' }, 400);
   if (!hasValidImageSignature(body, contentType)) return json({ ok: false, error: 'محتوى الملف لا يطابق صورة صالحة.' }, 400);
-  const folder = allowedFolder(new URL(ctx.request.url).searchParams.get('folder'));
-  const key = `${folder}/${Date.now()}-${randomId('img')}.${extensionForType(contentType)}`;
+  const url = new URL(ctx.request.url);
+  const folder = allowedFolder(url.searchParams.get('folder'));
+  // Thumbnail uploads reuse the main image's basename under a thumbs/ subfolder
+  // so cards can derive the thumb URL by convention.
+  let key = `${folder}/${Date.now()}-${randomId('img')}.${extensionForType(contentType)}`;
+  if (url.searchParams.get('variant') === 'thumb') {
+    const base = url.searchParams.get('base') || '';
+    if (!/^[a-zA-Z0-9-]+\.webp$/.test(base) || base.length > 80) {
+      return json({ ok: false, error: 'اسم الصورة المصغرة غير صالح.' }, 400);
+    }
+    key = `${folder}/thumbs/${base}`;
+  }
   await ctx.env.MEDIA_BUCKET.put(key, body, { httpMetadata: { contentType } });
   return json({ ok: true, configured: true, key, url: `${ctx.env.R2_PUBLIC_URL.replace(/\/+$/, '')}/${key}` });
 };

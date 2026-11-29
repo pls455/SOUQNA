@@ -37,6 +37,7 @@ import {
   buildWhatsAppProductMessage,
   calculateStoreCartTotals,
   filterAndSortProducts,
+  normalizeArabic,
   ORDER_STATUS_META,
   type ProductSortOption,
 } from '../../utils/marketplace';
@@ -104,6 +105,9 @@ export function BuyerApp() {
     addProductReview,
     showToast,
     platformSettings,
+    dataLoading,
+    submitStoreRating,
+    ratedOrderIds,
   } = useMarketplace();
 
   // Search & Filter states
@@ -113,6 +117,8 @@ export function BuyerApp() {
   const [minPrice, setMinPrice] = useState<string>('');
   const [maxPrice, setMaxPrice] = useState<string>('');
   const [searchTab, setSearchTab] = useState<'products' | 'stores'>('products');
+  const [searchCategoryId, setSearchCategoryId] = useState<string>('all');
+  const [showSearchFilters, setShowSearchFilters] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
 
   // Product detail states
@@ -140,7 +146,14 @@ export function BuyerApp() {
   const [storeCatFilter, setStoreCatFilter] = useState<string>('all');
 
   // Checkout states
-  const [guestName, setGuestName] = useState(buyerAccount.signedIn ? buyerAccount.name : '');
+  const [guestName, setGuestName] = useState(() => {
+    if (buyerAccount.signedIn && buyerAccount.name) return buyerAccount.name;
+    try {
+      return JSON.parse(window.localStorage.getItem('souqna.guest.details') ?? '{}').name ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -189,17 +202,52 @@ export function BuyerApp() {
       setAuthBusy(false);
     }
   };
-  const [guestPhone, setGuestPhone] = useState(buyerAccount.signedIn ? buyerAccount.phone : '');
-  const [guestRegion, setGuestRegion] = useState<GazaRegion>(
-    selectedRegion === 'الكل' ? 'مدينة غزة' : selectedRegion
-  );
-  const [guestAddress, setGuestAddress] = useState('');
+  const [guestPhone, setGuestPhone] = useState(() => {
+    if (buyerAccount.signedIn && buyerAccount.phone) return buyerAccount.phone;
+    try {
+      return JSON.parse(window.localStorage.getItem('souqna.guest.details') ?? '{}').phone ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [guestRegion, setGuestRegion] = useState<GazaRegion>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('souqna.guest.details') ?? '{}').region;
+      if (saved && (GAZA_REGIONS as string[]).includes(saved)) return saved as GazaRegion;
+    } catch {
+      // ignore
+    }
+    return 'مدينة غزة';
+  });
+  const [guestAddress, setGuestAddress] = useState(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem('souqna.guest.details') ?? '{}').address ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [guestNotes, setGuestNotes] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+
+  // Remember guest delivery details on this device so returning guests
+  // don't retype them for every order.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'souqna.guest.details',
+        JSON.stringify({ name: guestName, phone: guestPhone, region: guestRegion, address: guestAddress })
+      );
+    } catch {
+      // storage blocked — non-fatal
+    }
+  }, [guestName, guestPhone, guestRegion, guestAddress]);
   const [orderFailedBanner, setOrderFailedBanner] = useState(false);
 
   // Order tracking lookup
   const [trackingLookup, setTrackingLookup] = useState('');
+  const [storeRatingValue, setStoreRatingValue] = useState(5);
+  const [storeRatingComment, setStoreRatingComment] = useState('');
+  const [storeRatingBusy, setStoreRatingBusy] = useState(false);
 
   // WhatsApp Preview Modal
   const [whatsappPreview, setWhatsappPreview] = useState<{
@@ -216,6 +264,7 @@ export function BuyerApp() {
   const [reviewAuthor, setReviewAuthor] = useState(buyerAccount.signedIn ? buyerAccount.name : '');
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [reviewComment, setReviewComment] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
 
   // Saved address form
   const [newAddrRegion, setNewAddrRegion] = useState<GazaRegion>('مدينة غزة');
@@ -310,15 +359,27 @@ export function BuyerApp() {
         <HeroReveal className="px-4">
           <div className="relative rounded-2xl overflow-hidden border border-[#153D35]/20 bg-[#153D35]">
             <ParallaxImage className="w-full h-52 md:h-64" intensity={16}>
-              <div className="w-full h-full bg-[radial-gradient(circle_at_top_left,_rgba(213,166,74,0.22),_transparent_52%),radial-gradient(circle_at_bottom_right,_rgba(47,125,88,0.45),_transparent_58%),linear-gradient(135deg,_#153D35_0%,_#0f2c26_100%)]" />
+              {platformSettings.heroImageUrl ? (
+                <img
+                  src={platformSettings.heroImageUrl}
+                  alt=""
+                  className="w-full h-full object-cover"
+                  loading="eager"
+                />
+              ) : (
+                <div className="w-full h-full bg-[radial-gradient(circle_at_top_left,_rgba(213,166,74,0.22),_transparent_52%),radial-gradient(circle_at_bottom_right,_rgba(47,125,88,0.45),_transparent_58%),linear-gradient(135deg,_#153D35_0%,_#0f2c26_100%)]" />
+              )}
             </ParallaxImage>
+            {platformSettings.heroImageUrl && (
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0f2c26]/90 via-[#0f2c26]/45 to-[#0f2c26]/10" />
+            )}
             <div className="absolute inset-0 p-5 md:p-8 flex flex-col justify-end text-white space-y-2">
               <div className="text-[11px] font-bold text-[#D5A64A] tracking-wide">
-                منصة التجارة المحلية في قطاع غزة
+                {platformSettings.heroBadge}
               </div>
               <h1 className="text-lg md:text-2xl font-extrabold leading-snug max-w-2xl">
                 <TextMaskReveal trigger="mount" delay={0.08}>
-                  تسوّق مباشرة من متاجر غزة الموثقة بكل ثقة وسهولة
+                  {platformSettings.heroTitle}
                 </TextMaskReveal>
               </h1>
               <motion.p
@@ -327,7 +388,7 @@ export function BuyerApp() {
                 transition={{ duration: 0.4, delay: 0.16, ease: EASE_OUT_EXPO }}
                 className="text-xs md:text-sm text-white/85 max-w-xl"
               >
-                اكتشف المنتجات المحلية والمونة والحرف اليدوية، وأتمم طلبك مباشرة كضيف أو عبر واتساب دون تعقيد.
+                {platformSettings.heroSubtitle}
               </motion.p>
               <motion.div
                 initial={{ opacity: 0, y: 8 }}
@@ -343,14 +404,14 @@ export function BuyerApp() {
                   }}
                   className="px-4 py-2 rounded-xl bg-[#D5A64A] text-[#252A28] text-xs font-bold whitespace-nowrap cursor-pointer hover:bg-[#c6983d] transition-colors"
                 >
-                  تصفح كافة المنتجات
+                  {platformSettings.heroPrimaryLabel}
                 </button>
                 <button
                   type="button"
                   onClick={() => setBuyerScreen('search')}
                   className="px-4 py-2 rounded-xl bg-white/15 border border-white/25 text-white text-xs font-bold whitespace-nowrap cursor-pointer hover:bg-white/25 transition-colors"
                 >
-                  البحث حسب المنطقة
+                  {platformSettings.heroSecondaryLabel}
                 </button>
               </motion.div>
             </div>
@@ -395,7 +456,42 @@ export function BuyerApp() {
           </section>
         </ScrollReveal>
 
+        {/* Loading skeletons */}
+        {dataLoading && (
+          <div className="px-4 space-y-6" aria-busy="true" aria-label="جارِ تحميل المحتوى">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-28 rounded-2xl bg-white border border-[#E4E7E2] animate-pulse" />
+              ))}
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="space-y-2">
+                  <div className="aspect-square rounded-2xl bg-white border border-[#E4E7E2] animate-pulse" />
+                  <div className="h-3 w-3/4 rounded bg-[#E4E7E2] animate-pulse" />
+                  <div className="h-3 w-1/2 rounded bg-[#E4E7E2] animate-pulse" />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Clean zero state when the marketplace has nothing yet */}
+        {!dataLoading && approvedStores.length === 0 && visibleProducts.length === 0 && (
+          <div className="px-4">
+            <EmptyState
+              title="السوق قيد الانطلاق"
+              description="لم تنضم متاجر بعد. كن من أوائل التجار وافتح متجرك مجاناً خلال دقائق."
+              actionLabel="افتح متجرك الآن"
+              onAction={() => {
+                window.location.href = '/merchant';
+              }}
+            />
+          </div>
+        )}
+
         {/* Featured Stores */}
+        {!dataLoading && featuredStores.length > 0 && (
         <ScrollReveal delay={0.04}>
           <section className="px-4 space-y-2.5">
             <div className="flex items-center justify-between">
@@ -411,8 +507,10 @@ export function BuyerApp() {
             </div>
           </section>
         </ScrollReveal>
+        )}
 
         {/* Recent Products */}
+        {!dataLoading && recentProducts.length > 0 && (
         <ScrollReveal delay={0.04}>
           <section className="px-4 space-y-2.5">
             <h2 className="text-sm md:text-base font-bold text-[#252A28]">
@@ -448,8 +546,10 @@ export function BuyerApp() {
             </div>
           </section>
         </ScrollReveal>
+        )}
 
         {/* Most Viewed */}
+        {!dataLoading && mostViewed.length > 0 && (
         <ScrollReveal delay={0.04}>
           <section className="px-4 space-y-2.5">
             <h2 className="text-sm md:text-base font-bold text-[#252A28]">
@@ -473,8 +573,10 @@ export function BuyerApp() {
             </div>
           </section>
         </ScrollReveal>
+        )}
 
         {/* Top Rated Stores */}
+        {!dataLoading && topRatedStores.length > 0 && (
         <ScrollReveal delay={0.04}>
           <section className="px-4 space-y-2.5">
             <h2 className="text-sm md:text-base font-bold text-[#252A28]">
@@ -487,6 +589,7 @@ export function BuyerApp() {
             </div>
           </section>
         </ScrollReveal>
+        )}
       </div>
     );
   };
@@ -667,25 +770,28 @@ export function BuyerApp() {
 
   // SCREEN 3: SEARCH
   const renderSearch = () => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = normalizeArabic(searchQuery.trim());
     const suggestions = q
       ? products
-          .filter((p) => !p.archived && p.name.toLowerCase().includes(q))
+          .filter((p) => !p.archived && normalizeArabic(p.name).includes(q))
           .slice(0, 4)
       : [];
 
     const matchedProducts = filterAndSortProducts(products, stores, {
       query: searchQuery,
+      categoryId: searchCategoryId,
       region: selectedRegion,
+      minPrice: minPrice ? Number(minPrice) : undefined,
+      maxPrice: maxPrice ? Number(maxPrice) : undefined,
       sortBy,
     });
 
     const matchedStores = approvedStores.filter(
       (s) =>
         !q ||
-        s.name.toLowerCase().includes(q) ||
+        normalizeArabic(s.name).includes(q) ||
         s.username.toLowerCase().includes(q) ||
-        s.description.toLowerCase().includes(q)
+        normalizeArabic(s.description).includes(q)
     );
 
     return (
@@ -780,29 +886,101 @@ export function BuyerApp() {
             </button>
           </div>
 
-          <select
-            aria-label="تصفية المنطقة في البحث"
-            value={selectedRegion}
-            onChange={(e) => setSelectedRegion(e.target.value as GazaRegion | 'الكل')}
-            className="h-9 px-2.5 rounded-xl bg-white border border-[#E4E7E2] text-xs font-semibold"
+          <button
+            type="button"
+            onClick={() => setShowSearchFilters((v) => !v)}
+            className="min-h-[38px] px-3 rounded-xl bg-white border border-[#E4E7E2] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <option value="الكل">كل المناطق</option>
-            {GAZA_REGIONS.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            تصفية وترتيب
+          </button>
         </div>
+
+        {/* Search Filters Panel */}
+        {showSearchFilters && (
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <SelectInput
+                label="التصنيف"
+                value={searchCategoryId}
+                onChange={(e) => setSearchCategoryId(e.target.value)}
+              >
+                <option value="all">كل التصنيفات</option>
+                {categories
+                  .filter((c) => c.active)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </SelectInput>
+              <SelectInput
+                label="المنطقة"
+                value={selectedRegion}
+                onChange={(e) => setSelectedRegion(e.target.value as GazaRegion | 'الكل')}
+              >
+                <option value="الكل">كل المناطق</option>
+                {GAZA_REGIONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </SelectInput>
+              <TextInput
+                label="السعر من (₪)"
+                type="number"
+                value={minPrice}
+                onChange={(e) => setMinPrice(e.target.value)}
+                placeholder="0"
+              />
+              <TextInput
+                label="السعر إلى (₪)"
+                type="number"
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                placeholder="500"
+              />
+            </div>
+            <SelectInput
+              label="ترتيب حسب"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as ProductSortOption)}
+            >
+              <option value="newest">الأحدث</option>
+              <option value="price_asc">السعر: من الأقل للأعلى</option>
+              <option value="price_desc">السعر: من الأعلى للأقل</option>
+              <option value="rating">الأعلى تقييماً</option>
+              <option value="views">الأكثر مشاهدة</option>
+            </SelectInput>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchCategoryId('all');
+                setMinPrice('');
+                setMaxPrice('');
+                setSortBy('newest');
+                setSelectedRegion('الكل');
+              }}
+              className="w-full min-h-[38px] rounded-xl border border-[#E4E7E2] text-xs font-bold text-[#78827D] cursor-pointer"
+            >
+              إعادة ضبط التصفية
+            </button>
+          </div>
+        )}
 
         {/* Results */}
         {searchTab === 'products' ? (
           matchedProducts.length === 0 ? (
             <EmptyState
               title="لم نعثر على منتجات مطابقة"
-              description="تأكد من كتابة الكلمة بشكل صحيح أو ابحث باسم تصنيف عام."
-              actionLabel="مسح البحث"
-              onAction={() => setSearchQuery('')}
+              description="تأكد من كتابة الكلمة بشكل صحيح أو وسّع التصفية."
+              actionLabel="مسح البحث والتصفية"
+              onAction={() => {
+                setSearchQuery('');
+                setSearchCategoryId('all');
+                setMinPrice('');
+                setMaxPrice('');
+              }}
             />
           ) : (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -853,6 +1031,10 @@ export function BuyerApp() {
     const similar = products.filter(
       (p) => p.id !== product.id && p.categoryId === product.categoryId && !p.archived
     );
+    // Reviews are limited to buyers with a completed order containing this product.
+    const reviewEligibleOrder = orders.find(
+      (o) => o.status === 'completed' && o.items.some((i) => i.productId === product.id)
+    );
 
     const handleAdd = (goCheckout = false) => {
       addToCart({
@@ -884,6 +1066,26 @@ export function BuyerApp() {
             <ArrowRight className="w-4 h-4" />
             العودة
           </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const url = `${window.location.origin}/?product=${product.id}`;
+                const shareData = { title: product.name, text: `${product.name} — ${store?.name ?? 'سوقنا'}`, url };
+                if (navigator.share) {
+                  navigator.share(shareData).catch(() => {});
+                } else {
+                  navigator.clipboard
+                    ?.writeText(url)
+                    .then(() => showToast('تم نسخ رابط المنتج', 'success'))
+                    .catch(() => showToast(url, 'info'));
+                }
+              }}
+              aria-label="مشاركة المنتج"
+              className="w-10 h-10 rounded-xl bg-white border border-[#E4E7E2] flex items-center justify-center cursor-pointer"
+            >
+              <Share2 className="w-4 h-4 text-[#252A28]" />
+            </button>
           <button
             type="button"
             onClick={() => toggleFavorite(product.id)}
@@ -896,6 +1098,7 @@ export function BuyerApp() {
               }`}
             />
           </button>
+          </div>
         </div>
 
         {/* Gallery with Hover Zoom & Interactive Lightbox */}
@@ -1089,17 +1292,28 @@ export function BuyerApp() {
               </div>
             )}
 
+            {reviewEligibleOrder ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!reviewComment.trim()) return;
-                addProductReview(product.id, {
-                  author: reviewAuthor.trim() || 'مشتري من سوقنا',
+                if (!reviewComment.trim() || reviewBusy) return;
+                setReviewBusy(true);
+                void addProductReview(product.id, {
+                  author: reviewAuthor.trim(),
                   rating: reviewRating,
                   comment: reviewComment.trim(),
-                });
-                setReviewComment('');
-                setReviewRating(5);
+                })
+                  .then((res) => {
+                    if (res.ok) {
+                      setReviewComment('');
+                      setReviewRating(5);
+                    } else if (res.error === 'already_reviewed') {
+                      showToast('لقد قيّمت هذا المنتج من قبل', 'info');
+                    } else {
+                      showToast('تعذر إرسال التقييم — حاول لاحقاً', 'danger');
+                    }
+                  })
+                  .finally(() => setReviewBusy(false));
               }}
               className="pt-3 border-t border-[#E4E7E2] space-y-2.5"
             >
@@ -1136,10 +1350,15 @@ export function BuyerApp() {
                 placeholder="شارك تجربتك حول الجودة والتغليف..."
                 required
               />
-              <Button type="submit" variant="secondary" size="sm" className="w-full">
-                إرسال التقييم
+              <Button type="submit" variant="secondary" size="sm" className="w-full" disabled={reviewBusy}>
+                {reviewBusy ? 'جارِ الإرسال...' : 'إرسال التقييم'}
               </Button>
             </form>
+            ) : (
+              <p className="pt-3 border-t border-[#E4E7E2] text-[11px] text-[#78827D]">
+                التقييم متاح فقط للمشترين بعد اكتمال طلب يشمل هذا المنتج.
+              </p>
+            )}
           </div>
 
           {/* Similar */}
@@ -1147,7 +1366,7 @@ export function BuyerApp() {
             <div className="space-y-2">
               <h2 className="text-sm font-bold text-[#252A28]">منتجات مشابهة</h2>
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                {similar.slice(0, 2).map((sp) => (
+                {similar.slice(0, 4).map((sp) => (
                   <ProductCard
                     key={sp.id}
                     product={sp}
@@ -1859,6 +2078,64 @@ export function BuyerApp() {
                 <MessageCircle className="w-4 h-4" />
                 التواصل مع المتجر بخصوص الطلب
               </Button>
+            )}
+
+            {/* Verified store rating: only for completed orders, once per order */}
+            {order.status === 'completed' && (
+              <div className="pt-3 border-t border-[#E4E7E2] space-y-2.5">
+                {ratedOrderIds.includes(order.id) ? (
+                  <p className="text-xs text-[#2F7D58] font-bold text-center">
+                    شكراً لك — تم تسجيل تقييمك لهذا المتجر.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#153D35]">قيّم تجربتك مع المتجر</span>
+                      <div className="flex items-center gap-1" role="radiogroup" aria-label="تقييم المتجر">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            onClick={() => setStoreRatingValue(star)}
+                            className={`w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center border cursor-pointer tabular-nums ${
+                              star <= storeRatingValue
+                                ? 'bg-[#FAF1DC] text-[#9A6E1B] border-[#D5A64A]'
+                                : 'bg-[#F6F4EE] text-[#78827D] border-[#E4E7E2]'
+                            }`}
+                            aria-label={`تقييم ${star} من 5`}
+                          >
+                            ★
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <TextInput
+                      label="تعليق (اختياري)"
+                      value={storeRatingComment}
+                      onChange={(e) => setStoreRatingComment(e.target.value)}
+                      placeholder="كيف كانت تجربة الطلب والتعامل؟"
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="w-full"
+                      disabled={storeRatingBusy}
+                      onClick={() => {
+                        setStoreRatingBusy(true);
+                        void submitStoreRating(order.id, storeRatingValue, storeRatingComment.trim())
+                          .then((res) => {
+                            if (!res.ok && res.error !== 'already_rated') {
+                              showToast('تعذر تسجيل التقييم — حاول لاحقاً', 'danger');
+                            }
+                          })
+                          .finally(() => setStoreRatingBusy(false));
+                      }}
+                    >
+                      {storeRatingBusy ? 'جارِ الإرسال...' : 'إرسال تقييم المتجر'}
+                    </Button>
+                  </>
+                )}
+              </div>
             )}
 
             {order.status === 'new' && (

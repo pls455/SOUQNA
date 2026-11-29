@@ -15,7 +15,7 @@ const ALLOWED_IMAGE_MIME: Record<string, string> = {
   'image/avif': 'avif',
 };
 
-const ALLOWED_FOLDERS = new Set(['products', 'stores', 'proofs']);
+const ALLOWED_FOLDERS = new Set(['products', 'stores', 'proofs', 'site']);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const KARAM_PAY_API_URL = (process.env.KARAM_PAY_API_URL?.trim() || 'https://karam-pay-api.karam-pay.workers.dev').replace(/\/+$/, '');
 const KARAM_PAY_ENABLED = process.env.KARAM_PAY_ENABLED === 'true';

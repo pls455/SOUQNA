@@ -12,14 +12,19 @@ import {
   type BuyerAccountState,
 } from '../services/marketplaceRepository';
 import {
+  deleteCategoryFromSupabase,
   deleteProductFromSupabase,
   fetchSupabaseMarketplaceData,
+  insertCategoryToSupabase,
+  updateCategoryInSupabase,
   insertProductToSupabase,
   insertStoreFromApplicationToSupabase,
   updateProductInSupabase,
   updateStoreApplicationStatusInSupabase,
   updateStoreRowInSupabase,
   persistOrderToSupabase,
+  submitStoreRatingToSupabase,
+  submitProductReviewToSupabase,
   updateOrderStatusInSupabase,
   persistPlatformSettingsToSupabase,
   persistPlanToSupabase,
@@ -55,6 +60,7 @@ import {
   addToStoreCart,
   appendOrderTimeline,
   appendProductReview,
+  nowStamp,
   removeFromStoreCart,
   updateStoreCartQuantity,
 } from '../utils/marketplace';
@@ -141,6 +147,7 @@ interface MarketplaceContextValue {
   setAdminAuthenticated: (v: boolean) => void;
   authProfile: SupabaseProfile | null;
   authLoading: boolean;
+  dataLoading: boolean;
   signOut: () => Promise<void>;
 
   // Toast feedback
@@ -177,7 +184,16 @@ interface MarketplaceContextValue {
   updateProduct: (productId: string, patch: Partial<Product>) => void;
   duplicateProduct: (productId: string) => void;
   deleteProduct: (productId: string) => void;
-  addProductReview: (productId: string, review: { author: string; rating: number; comment: string }) => void;
+  addProductReview: (
+    productId: string,
+    review: { author: string; rating: number; comment: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  submitStoreRating: (
+    orderId: string,
+    rating: number,
+    comment: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  ratedOrderIds: string[];
 
   updateOrderStatus: (orderId: string, nextStatus: OrderStatus, actor: string, note?: string) => void;
   updateOrderInternalNote: (orderId: string, note: string) => void;
@@ -192,6 +208,8 @@ interface MarketplaceContextValue {
   addCategory: (name: string) => void;
   renameCategory: (catId: string, name: string) => void;
   toggleCategoryActive: (catId: string) => void;
+  deleteCategory: (catId: string) => void;
+  moveCategory: (catId: string, direction: 'up' | 'down') => void;
   toggleCouponActive: (couponId: string) => void;
   addCoupon: (code: string, discountPercent: number, scope: string) => void;
   resolveReport: (reportId: string, status: 'resolved' | 'dismissed') => void;
@@ -239,7 +257,15 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [categories, setCategories] = useState<Category[]>(initialSnap.categories);
   const [stores, setStores] = useState<Store[]>(initialSnap.stores);
   const [products, setProducts] = useState<Product[]>(initialSnap.products);
+  const [dataLoading, setDataLoading] = useState<boolean>(isSupabaseConfigured);
   const [orders, setOrders] = useState<Order[]>(initialSnap.orders);
+  const [ratedOrderIds, setRatedOrderIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem('souqna.rated.orders') ?? '[]');
+    } catch {
+      return [];
+    }
+  });
   const [applications, setApplications] = useState<StoreApplication[]>(initialSnap.applications);
   const [selectedApplicationId, setSelectedApplicationId] = useState<string>('');
   const [activeMerchantStoreId, setActiveMerchantStoreId] = useState<string>('');
@@ -335,7 +361,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
     if (isSupabaseConfigured) {
       fetchSupabaseMarketplaceData().then((remote) => {
-        if (!active || !remote) return;
+        if (!active) return;
+        setDataLoading(false);
+        if (!remote) return;
         if (remote.categories.length > 0) setCategories(remote.categories);
         // Empty remote is authoritative for live data: a store/product/payment
         // deleted in the dashboard must disappear, not linger from localStorage.
@@ -426,11 +454,28 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         target,
         details,
         severity,
-        timestamp: 'الآن',
+        timestamp: nowStamp(),
       },
       ...prev,
     ]);
   };
+
+  // Deep link support: /?product=<id> opens the product detail directly
+  // (used by the product share button). Handled once data has loaded.
+  const deepLinkHandled = React.useRef(false);
+  useEffect(() => {
+    if (deepLinkHandled.current || products.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const pid = params.get('product');
+    if (pid && products.some((p) => p.id === pid)) {
+      deepLinkHandled.current = true;
+      openProduct(pid);
+      params.delete('product');
+      const qs = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [products]);
 
   const openProduct = (productId: string) => {
     setSelectedProductId(productId);
@@ -586,7 +631,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         {
           status: 'new',
           label: 'طلب جديد',
-          timestamp: 'الآن',
+          timestamp: nowStamp(),
           note:
             payload.channel === 'whatsapp'
               ? 'تم إرسال الطلب عبر واتساب'
@@ -614,7 +659,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       ...app,
       id: `app-${Date.now()}`,
       status: 'pending',
-      submittedAt: 'الآن',
+      submittedAt: nowStamp(),
     };
     setApplications((prev) => [created, ...prev]);
     setSelectedApplicationId(created.id);
@@ -821,11 +866,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     const target = orders.find((o) => o.id === orderId);
     setOrders((prev) =>
       prev.map((o) =>
-        o.id === orderId ? appendOrderTimeline(o, nextStatus, actor, note, 'الآن') : o
+        o.id === orderId ? appendOrderTimeline(o, nextStatus, actor, note, nowStamp()) : o
       )
     );
     if (target) {
-      const updated = appendOrderTimeline(target, nextStatus, actor, note, 'الآن');
+      const updated = appendOrderTimeline(target, nextStatus, actor, note, nowStamp());
       void updateOrderStatusInSupabase(target.orderNumber, nextStatus, updated.timeline);
     }
     showToast('تم تحديث حالة الطلب وتسجيلها في التسلسل الزمني', 'success');
@@ -982,7 +1027,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
     setStaff((prev) => [created, ...prev]);
     setStaffActivity((prev) => [
-      { id: `act-${Date.now()}`, staffName: created.name, action: `تمت إضافة الموظف بصلاحية ${created.role}`, timestamp: 'الآن' },
+      { id: `act-${Date.now()}`, staffName: created.name, action: `تمت إضافة الموظف بصلاحية ${created.role}`, timestamp: nowStamp() },
       ...prev,
     ]);
     showToast(`تمت إضافة الموظف ${created.name}`, 'success');
@@ -997,26 +1042,92 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const addCategory = (name: string) => {
     if (!name.trim()) return;
+    const trimmed = name.trim();
+    const tempId = `cat-${Date.now()}`;
+    const sortOrder = categories.length + 1;
     setCategories((prev) => [
       ...prev,
       {
-        id: `cat-${Date.now()}`,
-        name: name.trim(),
-        slug: `cat-${prev.length + 1}`,
+        id: tempId,
+        name: trimmed,
+        slug: `cat-${sortOrder}`,
         iconName: 'Tag',
         productCount: 0,
         active: true,
-        sortOrder: prev.length + 1,
+        sortOrder,
       },
     ]);
-    pushAudit('إضافة تصنيف', name.trim(), 'تصنيف جديد في المنصة', 'info');
+    void (async () => {
+      const realId = await insertCategoryToSupabase({
+        name: trimmed,
+        slug: `cat-${Date.now()}`,
+        iconName: 'Tag',
+        active: true,
+        sortOrder,
+      });
+      if (realId) {
+        setCategories((prev) => prev.map((c) => (c.id === tempId ? { ...c, id: realId } : c)));
+      } else if (isSupabaseConfigured) {
+        setCategories((prev) => prev.filter((c) => c.id !== tempId));
+        showToast('تعذر حفظ التصنيف في قاعدة البيانات', 'danger');
+        return;
+      }
+    })();
+    pushAudit('إضافة تصنيف', trimmed, 'تصنيف جديد في المنصة', 'info');
     showToast('تمت إضافة التصنيف', 'success');
   };
 
+  const deleteCategory = (catId: string) => {
+    const target = categories.find((c) => c.id === catId);
+    if (!target) return;
+    const affected = products.filter((p) => p.categoryId === catId).length;
+    setCategories((prev) => prev.filter((c) => c.id !== catId));
+    // Products keep their rows; the FK sets their category_id to null.
+    setProducts((prev) =>
+      prev.map((p) => (p.categoryId === catId ? { ...p, categoryId: '' } : p))
+    );
+    void deleteCategoryFromSupabase(catId).then((ok) => {
+      if (isSupabaseConfigured && !ok) {
+        showToast('حُذف محلياً فقط — تعذر الحذف من قاعدة البيانات', 'danger');
+      }
+    });
+    pushAudit(
+      'حذف تصنيف',
+      target.name,
+      affected > 0 ? `${affected} منتج أصبح بلا تصنيف` : 'لا منتجات مرتبطة',
+      'warning'
+    );
+    showToast('تم حذف التصنيف', 'success');
+  };
+
+  const moveCategory = (catId: string, direction: 'up' | 'down') => {
+    const ordered = [...categories].sort((a, b) => a.sortOrder - b.sortOrder);
+    const idx = ordered.findIndex((c) => c.id === catId);
+    const swapWith = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || swapWith < 0 || swapWith >= ordered.length) return;
+    const a = ordered[idx];
+    const b = ordered[swapWith];
+    setCategories((prev) =>
+      prev.map((c) =>
+        c.id === a.id ? { ...c, sortOrder: b.sortOrder } : c.id === b.id ? { ...c, sortOrder: a.sortOrder } : c
+      )
+    );
+    void updateCategoryInSupabase(a.id, { sortOrder: b.sortOrder });
+    void updateCategoryInSupabase(b.id, { sortOrder: a.sortOrder });
+  };
+
   const toggleCategoryActive = (catId: string) => {
+    const target = categories.find((c) => c.id === catId);
     setCategories((prev) =>
       prev.map((c) => (c.id === catId ? { ...c, active: !c.active } : c))
     );
+    if (target) {
+      void updateCategoryInSupabase(catId, { active: !target.active }).then((ok) => {
+        if (isSupabaseConfigured && !ok) {
+          showToast('حُفظ محلياً فقط — تعذر تحديث قاعدة البيانات', 'danger');
+        }
+      });
+    }
   };
 
   const toggleCouponActive = (couponId: string) => {
@@ -1096,15 +1207,89 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast(next ? 'تم إبراز المتجر في الواجهة الرئيسية' : 'تم إلغاء إبراز المتجر', 'success');
   };
 
-  const addProductReview = (
+  const submitStoreRating = async (
+    orderId: string,
+    rating: number,
+    comment: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const order = orders.find((o) => o.id === orderId);
+    if (!order) return { ok: false, error: 'order_not_found' };
+    const res = await submitStoreRatingToSupabase(orderId, rating, comment, order.customerPhone);
+    if (res.ok || res.error === 'already_rated') {
+      const next = Array.from(new Set([...ratedOrderIds, orderId]));
+      setRatedOrderIds(next);
+      try {
+        window.localStorage.setItem('souqna.rated.orders', JSON.stringify(next));
+      } catch {
+        // storage full/blocked — rating is still saved server-side
+      }
+    }
+    if (res.ok && typeof res.rating === 'number' && typeof res.reviewCount === 'number') {
+      setStores((prev) =>
+        prev.map((st) =>
+          st.id === order.storeId ? { ...st, rating: res.rating!, reviewCount: res.reviewCount! } : st
+        )
+      );
+      showToast('شكراً لك، تم تسجيل تقييمك للمتجر', 'success');
+    }
+    return { ok: res.ok, error: res.error };
+  };
+
+  // Reviews are verified: the buyer needs a completed order containing the
+  // product, and each order+product can be reviewed once (enforced by RPC).
+  const addProductReview = async (
     productId: string,
     review: { author: string; rating: number; comment: string }
-  ) => {
-    if (!review.comment.trim()) return;
-    setProducts((prev) =>
-      prev.map((p) => (p.id === productId ? appendProductReview(p, review) : p))
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!review.comment.trim()) return { ok: false, error: 'empty_comment' };
+    const eligible = orders.filter(
+      (o) => o.status === 'completed' && o.items.some((i) => i.productId === productId)
     );
-    showToast('شكراً لك، تمت إضافة تقييمك للمنتج', 'success');
+    let sawAlreadyReviewed = false;
+    for (const o of eligible) {
+      const res = await submitProductReviewToSupabase(
+        o.id,
+        productId,
+        review.rating,
+        review.comment,
+        review.author,
+        o.customerPhone
+      );
+      if (res.ok) {
+        setProducts((prev) =>
+          prev.map((p) =>
+            p.id === productId
+              ? {
+                  ...p,
+                  rating: typeof res.rating === 'number' ? res.rating : p.rating,
+                  reviewCount: typeof res.reviewCount === 'number' ? res.reviewCount : p.reviewCount,
+                  reviews: [
+                    {
+                      id: `rev-${Date.now()}`,
+                      author: review.author.trim() || o.customerName || 'مشتري من سوقنا',
+                      rating: review.rating,
+                      comment: review.comment.trim(),
+                      date: new Date().toISOString().slice(0, 10),
+                    },
+                    ...p.reviews,
+                  ],
+                }
+              : p
+          )
+        );
+        showToast('شكراً لك، تمت إضافة تقييمك للمنتج', 'success');
+        return { ok: true };
+      }
+      if (res.error === 'already_reviewed') {
+        sawAlreadyReviewed = true;
+        continue;
+      }
+      return { ok: false, error: res.error };
+    }
+    return {
+      ok: false,
+      error: sawAlreadyReviewed ? 'already_reviewed' : 'no_completed_order',
+    };
   };
 
   const updatePlan = async (planId: PlanTier, patch: Partial<SubscriptionPlan>) => {
@@ -1112,16 +1297,30 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (!next) return;
     const merged = { ...next, ...patch };
     setPlans((prev) => prev.map((pl) => (pl.id === planId ? merged : pl)));
-    await persistPlanToSupabase(merged);
+    const persisted = await persistPlanToSupabase(merged);
+    if (isSupabaseConfigured && !persisted) {
+      showToast('حُفظ محلياً فقط — تعذر حفظ الباقة في قاعدة البيانات', 'danger');
+      return;
+    }
     pushAudit('تحديث باقة اشتراك', planId, 'تم تعديل تفاصيل الباقة وحدودها', 'info');
     showToast('تم تحديث تفاصيل الباقة', 'success');
   };
 
+  const renameCategoryPersist = (catId: string, name: string) => {
+    void updateCategoryInSupabase(catId, { name }).then((ok) => {
+      if (isSupabaseConfigured && !ok) {
+        showToast('حُفظ محلياً فقط — تعذر تحديث قاعدة البيانات', 'danger');
+      }
+    });
+  };
+
   const renameCategory = (catId: string, name: string) => {
     if (!name.trim()) return;
+    const trimmed = name.trim();
     setCategories((prev) =>
-      prev.map((c) => (c.id === catId ? { ...c, name: name.trim() } : c))
+      prev.map((c) => (c.id === catId ? { ...c, name: trimmed } : c))
     );
+    renameCategoryPersist(catId, trimmed);
     showToast('تم تعديل اسم التصنيف', 'success');
   };
 
@@ -1199,6 +1398,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         setAdminAuthenticated,
         authProfile,
         authLoading,
+        dataLoading,
         signOut,
         toast,
         showToast,
@@ -1215,6 +1415,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         duplicateProduct,
         deleteProduct,
         addProductReview,
+        submitStoreRating,
+        ratedOrderIds,
         updateOrderStatus,
         updateOrderInternalNote,
         upgradeStorePlan,
@@ -1226,6 +1428,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         addCategory,
         renameCategory,
         toggleCategoryActive,
+        deleteCategory,
+        moveCategory,
         toggleCouponActive,
         addCoupon,
         resolveReport,

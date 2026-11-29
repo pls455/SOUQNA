@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Product, Store } from '../../types/marketplace';
+import { thumbUrlFor } from '../../services/cloudflareMedia';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
 
 export const BRAND_ICON_SRC =
@@ -179,19 +180,36 @@ export function ImageWithFallback({
   alt,
   className = '',
   fallbackTitle,
+  fallbackSrc,
 }: {
   src?: string;
   alt: string;
   className?: string;
   fallbackTitle?: string;
+  /** Retried once when src fails (e.g. main image behind a missing thumb). */
+  fallbackSrc?: string;
 }) {
   const [failed, setFailed] = React.useState(false);
+  const [retried, setRetried] = React.useState(false);
 
   React.useEffect(() => {
     setFailed(false);
+    setRetried(false);
   }, [src]);
 
-  if (!src || failed) {
+  if (failed && fallbackSrc && !retried) {
+    return (
+      <img
+        src={fallbackSrc}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        onError={() => setRetried(true)}
+        className={className}
+      />
+    );
+  }
+
+  if (!src || (failed && (!fallbackSrc || retried))) {
     return (
       <div
         className={`bg-gradient-to-br from-[#E6EFEA] via-[#F0F4F1] to-[#F6F4EE] flex flex-col items-center justify-center text-[#153D35]/75 p-4 text-center ${className}`}
@@ -321,7 +339,8 @@ export function ProductCard({
           aria-label={`عرض تفاصيل ${product.name}`}
         >
           <ImageWithFallback
-            src={product.images[0]}
+            src={thumbUrlFor(product.images[0])}
+            fallbackSrc={product.images[0]}
             alt={product.name}
             className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.08] will-change-transform"
             fallbackTitle={product.name}

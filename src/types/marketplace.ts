@@ -305,4 +305,10 @@ export interface PlatformSettings {
   maintenanceMode: boolean;
   supportWhatsapp: string;
   buyerTermsSummary: string;
+  heroBadge: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  heroPrimaryLabel: string;
+  heroSecondaryLabel: string;
+  heroImageUrl: string;
 }

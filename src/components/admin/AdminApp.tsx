@@ -57,10 +57,29 @@ import { PageTransition, SmoothMenuOverlay } from '../ui/MotionPrimitives';
 import { getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail } from '../../lib/supabaseClient';
 import { uploadMediaImage } from '../../services/cloudflareMedia';
 
+interface AdminReferralRow {
+  id: string;
+  status: 'available' | 'used' | 'capped' | 'blocked' | 'revoked';
+  reward_percent: number;
+  note: string | null;
+  inviter_name: string;
+  invited_name: string;
+  created_at: string;
+  used_at: string | null;
+}
+
+const REFERRAL_STATUS_LABEL: Record<AdminReferralRow['status'], { label: string; tone: 'success' | 'warning' | 'neutral' | 'danger' }> = {
+  available: { label: 'متاحة', tone: 'success' },
+  used: { label: 'مستخدمة', tone: 'neutral' },
+  capped: { label: 'تجاوز السقف', tone: 'warning' },
+  blocked: { label: 'محجوبة', tone: 'danger' },
+  revoked: { label: 'ملغاة', tone: 'neutral' },
+};
+
 interface AdminInviteCode {
   id: string;
   code: string;
-  kind: 'founding_store' | 'admin';
+  kind: 'founding_store' | 'admin' | 'referral';
   discount_pro_percent: number;
   discount_business_percent: number;
   discount_ultra_percent: number;
@@ -175,6 +194,32 @@ export function AdminApp() {
   const [newInviteUltra, setNewInviteUltra] = useState('0');
   const [newInviteMonths, setNewInviteMonths] = useState('2');
 
+  const [referralRows, setReferralRows] = useState<AdminReferralRow[]>([]);
+  const [referralPercentDraft, setReferralPercentDraft] = useState(String(platformSettings.referralRewardPercent));
+  const [referralCapDraft, setReferralCapDraft] = useState(String(platformSettings.referralMonthlyCap));
+  useEffect(() => {
+    setReferralPercentDraft(String(platformSettings.referralRewardPercent));
+    setReferralCapDraft(String(platformSettings.referralMonthlyCap));
+  }, [platformSettings.referralRewardPercent, platformSettings.referralMonthlyCap]);
+
+  const refreshReferrals = async () => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { data } = await client.rpc('admin_list_referrals');
+    setReferralRows(Array.isArray(data) ? (data as AdminReferralRow[]) : []);
+  };
+  const revokeReferralReward = async (id: string) => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { error } = await client.rpc('admin_revoke_referral_reward', { p_id: id });
+    if (error) {
+      showToast(`تعذر إلغاء المكافأة: ${error.message}`, 'danger');
+      return;
+    }
+    showToast('أُلغيت المكافأة', 'success');
+    refreshReferrals();
+  };
+
   const refreshInviteCodes = async () => {
     const client = getSupabaseClient();
     if (!client) return;
@@ -188,6 +233,7 @@ export function AdminApp() {
 
   useEffect(() => {
     refreshInviteCodes();
+    refreshReferrals();
   }, []);
 
   const createAdminInviteCode = async () => {
@@ -1457,6 +1503,17 @@ export function AdminApp() {
                           {kind === 'upgrade' ? 'المبلغ المستحق (فرق السعر لباقي المدة)' : 'المبلغ المستحق'}
                         </div>
                         <div className="text-xl font-extrabold text-[#153D35] tabular-nums">{pay.amount} ₪</div>
+                        {pay.discountPercent ? (
+                          <div className="mt-1 text-[11px] text-[#78827D] tabular-nums">
+                            السعر الأصلي {pay.baseAmount ?? ''} ₪ · خصم {pay.discountPercent}% (
+                            {pay.discountSource === 'referral_reward'
+                              ? 'مكافأة دعوة'
+                              : pay.discountSource === 'invite_months'
+                              ? 'شهر خصم من كود دعوة'
+                              : 'كود دعوة'}
+                            )
+                          </div>
+                        ) : null}
                       </div>
                       <div className="text-[#252A28] tabular-nums">
                         {kind === 'upgrade'
@@ -1471,7 +1528,7 @@ export function AdminApp() {
                           onClick={() => {
                             const id = pay.id;
                             setConfirmPaymentId(null);
-                            void adminActivatePlanPayment(id);
+                            void adminActivatePlanPayment(id).then(() => { refreshReferrals(); refreshInviteCodes(); });
                           }}
                         >
                           استلمت المبلغ، فعّل
@@ -1572,8 +1629,8 @@ export function AdminApp() {
               <h2 className="text-sm font-bold text-[#252A28]">أكواد الدعوة</h2>
               <p className="text-[11px] text-[#78827D]">
                 أكواد "المتاجر الأولى" تُنشأ تلقائياً لأول 10 متاجر مسجلة (استخدام واحد: خصم 15% على
-                Business و10% على Pro لمدة شهرين). هنا تنشئ أكواداً مخصصة بعدد استخدامات وخصومات ومدة
-                تحددها.
+                Business و10% على Pro لمدة شهرين). كل متجر معتمد بعد ذلك يحصل على كود متجر بلا حد
+                استخدام. هنا تنشئ أكواداً مخصصة بعدد استخدامات وخصومات ومدة تحددها.
               </p>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-2 items-end">
                 <TextInput
@@ -1625,7 +1682,7 @@ export function AdminApp() {
                     <div>
                       <div className="font-mono font-bold text-[#153D35]" dir="ltr">{c.code}</div>
                       <div className="text-[11px] text-[#78827D] tabular-nums">
-                        {c.kind === 'founding_store' ? 'متجر أولي' : 'كود إدارة'} · Pro {c.discount_pro_percent}%
+                        {c.kind === 'founding_store' ? 'متجر أولي' : c.kind === 'referral' ? 'كود متجر' : 'كود إدارة'} · Pro {c.discount_pro_percent}%
                         {' · '}Business {c.discount_business_percent}%
                         {' · '}Ultra {c.discount_ultra_percent}% · {c.discount_months} شهر · استخدام{' '}
                         {c.uses_count}/{c.max_uses}
@@ -1638,6 +1695,72 @@ export function AdminApp() {
                 ))}
                 {inviteCodes.length === 0 && (
                   <p className="py-3 text-[11px] text-[#78827D]">لا توجد أكواد دعوة بعد.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
+              <h2 className="text-sm font-bold text-[#252A28]">مكافآت دعوة المتاجر</h2>
+              <p className="text-[11px] text-[#78827D] leading-relaxed">
+                عندما يفعّل المتجر المدعو أول اشتراك مدفوع (بعد تأكيدك استلام المبلغ)، يحصل المتجر الداعي على
+                خصم مرة واحدة على دفعة اشتراك شهري. لا يجتمع خصمان على دفعة واحدة: كود الدعوة المكتوب يغلب،
+                وإلا يُطبّق الأكبر بين شهور خصم الدعوة والمكافأة.
+              </p>
+              <div className="grid grid-cols-2 gap-2 items-end">
+                <TextInput
+                  label="نسبة المكافأة (%)"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={referralPercentDraft}
+                  onChange={(e) => setReferralPercentDraft(e.target.value)}
+                />
+                <TextInput
+                  label="الحد الشهري لمكافآت المتجر الواحد"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={referralCapDraft}
+                  onChange={(e) => setReferralCapDraft(e.target.value)}
+                />
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() =>
+                  updatePlatformSettings({
+                    ...platformSettings,
+                    referralRewardPercent: Math.min(100, Math.max(0, Math.round(Number(referralPercentDraft) || 0))),
+                    referralMonthlyCap: Math.min(100, Math.max(0, Math.round(Number(referralCapDraft) || 0))),
+                  })
+                }
+              >
+                حفظ إعدادات المكافآت
+              </Button>
+              <div className="divide-y divide-[#E4E7E2]">
+                {referralRows.map((r) => (
+                  <div key={r.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[#252A28] truncate">
+                        {r.inviter_name} ← {r.invited_name}
+                      </div>
+                      <div className="text-[11px] text-[#78827D] tabular-nums">
+                        خصم {r.reward_percent}% · {String(r.created_at).slice(0, 10)}
+                        {r.note ? ` · ${r.note}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <StatusBadge tone={REFERRAL_STATUS_LABEL[r.status].tone} label={REFERRAL_STATUS_LABEL[r.status].label} />
+                      {r.status === 'available' && (
+                        <Button size="sm" variant="outline" onClick={() => revokeReferralReward(r.id)}>
+                          إلغاء
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {referralRows.length === 0 && (
+                  <p className="py-3 text-[11px] text-[#78827D]">لا توجد مكافآت دعوة بعد.</p>
                 )}
               </div>
             </div>

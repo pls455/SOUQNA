@@ -1,12 +1,4 @@
-import { checkRateLimit, envFlag, json, PagesContext, parseBillingPeriod, planChangeQuote, supabaseRest, verifySupabaseBearer } from '../../_shared';
-
-type InviteValidation = {
-  valid?: boolean;
-  reason?: string;
-  code_id?: string;
-  discount_percent?: number;
-  discount_months?: number;
-};
+import { checkRateLimit, createSubscriptionPayment, envFlag, json, PagesContext, parseBillingPeriod, verifySupabaseBearer } from '../../_shared';
 
 /**
  * Manual (WhatsApp) plan payment request.
@@ -14,9 +6,9 @@ type InviteValidation = {
  * payment with the platform over WhatsApp and the admin activates the plan.
  * Works while Karam Pay is disabled. When Karam Pay is enabled, merchants
  * can still choose this manual path, so it stays available either way.
- * An optional invite code discounts the amount; it is validated here and
- * redeemed only when the payment is activated, so an unpaid request never
- * burns a single-use code.
+ * The amount, discount (invite code, invite months or referral reward) and
+ * plan change are decided in the database. A code or reward is consumed only
+ * when the payment is activated, so an unpaid request never burns it.
  */
 export const onRequestPost = async (ctx: PagesContext) => {
   const auth = await verifySupabaseBearer(ctx);
@@ -30,70 +22,27 @@ export const onRequestPost = async (ctx: PagesContext) => {
   if (planId !== 'pro' && planId !== 'business' && planId !== 'ultra') {
     return json({ ok: false, error: 'الخطة غير مؤهلة للدفع.' }, 400);
   }
-  const quote = await planChangeQuote(ctx, body.storeId.trim(), planId, parseBillingPeriod(body.billingPeriod));
-  if (!quote) return json({ ok: false, error: 'تعذر تحديد سعر الخطة. تحقق أن المتجر مرتبط بحسابك.' }, 500);
-  if (quote.kind === 'downgrade') {
-    return json({ ok: false, error: 'الانتقال إلى باقة أقل يتم عند نهاية الاشتراك الحالي بدون دفع. اختر جدولة التخفيض.' }, 409);
-  }
-  const period = quote.period;
-  const kind = quote.kind;
-  let amount = quote.amount;
-  if (!amount) return json({ ok: false, error: 'تعذر تحديد سعر الخطة.' }, 500);
-  let invite: InviteValidation | null = null;
-  const inviteCode = body.inviteCode?.trim() || '';
-  if (inviteCode && (period === 'yearly' || kind === 'upgrade')) {
-    return json({ ok: false, error: 'كود الدعوة متاح للاشتراك الشهري الجديد أو التجديد فقط.' }, 400);
-  }
-  if (inviteCode) {
-    const res = await supabaseRest(ctx, 'rpc/validate_invite_code', {
-      method: 'POST',
-      body: { p_code: inviteCode, p_store_id: body.storeId.trim(), p_plan_id: planId },
-    });
-    invite = (res?.data as InviteValidation) || null;
-    if (!res || !res.ok || !invite?.valid) {
-      return json({ ok: false, error: invite?.reason || 'تعذر التحقق من كود الدعوة.' }, 400);
-    }
-    const discount = Math.min(Math.max(Number(invite.discount_percent) || 0, 0), 100);
-    amount = Math.round(amount * (100 - discount)) / 100;
-  }
-  const paymentId = crypto.randomUUID();
-  const description = `SOUQNA subscription ${planId} ${period} ${kind} (WhatsApp manual)`;
-  const insert = await supabaseRest(ctx, 'payments', {
-    method: 'POST',
-    prefer: 'return=minimal',
-    body: {
-      id: paymentId,
-      store_id: body.storeId.trim(),
-      store_name: '',
-      type: 'subscription',
-      description,
-      amount,
-      status: 'pending',
-      currency: 'ILS',
-      plan_id: planId,
-      billing_period: period,
-      payment_kind: kind,
-      ...(invite
-        ? {
-            invite_code_id: invite.code_id,
-            discount_percent: invite.discount_percent,
-            discount_months: invite.discount_months,
-          }
-        : {}),
-    },
-  }).catch(() => null);
-  if (!insert || !insert.ok) {
-    return json({ ok: false, error: 'تعذر تسجيل طلب الدفع. تحقق أن المتجر معتمد ومرتبط بحسابك.' }, 500);
-  }
+  // The server prices the payment (plan change quote, one discount, no
+  // stacking) and inserts it. Clients cannot insert subscription payments.
+  const created = await createSubscriptionPayment(ctx, {
+    storeId: body.storeId.trim(),
+    planId,
+    period: parseBillingPeriod(body.billingPeriod),
+    inviteCode: body.inviteCode?.trim() || '',
+    status: 'pending',
+  });
+  if (!created.ok) return json({ ok: false, error: created.error }, created.status);
+  const p = created.payment;
   return json({
     ok: true,
-    paymentId,
+    paymentId: p.payment_id,
     status: 'pending',
-    amount,
-    billingPeriod: period,
-    kind,
-    ...(kind === 'upgrade' ? { remainingDays: quote.remaining_days, totalDays: quote.total_days, endDate: quote.current_end_date } : {}),
-    ...(invite ? { discountPercent: invite.discount_percent, discountMonths: invite.discount_months } : {}),
+    amount: p.amount,
+    baseAmount: p.base_amount,
+    billingPeriod: p.period,
+    kind: p.kind,
+    ...(p.kind === 'upgrade' ? { remainingDays: p.remaining_days, totalDays: p.total_days, endDate: p.current_end_date } : {}),
+    ...(p.discount_percent ? { discountPercent: p.discount_percent, discountSource: p.discount_source, discountMonths: p.discount_months } : {}),
     karamPayEnabled: envFlag(ctx.env.KARAM_PAY_ENABLED),
   });
 };

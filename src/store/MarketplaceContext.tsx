@@ -942,6 +942,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           planId: tier,
           billingPeriod: period,
           paymentKind: kind,
+          baseAmount: res.baseAmount,
+          discountPercent: res.discountPercent,
+          discountSource: res.discountSource,
           date: new Date().toISOString().slice(0, 10),
         },
         ...prev,
@@ -976,53 +979,21 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     let activatedDates: { plan_start_date: string; plan_end_date: string } | null = null;
     let planId = payment.planId
       || (/subscription (pro|business|ultra)/i.exec(payment.description)?.[1] as PlanTier | undefined);
-    const nowIso = new Date().toISOString();
     const client = getSupabaseClient();
     if (client && isSupabaseConfigured) {
-      // Read the live payment row: the admin's local state can predate the
-      // request or lack the invite code / plan fields.
-      const { data: paymentRow } = await client
-        .from('payments')
-        .select('invite_code_id, plan_id, billing_period, payment_kind')
-        .eq('id', paymentId)
-        .maybeSingle();
-      const inviteCodeId = (paymentRow?.invite_code_id as string | undefined) || payment.inviteCodeId;
-      const livePlanId = (paymentRow?.plan_id as PlanTier | undefined) || planId;
-      const livePeriod: 'monthly' | 'yearly' = paymentRow?.billing_period === 'yearly' ? 'yearly' : 'monthly';
-      const liveKind = paymentRow?.payment_kind === 'upgrade' || paymentRow?.payment_kind === 'renewal' ? paymentRow.payment_kind : 'new';
-      // Update the store's plan BEFORE marking the payment paid, and fail
-      // loudly: a paid payment on a store still on free used to be silent.
-      if (livePlanId) {
-        // Server-side rule: early renewal extends the current end date,
-        // yearly adds 12 months, and products paused by a downgrade are restored.
-        const { data: dates, error: storeError } = await client.rpc('admin_activate_store_plan', {
-          p_store_id: payment.storeId,
-          p_plan: livePlanId,
-          p_period: livePeriod,
-          p_kind: liveKind,
-        });
-        if (storeError) {
-          showToast(`تعذر تحديث باقة المتجر: ${storeError.message}`, 'danger');
-          return;
-        }
-        activatedDates = dates as { plan_start_date: string; plan_end_date: string } | null;
-      }
-      const { error: paymentError } = await client
-        .from('payments')
-        .update({ status: 'paid', paid_at: nowIso, activated_at: nowIso })
-        .eq('id', paymentId);
-      if (paymentError) {
-        showToast(`تعذر تفعيل الدفعة: ${paymentError.message}`, 'danger');
+      // One server call activates the plan, consumes the discount (invite code,
+      // invite months or referral reward), marks the payment paid and grants the
+      // inviter's reward. Nothing is half-applied if any step fails.
+      const { data: dates, error: activateError } = await client.rpc('admin_activate_payment', {
+        p_payment_id: paymentId,
+      });
+      if (activateError) {
+        showToast(`تعذر تفعيل الدفعة: ${activateError.message}`, 'danger');
         return;
       }
-      if (inviteCodeId) {
-        await client.rpc('redeem_invite_code', {
-          p_code_id: inviteCodeId,
-          p_store_id: payment.storeId,
-          p_plan_id: livePlanId || 'pro',
-        });
-      }
-      planId = livePlanId;
+      activatedDates = (dates as { plan_start_date?: string; plan_end_date?: string } | null)?.plan_start_date
+        ? (dates as { plan_start_date: string; plan_end_date: string })
+        : null;
     }
     setPayments((prev) =>
       prev.map((p) => (p.id === paymentId ? { ...p, status: 'paid', activated: true } : p))

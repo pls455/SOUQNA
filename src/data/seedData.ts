@@ -108,4 +108,6 @@ export const INITIAL_PLATFORM_SETTINGS: PlatformSettings = {
   heroImageUrl: '',
   subscriptionGraceDays: 3,
   yearlyDiscountPercent: 17,
+  referralRewardPercent: 20,
+  referralMonthlyCap: 5,
 };

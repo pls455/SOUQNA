@@ -53,6 +53,7 @@ import {
 } from '../ui/DesignSystemKit';
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
+import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
 import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import {
   createPlatformPayment,
@@ -302,22 +303,54 @@ export function MerchantApp() {
     };
   }, []);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
-  const [storeInviteCode, setStoreInviteCode] = useState<string | null>(null);
+  const [storeReferral, setStoreReferral] = useState<{
+    code: string;
+    kind: 'founding_store' | 'referral' | 'admin';
+    reward_percent: number;
+    reward_available: boolean;
+    invited_total: number;
+    rewards_total: number;
+  } | null>(null);
+  const storeInviteCode = storeReferral?.code ?? null;
 
-  // Founding stores (first 10 registered) each have exactly one invite code to give away.
+  // Every approved store has an invite code (the first 10 stores get a
+  // single-use founding code) and earns a discount when an invited store pays.
   useEffect(() => {
     const client = getSupabaseClient();
     if (!client || !currentStore?.id) return;
     let cancelled = false;
     client
-      .rpc('get_store_invite_code', { p_store_id: currentStore.id })
+      .rpc('get_store_referral_info', { p_store_id: currentStore.id })
       .then(({ data, error }) => {
-        if (!cancelled && !error && typeof data === 'string' && data) setStoreInviteCode(data);
+        const info = data as typeof storeReferral;
+        if (!cancelled && !error && info && typeof info.code === 'string' && info.code) setStoreReferral(info);
       });
     return () => {
       cancelled = true;
     };
-  }, [currentStore?.id]);
+  }, [currentStore?.id, currentStore?.plan, currentStore?.planEndDate]);
+
+  // Live price for the open payment panel: the one discount that applies
+  // (typed code, remaining invite months or referral reward), from the server.
+  const [payPreview, setPayPreview] = useState<SubscriptionPreview | null>(null);
+  useEffect(() => {
+    if (!payingPlanId || payingPlanId === 'free' || !currentStore?.id) {
+      setPayPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const storeId = currentStore.id;
+    const planId = payingPlanId;
+    const timer = window.setTimeout(() => {
+      void previewSubscriptionPayment(storeId, planId, billingPeriod, inviteCodeInput).then((res) => {
+        if (!cancelled) setPayPreview(res);
+      });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [payingPlanId, billingPeriod, inviteCodeInput, currentStore?.id, currentStore?.plan, currentStore?.planEndDate]);
 
   // 1. AUTH & ONBOARDING
   const renderAuth = () => {
@@ -1554,6 +1587,25 @@ export function MerchantApp() {
                     dir="ltr"
                   />
                 )}
+                {payPreview?.ok && payPreview.amount != null && (
+                  <div className="rounded-xl border border-[#D5A64A]/60 bg-[#F6F4EE] p-3 text-center space-y-0.5">
+                    {payPreview.discountPercent ? (
+                      <div className="text-[11px] text-[#78827D] tabular-nums">
+                        السعر {payPreview.baseAmount?.toFixed(2)} ₪ · خصم{' '}
+                        <bdi dir="ltr">{payPreview.discountPercent}%</bdi>{' '}
+                        {payPreview.discountSource === 'referral_reward'
+                          ? '(مكافأة دعوتك)'
+                          : payPreview.discountSource === 'invite_months'
+                          ? '(شهر خصم من كود الدعوة)'
+                          : '(كود الدعوة)'}
+                      </div>
+                    ) : null}
+                    <div className="text-base font-extrabold text-[#153D35] tabular-nums">{payPreview.amount.toFixed(2)} ₪</div>
+                  </div>
+                )}
+                {payPreview && !payPreview.ok && payPreview.error && inviteCodeInput.trim() && (
+                  <p className="text-[11px] font-bold text-[#B3261E]">{payPreview.error}</p>
+                )}
                 <Button
                   variant="primary"
                   className="w-full"
@@ -1641,7 +1693,7 @@ export function MerchantApp() {
           </div>
         )}
 
-        {/* Founding-store invite code (first 10 registered stores) */}
+        {/* Store invite code: founding (single use) or referral (unlimited) */}
         {storeInviteCode && (
           <div className="relative overflow-hidden rounded-2xl p-4 space-y-3 text-white bg-gradient-to-br from-[#153D35] via-[#1B4A40] to-[#0F2D27] border border-[#D5A64A]/60 shadow-[0_8px_24px_rgba(21,61,53,0.25)]">
             <div className="absolute -top-8 -left-8 w-28 h-28 rounded-full bg-[#D5A64A]/20 blur-2xl pointer-events-none" aria-hidden="true" />
@@ -1651,18 +1703,34 @@ export function MerchantApp() {
               </div>
               <div className="space-y-1">
                 <span className="inline-block text-[10px] font-extrabold bg-[#D5A64A] text-[#252A28] px-2 py-0.5 rounded-full">
-                  هدية من متجر مؤسس
+                  {storeReferral?.kind === 'founding_store' ? 'هدية من متجر مؤسس' : 'ادعُ تاجراً واربح خصماً'}
                 </span>
                 <h2 className="text-base font-extrabold leading-snug">كود الدعوة الخاص بمتجرك</h2>
               </div>
             </div>
             <p className="relative text-xs text-white/90 leading-relaxed">
-              لأن متجرك من أوائل 10 متاجر مسجلة، لديك كود واحد تمنحه لتاجر جديد:{' '}
+              {storeReferral?.kind === 'founding_store' ? 'لأن متجرك من أوائل 10 متاجر مسجلة، لديك كود واحد تمنحه لتاجر جديد:' : 'شارك كودك مع تاجر جديد لم يشترك من قبل:'}{' '}
               <bdi dir="ltr" className="font-extrabold text-[#D5A64A]">15%</bdi> خصم على باقة{' '}
               <bdi dir="ltr" className="font-bold">Business</bdi>، و{' '}
               <bdi dir="ltr" className="font-extrabold text-[#D5A64A]">10%</bdi> خصم على باقة{' '}
-              <bdi dir="ltr" className="font-bold">Pro</bdi>، لأول شهرين. يُستخدم مرة واحدة فقط.
+              <bdi dir="ltr" className="font-bold">Pro</bdi>، لأول شهرين.
+              {storeReferral?.kind === 'founding_store' ? ' يُستخدم مرة واحدة فقط.' : ''}
             </p>
+            {storeReferral && storeReferral.reward_percent > 0 && (
+              <p className="relative text-xs leading-relaxed rounded-xl bg-white/10 px-3 py-2 text-white">
+                {storeReferral.reward_available ? (
+                  <>
+                    لديك خصم <bdi dir="ltr" className="font-extrabold text-[#D5A64A]">{storeReferral.reward_percent}%</bdi> على دفعة اشتراكك الشهري القادمة، يُطبّق تلقائياً عند الدفع.
+                  </>
+                ) : (
+                  <>
+                    عندما يفعّل المتجر الذي دعوته أول اشتراك مدفوع، تحصل على خصم{' '}
+                    <bdi dir="ltr" className="font-extrabold text-[#D5A64A]">{storeReferral.reward_percent}%</bdi> على اشتراك شهري.
+                  </>
+                )}
+                {storeReferral.invited_total > 0 ? ` متاجر دعوتها: ${storeReferral.invited_total}.` : ''}
+              </p>
+            )}
             <div className="relative rounded-xl bg-white/10 border border-dashed border-[#D5A64A] p-3 text-center">
               <code className="block font-mono text-xl font-extrabold tracking-wider text-[#D5A64A] select-all" dir="ltr">
                 {storeInviteCode}

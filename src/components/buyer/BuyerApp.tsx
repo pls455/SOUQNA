@@ -37,6 +37,7 @@ import {
   buildWhatsAppProductMessage,
   calculateStoreCartTotals,
   filterAndSortProducts,
+  normalizeArabic,
   ORDER_STATUS_META,
   type ProductSortOption,
 } from '../../utils/marketplace';
@@ -104,6 +105,7 @@ export function BuyerApp() {
     addProductReview,
     showToast,
     platformSettings,
+    dataLoading,
   } = useMarketplace();
 
   // Search & Filter states
@@ -113,6 +115,8 @@ export function BuyerApp() {
   const [minPrice, setMinPrice] = useState<string>('');
   const [maxPrice, setMaxPrice] = useState<string>('');
   const [searchTab, setSearchTab] = useState<'products' | 'stores'>('products');
+  const [searchCategoryId, setSearchCategoryId] = useState<string>('all');
+  const [showSearchFilters, setShowSearchFilters] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
 
   // Product detail states
@@ -395,7 +399,42 @@ export function BuyerApp() {
           </section>
         </ScrollReveal>
 
+        {/* Loading skeletons */}
+        {dataLoading && (
+          <div className="px-4 space-y-6" aria-busy="true" aria-label="جارِ تحميل المحتوى">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-28 rounded-2xl bg-white border border-[#E4E7E2] animate-pulse" />
+              ))}
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="space-y-2">
+                  <div className="aspect-square rounded-2xl bg-white border border-[#E4E7E2] animate-pulse" />
+                  <div className="h-3 w-3/4 rounded bg-[#E4E7E2] animate-pulse" />
+                  <div className="h-3 w-1/2 rounded bg-[#E4E7E2] animate-pulse" />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Clean zero state when the marketplace has nothing yet */}
+        {!dataLoading && approvedStores.length === 0 && visibleProducts.length === 0 && (
+          <div className="px-4">
+            <EmptyState
+              title="السوق قيد الانطلاق"
+              description="لم تنضم متاجر بعد. كن من أوائل التجار وافتح متجرك مجاناً خلال دقائق."
+              actionLabel="افتح متجرك الآن"
+              onAction={() => {
+                window.location.href = '/merchant';
+              }}
+            />
+          </div>
+        )}
+
         {/* Featured Stores */}
+        {!dataLoading && featuredStores.length > 0 && (
         <ScrollReveal delay={0.04}>
           <section className="px-4 space-y-2.5">
             <div className="flex items-center justify-between">
@@ -411,8 +450,10 @@ export function BuyerApp() {
             </div>
           </section>
         </ScrollReveal>
+        )}
 
         {/* Recent Products */}
+        {!dataLoading && recentProducts.length > 0 && (
         <ScrollReveal delay={0.04}>
           <section className="px-4 space-y-2.5">
             <h2 className="text-sm md:text-base font-bold text-[#252A28]">
@@ -448,8 +489,10 @@ export function BuyerApp() {
             </div>
           </section>
         </ScrollReveal>
+        )}
 
         {/* Most Viewed */}
+        {!dataLoading && mostViewed.length > 0 && (
         <ScrollReveal delay={0.04}>
           <section className="px-4 space-y-2.5">
             <h2 className="text-sm md:text-base font-bold text-[#252A28]">
@@ -473,8 +516,10 @@ export function BuyerApp() {
             </div>
           </section>
         </ScrollReveal>
+        )}
 
         {/* Top Rated Stores */}
+        {!dataLoading && topRatedStores.length > 0 && (
         <ScrollReveal delay={0.04}>
           <section className="px-4 space-y-2.5">
             <h2 className="text-sm md:text-base font-bold text-[#252A28]">
@@ -487,6 +532,7 @@ export function BuyerApp() {
             </div>
           </section>
         </ScrollReveal>
+        )}
       </div>
     );
   };
@@ -667,25 +713,28 @@ export function BuyerApp() {
 
   // SCREEN 3: SEARCH
   const renderSearch = () => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = normalizeArabic(searchQuery.trim());
     const suggestions = q
       ? products
-          .filter((p) => !p.archived && p.name.toLowerCase().includes(q))
+          .filter((p) => !p.archived && normalizeArabic(p.name).includes(q))
           .slice(0, 4)
       : [];
 
     const matchedProducts = filterAndSortProducts(products, stores, {
       query: searchQuery,
+      categoryId: searchCategoryId,
       region: selectedRegion,
+      minPrice: minPrice ? Number(minPrice) : undefined,
+      maxPrice: maxPrice ? Number(maxPrice) : undefined,
       sortBy,
     });
 
     const matchedStores = approvedStores.filter(
       (s) =>
         !q ||
-        s.name.toLowerCase().includes(q) ||
+        normalizeArabic(s.name).includes(q) ||
         s.username.toLowerCase().includes(q) ||
-        s.description.toLowerCase().includes(q)
+        normalizeArabic(s.description).includes(q)
     );
 
     return (
@@ -780,29 +829,101 @@ export function BuyerApp() {
             </button>
           </div>
 
-          <select
-            aria-label="تصفية المنطقة في البحث"
-            value={selectedRegion}
-            onChange={(e) => setSelectedRegion(e.target.value as GazaRegion | 'الكل')}
-            className="h-9 px-2.5 rounded-xl bg-white border border-[#E4E7E2] text-xs font-semibold"
+          <button
+            type="button"
+            onClick={() => setShowSearchFilters((v) => !v)}
+            className="min-h-[38px] px-3 rounded-xl bg-white border border-[#E4E7E2] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <option value="الكل">كل المناطق</option>
-            {GAZA_REGIONS.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            تصفية وترتيب
+          </button>
         </div>
+
+        {/* Search Filters Panel */}
+        {showSearchFilters && (
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <SelectInput
+                label="التصنيف"
+                value={searchCategoryId}
+                onChange={(e) => setSearchCategoryId(e.target.value)}
+              >
+                <option value="all">كل التصنيفات</option>
+                {categories
+                  .filter((c) => c.active)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </SelectInput>
+              <SelectInput
+                label="المنطقة"
+                value={selectedRegion}
+                onChange={(e) => setSelectedRegion(e.target.value as GazaRegion | 'الكل')}
+              >
+                <option value="الكل">كل المناطق</option>
+                {GAZA_REGIONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </SelectInput>
+              <TextInput
+                label="السعر من (₪)"
+                type="number"
+                value={minPrice}
+                onChange={(e) => setMinPrice(e.target.value)}
+                placeholder="0"
+              />
+              <TextInput
+                label="السعر إلى (₪)"
+                type="number"
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                placeholder="500"
+              />
+            </div>
+            <SelectInput
+              label="ترتيب حسب"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as ProductSortOption)}
+            >
+              <option value="newest">الأحدث</option>
+              <option value="price_asc">السعر: من الأقل للأعلى</option>
+              <option value="price_desc">السعر: من الأعلى للأقل</option>
+              <option value="rating">الأعلى تقييماً</option>
+              <option value="views">الأكثر مشاهدة</option>
+            </SelectInput>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchCategoryId('all');
+                setMinPrice('');
+                setMaxPrice('');
+                setSortBy('newest');
+                setSelectedRegion('الكل');
+              }}
+              className="w-full min-h-[38px] rounded-xl border border-[#E4E7E2] text-xs font-bold text-[#78827D] cursor-pointer"
+            >
+              إعادة ضبط التصفية
+            </button>
+          </div>
+        )}
 
         {/* Results */}
         {searchTab === 'products' ? (
           matchedProducts.length === 0 ? (
             <EmptyState
               title="لم نعثر على منتجات مطابقة"
-              description="تأكد من كتابة الكلمة بشكل صحيح أو ابحث باسم تصنيف عام."
-              actionLabel="مسح البحث"
-              onAction={() => setSearchQuery('')}
+              description="تأكد من كتابة الكلمة بشكل صحيح أو وسّع التصفية."
+              actionLabel="مسح البحث والتصفية"
+              onAction={() => {
+                setSearchQuery('');
+                setSearchCategoryId('all');
+                setMinPrice('');
+                setMaxPrice('');
+              }}
             />
           ) : (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">

@@ -263,6 +263,22 @@ export function getPlanRemainingProducts(plan: PlanTier, usedCount: number): num
   return Math.max(0, PLAN_LIMITS[plan].maxProducts - usedCount);
 }
 
+/**
+ * Normalize Arabic text for search: unifies hamza forms, taa marbuta, alef
+ * maqsura, strips diacritics and tatweel so "أحذيه" matches "احذية" etc.
+ */
+export function normalizeArabic(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\u064B-\u0652\u0670]/g, '') // tashkeel + superscript alef
+    .replace(/\u0640/g, '') // tatweel
+    .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627') // hamza-on-alef variants -> alef
+    .replace(/\u0629/g, '\u0647') // taa marbuta -> haa
+    .replace(/\u0649/g, '\u064A') // alef maqsura -> yaa
+    .replace(/\u0624/g, '\u0648') // hamza-on-waw -> waw
+    .replace(/\u0626/g, '\u064A'); // hamza-on-yaa -> yaa
+}
+
 export type ProductSortOption = 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'views';
 
 export interface ProductFilterCriteria {
@@ -281,7 +297,7 @@ export function filterAndSortProducts(
   criteria: ProductFilterCriteria
 ): Product[] {
   const storeMap = new Map(stores.map((s) => [s.id, s]));
-  const normalizedQuery = criteria.query?.trim().toLowerCase() ?? '';
+  const normalizedQuery = criteria.query?.trim() ? normalizeArabic(criteria.query.trim()) : '';
 
   const filtered = products.filter((product) => {
     if (product.archived) return false;
@@ -304,7 +320,7 @@ export function filterAndSortProducts(
       return false;
     }
     if (normalizedQuery) {
-      const hay = `${product.name} ${product.description} ${store.name}`.toLowerCase();
+      const hay = normalizeArabic(`${product.name} ${product.description} ${store.name}`);
       if (!hay.includes(normalizedQuery)) return false;
     }
     return true;

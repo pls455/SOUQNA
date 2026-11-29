@@ -141,6 +141,7 @@ interface MarketplaceContextValue {
   setAdminAuthenticated: (v: boolean) => void;
   authProfile: SupabaseProfile | null;
   authLoading: boolean;
+  dataLoading: boolean;
   signOut: () => Promise<void>;
 
   // Toast feedback
@@ -239,6 +240,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [categories, setCategories] = useState<Category[]>(initialSnap.categories);
   const [stores, setStores] = useState<Store[]>(initialSnap.stores);
   const [products, setProducts] = useState<Product[]>(initialSnap.products);
+  const [dataLoading, setDataLoading] = useState<boolean>(isSupabaseConfigured);
   const [orders, setOrders] = useState<Order[]>(initialSnap.orders);
   const [applications, setApplications] = useState<StoreApplication[]>(initialSnap.applications);
   const [selectedApplicationId, setSelectedApplicationId] = useState<string>('');
@@ -335,7 +337,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
     if (isSupabaseConfigured) {
       fetchSupabaseMarketplaceData().then((remote) => {
-        if (!active || !remote) return;
+        if (!active) return;
+        setDataLoading(false);
+        if (!remote) return;
         if (remote.categories.length > 0) setCategories(remote.categories);
         // Empty remote is authoritative for live data: a store/product/payment
         // deleted in the dashboard must disappear, not linger from localStorage.
@@ -1199,6 +1203,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         setAdminAuthenticated,
         authProfile,
         authLoading,
+        dataLoading,
         signOut,
         toast,
         showToast,

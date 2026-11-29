@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import type { AdminScreenId, PlanTier, Store, StoreStatus } from '../../types/marketplace';
-import { ORDER_STATUS_META, PLAN_LIMITS } from '../../utils/marketplace';
+import { ORDER_STATUS_META, PLAN_LIMITS, yearlyPrice, yearlySaving } from '../../utils/marketplace';
 import {
   BrandLogo,
   Button,
@@ -230,6 +230,12 @@ export function AdminApp() {
 
   // Platform settings draft & reset confirm
   const [settingsDraft, setSettingsDraft] = useState(platformSettings);
+  const [graceDraft, setGraceDraft] = useState(String(platformSettings.subscriptionGraceDays));
+  const [discountDraft, setDiscountDraft] = useState(String(platformSettings.yearlyDiscountPercent));
+  useEffect(() => {
+    setGraceDraft(String(platformSettings.subscriptionGraceDays));
+    setDiscountDraft(String(platformSettings.yearlyDiscountPercent));
+  }, [platformSettings.subscriptionGraceDays, platformSettings.yearlyDiscountPercent]);
 
   // Keep the settings form in sync with the shared settings (bootstrap can
   // replace them after mount; a stale draft made toggles look stuck).
@@ -1263,6 +1269,11 @@ export function AdminApp() {
                         {pl.monthlyPrice === 0 ? 'مجاني' : `${pl.monthlyPrice} ₪/شهر`}
                       </span>
                     </div>
+                    {pl.monthlyPrice > 0 && (
+                      <div className="text-[11px] font-bold text-[#2F7D58] tabular-nums">
+                        سنوياً: {yearlyPrice(pl.monthlyPrice, platformSettings.yearlyDiscountPercent).toFixed(2)} ₪ (توفير {yearlySaving(pl.monthlyPrice, platformSettings.yearlyDiscountPercent).toFixed(2)} ₪)
+                      </div>
+                    )}
                     <p className="text-xs text-[#78827D]">{pl.subtitle}</p>
                     <div className="text-xs font-semibold text-[#252A28] pt-2 border-t border-[#E4E7E2]">
                       الحد الأقصى للمنتجات: {pl.maxProducts === 999 ? 'غير محدود' : pl.maxProducts}
@@ -1294,6 +1305,44 @@ export function AdminApp() {
                   </Button>
                 </div>
               ))}
+            </div>
+
+            <div className="bg-white border border-[#E4E7E2] rounded-2xl p-5 space-y-3">
+              <h2 className="text-sm font-bold text-[#252A28]">قواعد الاشتراك</h2>
+              <div className="grid grid-cols-2 gap-3">
+                <TextInput
+                  label="مهلة السماح بعد الانتهاء (أيام)"
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={graceDraft}
+                  onChange={(e) => setGraceDraft(e.target.value)}
+                />
+                <TextInput
+                  label="خصم الاشتراك السنوي (%)"
+                  type="number"
+                  min={0}
+                  max={90}
+                  value={discountDraft}
+                  onChange={(e) => setDiscountDraft(e.target.value)}
+                />
+              </div>
+              <p className="text-[11px] text-[#78827D] leading-relaxed">
+                المهلة: أيام بعد انتهاء الاشتراك قبل العودة للباقة المجانية (المنتجات لا تُحذف). الخصم: يطبّق على السعر السنوي لكل الباقات.
+              </p>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() =>
+                  updatePlatformSettings({
+                    ...platformSettings,
+                    subscriptionGraceDays: Math.min(60, Math.max(0, Math.round(Number(graceDraft) || 0))),
+                    yearlyDiscountPercent: Math.min(90, Math.max(0, Math.round(Number(discountDraft) || 0))),
+                  })
+                }
+              >
+                حفظ قواعد الاشتراك
+              </Button>
             </div>
 
             <ModalDialog
@@ -1605,34 +1654,6 @@ export function AdminApp() {
                   setSettingsDraft({ ...settingsDraft, buyerTermsSummary: e.target.value })
                 }
               />
-              <div className="space-y-2 pt-1">
-                <span className="text-xs font-bold text-[#252A28]">الاشتراكات والباقات</span>
-              <div className="grid grid-cols-2 gap-3">
-                  <TextInput
-                    label="مهلة السماح بعد الانتهاء (أيام)"
-                    type="number"
-                    min={0}
-                    max={60}
-                    value={String(settingsDraft.subscriptionGraceDays)}
-                    onChange={(e) =>
-                      setSettingsDraft({ ...settingsDraft, subscriptionGraceDays: Math.max(0, Number(e.target.value) || 0) })
-                    }
-                  />
-                  <TextInput
-                    label="خصم الاشتراك السنوي (%)"
-                    type="number"
-                    min={0}
-                    max={90}
-                    value={String(settingsDraft.yearlyDiscountPercent)}
-                    onChange={(e) =>
-                      setSettingsDraft({ ...settingsDraft, yearlyDiscountPercent: Math.max(0, Number(e.target.value) || 0) })
-                    }
-                  />
-                </div>
-                <p className="text-[11px] text-[#78827D] leading-relaxed">
-                  المهلة: عدد الأيام بعد انتهاء الاشتراك قبل العودة للباقة المجانية. الخصم: نسبة التوفير عند الاشتراك السنوي على كل الباقات.
-                </p>
-              </div>
               <label className="flex items-center justify-between p-3 rounded-xl bg-[#F6F4EE] text-xs font-semibold cursor-pointer">
                 <span>السماح بالشراء كضيف دون إنشاء حساب</span>
                 <input

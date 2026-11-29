@@ -1384,12 +1384,12 @@ export function MerchantApp() {
                       {pl.monthlyPrice === 0
                         ? 'مجاناً'
                         : billingPeriod === 'yearly'
-                        ? `${yearlyPrice(pl.monthlyPrice, platformSettings.yearlyDiscountPercent)} ₪/سنة`
+                        ? `${yearlyPrice(pl.monthlyPrice, platformSettings.yearlyDiscountPercent).toFixed(2)} ₪/سنة`
                         : `${pl.monthlyPrice} ₪/شهر`}
                     </div>
                     {pl.monthlyPrice > 0 && billingPeriod === 'yearly' && platformSettings.yearlyDiscountPercent > 0 && (
                       <div className="text-[11px] font-bold text-[#2F7D58] tabular-nums">
-                        توفير {yearlySaving(pl.monthlyPrice, platformSettings.yearlyDiscountPercent)} ₪ (خصم {platformSettings.yearlyDiscountPercent}%)
+                        توفير {yearlySaving(pl.monthlyPrice, platformSettings.yearlyDiscountPercent).toFixed(2)} ₪ (خصم {platformSettings.yearlyDiscountPercent}%)
                       </div>
                     )}
                   </div>

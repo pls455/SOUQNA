@@ -5,8 +5,46 @@ export type MediaFolder = 'products' | 'stores' | 'proofs';
 export interface MediaUploadResult {
   ok: boolean;
   url?: string;
+  thumbUrl?: string;
   source: 'cloudflare-r2' | 'local-preview';
   error?: string;
+}
+
+/**
+ * Derives the thumbnail URL for an uploaded image (convention: the same
+ * basename under a thumbs/ subfolder). Non-R2 URLs pass through unchanged.
+ */
+export function thumbUrlFor(url: string | undefined | null): string {
+  if (!url) return '';
+  const match = url.match(/^(https?:\/\/.+\/)((?:products|stores|proofs)\/)([^/]+\.webp)$/);
+  if (!match) return url;
+  return `${match[1]}${match[2]}thumbs/${match[3]}`;
+}
+
+/** Compresses an image file to a WebP blob capped at maxSide pixels. */
+async function compressToWebpBlob(file: File, maxSide: number, quality: number): Promise<Blob | null> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('read failed'));
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onerror = () => reject(new Error('decode failed'));
+    el.onload = () => resolve(el);
+    el.src = dataUrl;
+  });
+  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * scale));
+  const h = Math.max(1, Math.round(img.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, w, h);
+  return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/webp', quality));
 }
 
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -91,17 +129,21 @@ export async function uploadMediaImage(
 
   try {
     const token = await getSupabaseAccessToken();
-    const headers: Record<string, string> = {
-      'Content-Type': file.type,
-    };
+    const headers: Record<string, string> = {};
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
 
+    // Always compress client-side: main image as WebP (max 1600px), which
+    // keeps R2 storage and page weight small even for multi-MB originals.
+    const mainBlob = (await compressToWebpBlob(file, 1600, 0.82)) ?? file;
+    const isWebp = mainBlob.type === 'image/webp';
+    headers['Content-Type'] = isWebp ? 'image/webp' : file.type;
+
     const res = await fetch(`/api/media/upload?folder=${encodeURIComponent(folder)}`, {
       method: 'POST',
       headers,
-      body: file,
+      body: mainBlob,
     });
 
     if (res.ok) {
@@ -109,12 +151,32 @@ export async function uploadMediaImage(
         ok?: boolean;
         configured?: boolean;
         url?: string;
+        key?: string;
         error?: string;
       };
       if (json.ok && json.url && isSafeMediaUrl(json.url)) {
+        // Best-effort thumbnail (max 480px WebP) alongside the main image.
+        let thumbUrl: string | undefined;
+        try {
+          const base = json.key?.split('/').pop();
+          const thumbBlob = isWebp ? await compressToWebpBlob(file, 480, 0.75) : null;
+          if (base && thumbBlob) {
+            const tRes = await fetch(
+              `/api/media/upload?folder=${encodeURIComponent(folder)}&variant=thumb&base=${encodeURIComponent(base)}`,
+              { method: 'POST', headers, body: thumbBlob }
+            );
+            if (tRes.ok) {
+              const tJson = (await tRes.json()) as { ok?: boolean; url?: string };
+              if (tJson.ok && tJson.url && isSafeMediaUrl(tJson.url)) thumbUrl = tJson.url;
+            }
+          }
+        } catch {
+          // thumbnail failure never blocks the main upload
+        }
         return {
           ok: true,
           url: json.url,
+          thumbUrl,
           source: 'cloudflare-r2',
         };
       }

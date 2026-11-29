@@ -465,6 +465,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // Deep link support: /?product=<id> opens the product detail directly
   // (used by the product share button). Handled once data has loaded.
   const deepLinkHandled = React.useRef(false);
+  const activatingPaymentsRef = React.useRef<Set<string>>(new Set());
   useEffect(() => {
     if (deepLinkHandled.current || products.length === 0) return;
     const params = new URLSearchParams(window.location.search);
@@ -956,6 +957,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const adminActivatePlanPayment: MarketplaceContextValue['adminActivatePlanPayment'] = async (paymentId) => {
     const payment = payments.find((p) => p.id === paymentId);
     if (!payment || payment.status === 'paid') return;
+    // A double tap must not extend the subscription twice.
+    if (activatingPaymentsRef.current.has(paymentId)) return;
+    activatingPaymentsRef.current.add(paymentId);
+    try {
     let activatedDates: { plan_start_date: string; plan_end_date: string } | null = null;
     let planId = payment.planId
       || (/subscription (pro|business|ultra)/i.exec(payment.description)?.[1] as PlanTier | undefined);
@@ -1023,6 +1028,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     }
     pushAudit('تفعيل اشتراك يدوي', payment.storeName, `خطة ${planId || 'غير محددة'} · ${payment.amount} ₪`, 'info');
     showToast('تم تفعيل الاشتراك للمتجر بنجاح', 'success');
+    } finally {
+      activatingPaymentsRef.current.delete(paymentId);
+    }
   };
 
   const addStaffMember: MarketplaceContextValue['addStaffMember'] = (member) => {

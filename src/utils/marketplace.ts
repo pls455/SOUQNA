@@ -300,7 +300,7 @@ export function filterAndSortProducts(
   const normalizedQuery = criteria.query?.trim() ? normalizeArabic(criteria.query.trim()) : '';
 
   const filtered = products.filter((product) => {
-    if (product.archived) return false;
+    if (product.archived || product.pausedByPlan) return false;
     const store = storeMap.get(product.storeId);
     if (!store || store.status !== 'approved') return false;
 

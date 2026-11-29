@@ -93,6 +93,45 @@ end;
 $$;
 revoke all on function public.apply_plan_limits(uuid) from public, anon, authenticated;
 
+-- Server-side guard: merchants (API users) cannot change paused_by_plan
+-- themselves. New or un-archived products are re-checked against the plan
+-- limit, so the limit also holds when a client skips its own check.
+create or replace function public.guard_product_plan_pause()
+returns trigger
+language plpgsql
+as $$
+begin
+  if current_user in ('authenticated', 'anon') then
+    if tg_op = 'INSERT' then
+      new.paused_by_plan := false;
+    else
+      new.paused_by_plan := old.paused_by_plan;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists products_guard_plan_pause on public.products;
+create trigger products_guard_plan_pause
+  before insert or update on public.products
+  for each row execute function public.guard_product_plan_pause();
+
+create or replace function public.products_enforce_plan_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.apply_plan_limits(new.store_id);
+  return null;
+end;
+$$;
+drop trigger if exists products_enforce_plan_limit on public.products;
+create trigger products_enforce_plan_limit
+  after insert or update of archived on public.products
+  for each row execute function public.products_enforce_plan_limit();
+
 -- Activate/renew a paid plan. Early renewal adds a month to the current end
 -- date; an expired or free store starts from today.
 drop function if exists public.activate_store_plan(uuid, text);
@@ -146,6 +185,7 @@ begin
   return public.activate_store_plan(p_store_id, p_plan, p_period);
 end;
 $$;
+revoke all on function public.admin_activate_store_plan(uuid, text, text) from public, anon;
 grant execute on function public.admin_activate_store_plan(uuid, text, text) to authenticated;
 
 create or replace function public.process_subscription_expiry()

@@ -1377,6 +1377,9 @@ export function AdminApp() {
                       <div>
                         <div className="font-bold text-[#252A28]">{p.storeName}</div>
                         <div className="text-[11px] text-[#78827D]">{p.description}</div>
+                        {p.type === 'subscription' && (
+                          <div className="text-[11px] font-bold text-[#153D35]">{p.billingPeriod === 'yearly' ? 'سنوي' : 'شهري'}</div>
+                        )}
                       </div>
                       <div className="text-left space-y-1">
                         <div className="font-extrabold text-[#153D35] tabular-nums">{p.amount} ₪</div>
@@ -1637,6 +1640,28 @@ export function AdminApp() {
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-extrabold text-[#153D35]">واجهة الصفحة الرئيسية (الهيرو)</h2>
                 <StatusBadge tone="info" label="يظهر لكل الزوار" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <TextInput
+                  label="مهلة السماح بعد الانتهاء (أيام)"
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={String(settingsDraft.subscriptionGraceDays)}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, subscriptionGraceDays: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                />
+                <TextInput
+                  label="خصم الاشتراك السنوي (%)"
+                  type="number"
+                  min={0}
+                  max={90}
+                  value={String(settingsDraft.yearlyDiscountPercent)}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, yearlyDiscountPercent: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                />
               </div>
               <TextInput
                 label="الشريط العلوي الصغير"

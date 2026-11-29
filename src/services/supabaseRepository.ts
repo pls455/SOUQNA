@@ -102,6 +102,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       stock: Number(row.stock || 0),
       available: Boolean(row.available),
       archived: Boolean(row.archived),
+      pausedByPlan: Boolean(row.paused_by_plan),
       views: Number(row.views || 0),
       rating: Number(row.rating || 5),
       reviewCount: Number(row.review_count || 0),
@@ -160,6 +161,8 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
           heroSecondaryLabel:
             String(settingsRes.data.hero_secondary_label || '').trim() || 'البحث حسب المنطقة',
           heroImageUrl: String(settingsRes.data.hero_image_url || ''),
+          subscriptionGraceDays: Number(settingsRes.data.subscription_grace_days ?? 3),
+          yearlyDiscountPercent: Number(settingsRes.data.yearly_discount_percent ?? 17),
         }
       : null;
 
@@ -195,6 +198,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       activated: Boolean(row.activated_at),
       planId: row.plan_id || undefined,
       inviteCodeId: row.invite_code_id ? String(row.invite_code_id) : undefined,
+      billingPeriod: row.billing_period === 'yearly' ? 'yearly' : 'monthly',
       date: String(row.created_at || '').slice(0, 10),
     }));
 
@@ -298,6 +302,8 @@ export async function persistPlatformSettingsToSupabase(
       hero_primary_label: settings.heroPrimaryLabel,
       hero_secondary_label: settings.heroSecondaryLabel,
       hero_image_url: settings.heroImageUrl || null,
+      subscription_grace_days: Math.min(60, Math.max(0, Math.round(settings.subscriptionGraceDays))),
+      yearly_discount_percent: Math.min(90, Math.max(0, Math.round(settings.yearlyDiscountPercent))),
     })
     .eq('id', 1);
   return !error;

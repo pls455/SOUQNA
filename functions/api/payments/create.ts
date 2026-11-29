@@ -1,4 +1,4 @@
-import { appBaseUrl, checkRateLimit, envFlag, json, PagesContext, PLATFORM_PRICES, supabaseRest, verifySupabaseBearer } from '../../_shared';
+import { appBaseUrl, checkRateLimit, envFlag, json, PagesContext, PLATFORM_PRICES, parseBillingPeriod, subscriptionAmount, supabaseRest, verifySupabaseBearer } from '../../_shared';
 
 type InviteValidation = {
   valid?: boolean;
@@ -32,11 +32,14 @@ export const onRequestPost = async (ctx: PagesContext) => {
     return json({ ok: false, error: 'محاولات كثيرة. انتظر دقيقة ثم أعد المحاولة.' }, 429);
   }
   const body = await ctx.request.json().catch(() => ({})) as {
-    storeId?: string; service?: string; planId?: string; serviceId?: string; inviteCode?: string;
+    storeId?: string; service?: string; planId?: string; serviceId?: string; inviteCode?: string; billingPeriod?: string;
   };
   if (!body.storeId?.trim()) return json({ ok: false, error: 'معرف المتجر مطلوب.' }, 400);
   const priceKey = body.service === 'subscription' ? body.planId : body.serviceId;
-  let amount = priceKey ? PLATFORM_PRICES[priceKey] : undefined;
+  const period = parseBillingPeriod(body.billingPeriod);
+  let amount = body.service === 'subscription' && (body.planId === 'pro' || body.planId === 'business' || body.planId === 'ultra')
+    ? await subscriptionAmount(ctx, body.planId, period)
+    : priceKey ? PLATFORM_PRICES[priceKey] : undefined;
   if (!amount || (body.service === 'subscription' && body.planId !== 'pro' && body.planId !== 'business' && body.planId !== 'ultra')) {
     return json({ ok: false, error: 'الخدمة أو الخطة غير مؤهلة للدفع.' }, 400);
   }
@@ -45,6 +48,9 @@ export const onRequestPost = async (ctx: PagesContext) => {
   // activation (webhook), so an unpaid checkout never burns a single-use code.
   let invite: InviteValidation | null = null;
   const inviteCode = body.inviteCode?.trim() || '';
+  if (inviteCode && body.service === 'subscription' && period === 'yearly') {
+    return json({ ok: false, error: 'كود الدعوة متاح للاشتراك الشهري فقط.' }, 400);
+  }
   if (inviteCode && body.service === 'subscription') {
     const res = await supabaseRest(ctx, 'rpc/validate_invite_code', {
       method: 'POST',
@@ -84,7 +90,7 @@ export const onRequestPost = async (ctx: PagesContext) => {
       status: 'processing',
       currency: 'ILS',
       ...(idemKey ? { idempotency_key: idemKey } : {}),
-      ...(body.service === 'subscription' ? { plan_id: body.planId } : {}),
+      ...(body.service === 'subscription' ? { plan_id: body.planId, billing_period: period } : {}),
       ...(invite
         ? {
             invite_code_id: invite.code_id,

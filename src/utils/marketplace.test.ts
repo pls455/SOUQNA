@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { yearlyPrice, yearlySaving } from './marketplace';
 import {
   addToStoreCart,
   appendOrderTimeline,
@@ -361,4 +362,12 @@ test('addPlanMonth is one calendar month, clamped to month end', () => {
 test('localDateString uses Palestine time, not UTC', () => {
   // 22:30 UTC on Nov 29 is already Nov 30 in Palestine (UTC+2)
   assert.equal(localDateString(new Date('2026-11-29T22:30:00Z')), '2026-11-30');
+});
+
+test('yearly price applies the discount to 12 months', () => {
+  assert.equal(yearlyPrice(15, 17), 149.4);
+  assert.equal(yearlyPrice(25, 17), 249);
+  assert.equal(yearlyPrice(100, 17), 996);
+  assert.equal(yearlySaving(15, 17), 30.6);
+  assert.equal(yearlyPrice(10, 200), 12);
 });

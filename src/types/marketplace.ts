@@ -126,6 +126,8 @@ export interface Product {
   stock: number;
   available: boolean;
   archived: boolean;
+  /** Hidden because the store's plan limit shrank; restored on renewal. Never deleted. */
+  pausedByPlan?: boolean;
   views: number;
   rating: number;
   reviewCount: number;
@@ -240,6 +242,7 @@ export interface PaymentRecord {
   activated?: boolean;
   planId?: PlanTier;
   inviteCodeId?: string;
+  billingPeriod?: 'monthly' | 'yearly';
   date: string;
 }
 
@@ -311,4 +314,6 @@ export interface PlatformSettings {
   heroPrimaryLabel: string;
   heroSecondaryLabel: string;
   heroImageUrl: string;
+  subscriptionGraceDays: number;
+  yearlyDiscountPercent: number;
 }

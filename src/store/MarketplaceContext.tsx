@@ -201,7 +201,7 @@ interface MarketplaceContextValue {
   updateOrderInternalNote: (orderId: string, note: string) => void;
 
   upgradeStorePlan: (storeId: string, tier: PlanTier) => void;
-  requestPlanUpgrade: (storeId: string, tier: PlanTier, inviteCode?: string) => Promise<{ paymentId: string; amount: number } | null>;
+  requestPlanUpgrade: (storeId: string, tier: PlanTier, inviteCode?: string, billingPeriod?: 'monthly' | 'yearly') => Promise<{ paymentId: string; amount: number } | null>;
   adminActivatePlanPayment: (paymentId: string) => Promise<void>;
   updatePlan: (planId: PlanTier, patch: Partial<SubscriptionPlan>) => void;
   addStaffMember: (member: Omit<StaffMember, 'id' | 'lastActivity'>) => void;
@@ -918,7 +918,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   // Manual (WhatsApp) plan payment: creates a pending payment and leaves
   // activation to the admin after payment is coordinated over WhatsApp.
-  const requestPlanUpgrade: MarketplaceContextValue['requestPlanUpgrade'] = async (storeId, tier, inviteCode) => {
+  const requestPlanUpgrade: MarketplaceContextValue['requestPlanUpgrade'] = async (storeId, tier, inviteCode, billingPeriod = 'monthly') => {
     const store = stores.find((s) => s.id === storeId);
     const planObj = plans.find((p) => p.id === tier);
     if (!store || !planObj) return null;
@@ -928,18 +928,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       return null;
     }
     try {
-      const res = await requestManualPlanPayment(storeId, tier, inviteCode);
+      const res = await requestManualPlanPayment(storeId, tier, inviteCode, billingPeriod);
       setPayments((prev) => [
         {
           id: res.paymentId,
           storeId,
           storeName: store.name,
           type: 'subscription',
-          description: `طلب اشتراك ${planObj.name} عبر واتساب`,
+          description: `طلب اشتراك ${planObj.name} ${billingPeriod === 'yearly' ? 'سنوي' : 'شهري'} عبر واتساب`,
           amount: res.amount,
           status: 'pending',
           activated: false,
           planId: tier,
+          billingPeriod,
           date: new Date().toISOString().slice(0, 10),
         },
         ...prev,
@@ -955,6 +956,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const adminActivatePlanPayment: MarketplaceContextValue['adminActivatePlanPayment'] = async (paymentId) => {
     const payment = payments.find((p) => p.id === paymentId);
     if (!payment || payment.status === 'paid') return;
+    let activatedDates: { plan_start_date: string; plan_end_date: string } | null = null;
     let planId = payment.planId
       || (/subscription (pro|business|ultra)/i.exec(payment.description)?.[1] as PlanTier | undefined);
     const nowIso = new Date().toISOString();
@@ -964,24 +966,27 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       // request or lack the invite code / plan fields.
       const { data: paymentRow } = await client
         .from('payments')
-        .select('invite_code_id, plan_id')
+        .select('invite_code_id, plan_id, billing_period')
         .eq('id', paymentId)
         .maybeSingle();
       const inviteCodeId = (paymentRow?.invite_code_id as string | undefined) || payment.inviteCodeId;
       const livePlanId = (paymentRow?.plan_id as PlanTier | undefined) || planId;
+      const livePeriod: 'monthly' | 'yearly' = paymentRow?.billing_period === 'yearly' ? 'yearly' : 'monthly';
       // Update the store's plan BEFORE marking the payment paid, and fail
       // loudly: a paid payment on a store still on free used to be silent.
       if (livePlanId) {
-        const start = localDateString();
-        const end = addPlanMonth(start);
-        const { error: storeError } = await client
-          .from('stores')
-          .update({ plan: livePlanId, plan_start_date: start, plan_end_date: end })
-          .eq('id', payment.storeId);
+        // Server-side rule: early renewal extends the current end date,
+        // yearly adds 12 months, and products paused by a downgrade are restored.
+        const { data: dates, error: storeError } = await client.rpc('admin_activate_store_plan', {
+          p_store_id: payment.storeId,
+          p_plan: livePlanId,
+          p_period: livePeriod,
+        });
         if (storeError) {
           showToast(`تعذر تحديث باقة المتجر: ${storeError.message}`, 'danger');
           return;
         }
+        activatedDates = dates as { plan_start_date: string; plan_end_date: string } | null;
       }
       const { error: paymentError } = await client
         .from('payments')
@@ -1004,13 +1009,17 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       prev.map((p) => (p.id === paymentId ? { ...p, status: 'paid', activated: true } : p))
     );
     if (planId) {
-      const start = localDateString();
-      const end = addPlanMonth(start);
+      const start = activatedDates?.plan_start_date || localDateString();
+      const end = activatedDates?.plan_end_date || addPlanMonth(start);
       setStores((prev) =>
         prev.map((s) =>
           s.id === payment.storeId ? { ...s, plan: planId, planStartDate: start, planEndDate: end } : s
         )
       );
+      // Re-fetch products so paused/restored state reflects the server.
+      void fetchSupabaseMarketplaceData().then((remote) => {
+        if (remote) setProducts(remote.products);
+      });
     }
     pushAudit('تفعيل اشتراك يدوي', payment.storeName, `خطة ${planId || 'غير محددة'} · ${payment.amount} ₪`, 'info');
     showToast('تم تفعيل الاشتراك للمتجر بنجاح', 'success');

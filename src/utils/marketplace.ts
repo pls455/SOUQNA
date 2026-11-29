@@ -450,3 +450,14 @@ export function addPlanMonth(ymd: string): string {
   first.setUTCDate(Math.min(d, lastDay));
   return first.toISOString().slice(0, 10);
 }
+
+/** Yearly price = 12 x monthly x (100 - discount) / 100, rounded to 2 decimals. Matches the server. */
+export function yearlyPrice(monthlyPrice: number, discountPercent: number): number {
+  const pct = Math.min(90, Math.max(0, discountPercent));
+  return Math.round(monthlyPrice * 12 * (100 - pct)) / 100;
+}
+
+/** What a yearly subscriber saves versus paying monthly for 12 months. */
+export function yearlySaving(monthlyPrice: number, discountPercent: number): number {
+  return Math.round((monthlyPrice * 12 - yearlyPrice(monthlyPrice, discountPercent)) * 100) / 100;
+}

@@ -31,6 +31,9 @@ import {
   getNextOrderStatuses,
   ORDER_STATUS_META,
   PLAN_LIMITS,
+  yearlyPrice,
+  yearlySaving,
+  localDateString,
   validateStoreUsername,
 } from '../../utils/marketplace';
 import {
@@ -243,6 +246,7 @@ export function MerchantApp() {
   }, [appUsername, usernameValidation.valid, usernameValidation.normalized]);
 
   // Plan payment panel state (WhatsApp manual flow; Karam Pay when enabled)
+  const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'yearly'>('monthly');
   const [payingPlanId, setPayingPlanId] = useState<PlanTier | null>(null);
   const [payRequestLoading, setPayRequestLoading] = useState(false);
   const [payRequest, setPayRequest] = useState<{ paymentId: string; amount: number; planName: string } | null>(null);
@@ -1009,8 +1013,8 @@ export function MerchantApp() {
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-xs font-bold text-[#252A28] line-clamp-2">{p.name}</h3>
                       <StatusBadge
-                        tone={p.archived ? 'neutral' : p.stock > 0 ? 'success' : 'danger'}
-                        label={p.archived ? 'مؤرشف' : p.stock > 0 ? `مخزون ${p.stock}` : 'نفد'}
+                        tone={p.archived || p.pausedByPlan ? 'neutral' : p.stock > 0 ? 'success' : 'danger'}
+                        label={p.archived ? 'مؤرشف' : p.pausedByPlan ? 'مخفي (حد الباقة)' : p.stock > 0 ? `مخزون ${p.stock}` : 'نفد'}
                       />
                     </div>
                     <div className="flex items-center gap-2 text-xs tabular-nums">
@@ -1330,6 +1334,35 @@ export function MerchantApp() {
           </div>
         </div>
 
+        {currentStore.plan !== 'free' && currentStore.planEndDate && currentStore.planEndDate < localDateString() && (
+          <div className="bg-[#B54747]/10 border border-[#B54747]/30 rounded-2xl p-3 text-xs text-[#B54747] font-semibold">
+            انتهى اشتراكك بتاريخ {currentStore.planEndDate}. أمامك مهلة {platformSettings.subscriptionGraceDays} أيام للتجديد قبل العودة إلى الباقة المجانية. لا تُحذف منتجاتك أبداً.
+          </div>
+        )}
+        {storeProducts.some((p) => p.pausedByPlan) && (
+          <div className="bg-[#D5A64A]/15 border border-[#D5A64A]/40 rounded-2xl p-3 text-xs text-[#252A28] font-semibold">
+            {storeProducts.filter((p) => p.pausedByPlan).length} منتج مخفي مؤقتاً لأنه يتجاوز حد باقتك. يعود ظهورها فور الترقية أو التجديد.
+          </div>
+        )}
+
+        {/* Billing period */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F6F4EE] text-xs font-bold">
+          {(['monthly', 'yearly'] as const).map((per) => (
+            <button
+              key={per}
+              type="button"
+              onClick={() => setBillingPeriod(per)}
+              className={`py-2 rounded-lg cursor-pointer ${
+                billingPeriod === per ? 'bg-white text-[#153D35] shadow-sm' : 'text-[#78827D]'
+              }`}
+            >
+              {per === 'monthly'
+                ? 'شهري'
+                : `سنوي${platformSettings.yearlyDiscountPercent > 0 ? ` (وفّر ${platformSettings.yearlyDiscountPercent}%)` : ''}`}
+            </button>
+          ))}
+        </div>
+
         {/* Plans List */}
         <div className="space-y-3">
           {plans.map((pl) => {
@@ -1346,8 +1379,19 @@ export function MerchantApp() {
                     <h2 className="text-sm font-bold text-[#252A28]">{pl.name}</h2>
                     <p className="text-[11px] text-[#78827D]">{pl.subtitle}</p>
                   </div>
-                  <div className="text-base font-extrabold text-[#153D35] tabular-nums">
-                    {pl.monthlyPrice === 0 ? 'مجاناً' : `${pl.monthlyPrice} ₪/شهر`}
+                  <div className="text-left">
+                    <div className="text-base font-extrabold text-[#153D35] tabular-nums">
+                      {pl.monthlyPrice === 0
+                        ? 'مجاناً'
+                        : billingPeriod === 'yearly'
+                        ? `${yearlyPrice(pl.monthlyPrice, platformSettings.yearlyDiscountPercent)} ₪/سنة`
+                        : `${pl.monthlyPrice} ₪/شهر`}
+                    </div>
+                    {pl.monthlyPrice > 0 && billingPeriod === 'yearly' && platformSettings.yearlyDiscountPercent > 0 && (
+                      <div className="text-[11px] font-bold text-[#2F7D58] tabular-nums">
+                        توفير {yearlySaving(pl.monthlyPrice, platformSettings.yearlyDiscountPercent)} ₪ (خصم {platformSettings.yearlyDiscountPercent}%)
+                      </div>
+                    )}
                   </div>
                 </div>
                 <ul className="space-y-1 text-xs text-[#252A28]">
@@ -1406,20 +1450,29 @@ export function MerchantApp() {
                 <p className="text-xs text-[#78827D]">
                   اختر طريقة الدفع. عبر واتساب: ترسل طلبك وتنسّق الدفع مع الإدارة، ثم يتم تفعيل الخطة يدوياً.
                 </p>
-                <TextInput
-                  label="كود الدعوة (اختياري)"
-                  value={inviteCodeInput}
-                  onChange={(e) => setInviteCodeInput(e.target.value)}
-                  placeholder="SOUQNA-XXXX"
-                  dir="ltr"
-                />
+                {billingPeriod === 'yearly' ? (
+                  <p className="text-[11px] text-[#78827D]">كود الدعوة متاح للاشتراك الشهري فقط.</p>
+                ) : (
+                  <TextInput
+                    label="كود الدعوة (اختياري)"
+                    value={inviteCodeInput}
+                    onChange={(e) => setInviteCodeInput(e.target.value)}
+                    placeholder="SOUQNA-XXXX"
+                    dir="ltr"
+                  />
+                )}
                 <Button
                   variant="primary"
                   className="w-full"
                   disabled={payRequestLoading}
                   onClick={async () => {
                     setPayRequestLoading(true);
-                    const res = await requestPlanUpgrade(currentStore.id, payingPlanId, inviteCodeInput.trim() || undefined);
+                    const res = await requestPlanUpgrade(
+                      currentStore.id,
+                      payingPlanId,
+                      billingPeriod === 'yearly' ? undefined : inviteCodeInput.trim() || undefined,
+                      billingPeriod
+                    );
                     setPayRequestLoading(false);
                     if (res) {
                       setPayRequest({
@@ -1445,7 +1498,8 @@ export function MerchantApp() {
                             storeId: currentStore.id,
                             service: 'subscription',
                             planId: payingPlanId as 'pro' | 'business' | 'ultra',
-                            ...(inviteCodeInput.trim() ? { inviteCode: inviteCodeInput.trim() } : {}),
+                            billingPeriod,
+                            ...(inviteCodeInput.trim() && billingPeriod === 'monthly' ? { inviteCode: inviteCodeInput.trim() } : {}),
                           },
                           karamPayIdemKey || undefined
                         );
@@ -1469,12 +1523,12 @@ export function MerchantApp() {
               <div className="space-y-2.5">
                 <StatusBadge tone="info" label="بانتظار تأكيد الدفع والتفعيل من الإدارة" />
                 <p className="text-xs text-[#78827D]">
-                  أرسل رسالة واتساب للإدارة لإتمام الدفع ({payRequest.amount} ₪ شهرياً)، وسيتم تفعيل
+                  أرسل رسالة واتساب للإدارة لإتمام الدفع ({payRequest.amount} ₪ {billingPeriod === 'yearly' ? 'سنوياً' : 'شهرياً'})، وسيتم تفعيل
                   الخطة فور تأكيد الاستلام.
                 </p>
                 <a
                   href={`https://wa.me/${platformSettings.supportWhatsapp}?text=${encodeURIComponent(
-                    `مرحباً، أريد تفعيل اشتراك ${payRequest.planName} لمتجر ${currentStore.name} (@${currentStore.username}) بقيمة ${payRequest.amount} ₪ شهرياً. رقم عملية الدفع: ${payRequest.paymentId}`
+                    `مرحباً، أريد تفعيل اشتراك ${payRequest.planName} لمتجر ${currentStore.name} (@${currentStore.username}) بقيمة ${payRequest.amount} ₪ ${billingPeriod === 'yearly' ? 'سنوياً' : 'شهرياً'}. رقم عملية الدفع: ${payRequest.paymentId}`
                   )}`}
                   target="_blank"
                   rel="noreferrer"

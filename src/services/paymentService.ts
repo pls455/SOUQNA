@@ -15,6 +15,7 @@ export interface CreatePlatformPaymentInput {
   planId?: 'pro' | 'business' | 'ultra';
   serviceId?: string;
   inviteCode?: string;
+  billingPeriod?: 'monthly' | 'yearly';
 }
 
 export interface PlatformPaymentResponse {
@@ -65,12 +66,13 @@ export interface ManualPlanPaymentResponse {
 export async function requestManualPlanPayment(
   storeId: string,
   planId: 'pro' | 'business' | 'ultra',
-  inviteCode?: string
+  inviteCode?: string,
+  billingPeriod: 'monthly' | 'yearly' = 'monthly'
 ): Promise<ManualPlanPaymentResponse> {
   const response = await fetch('/api/payments/request-manual', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-    body: JSON.stringify({ storeId, planId, ...(inviteCode ? { inviteCode } : {}) }),
+    body: JSON.stringify({ storeId, planId, billingPeriod, ...(inviteCode ? { inviteCode } : {}) }),
   });
   const data = (await response.json()) as ManualPlanPaymentResponse;
   if (!response.ok || !data.ok) {

@@ -133,3 +133,33 @@ export async function checkRateLimit(ctx: PagesContext, key: string, limit: numb
   if (!res || !res.ok) return true;
   return res.data !== false;
 }
+
+export type BillingPeriod = 'monthly' | 'yearly';
+
+export function parseBillingPeriod(value: unknown): BillingPeriod {
+  return value === 'yearly' ? 'yearly' : 'monthly';
+}
+
+/**
+ * Subscription price for a plan and billing period. Monthly price comes from
+ * the admin-editable subscription_plans table (constant fallback); yearly is
+ * 12 x monthly x (100 - yearly_discount_percent) / 100, rounded to 2 decimals.
+ */
+export async function subscriptionAmount(
+  ctx: PagesContext,
+  planId: string,
+  period: BillingPeriod
+): Promise<number | undefined> {
+  let monthly = PLATFORM_PRICES[planId];
+  const planRes = await supabaseRest(ctx, `subscription_plans?id=eq.${encodeURIComponent(planId)}&select=monthly_price`).catch(() => null);
+  const planRow = Array.isArray(planRes?.data) ? (planRes!.data as { monthly_price?: number | string }[])[0] : undefined;
+  if (planRow && Number(planRow.monthly_price) > 0) monthly = Number(planRow.monthly_price);
+  if (!monthly) return undefined;
+  if (period === 'monthly') return monthly;
+  let pct = 17;
+  const setRes = await supabaseRest(ctx, 'platform_settings?id=eq.1&select=yearly_discount_percent').catch(() => null);
+  const setRow = Array.isArray(setRes?.data) ? (setRes!.data as { yearly_discount_percent?: number }[])[0] : undefined;
+  if (setRow && Number.isFinite(Number(setRow.yearly_discount_percent))) pct = Number(setRow.yearly_discount_percent);
+  pct = Math.min(Math.max(pct, 0), 90);
+  return Math.round(monthly * 12 * (100 - pct)) / 100;
+}

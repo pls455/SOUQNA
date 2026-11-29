@@ -194,3 +194,66 @@ export async function subscriptionAmount(
   pct = Math.min(Math.max(pct, 0), 90);
   return Math.round(monthly * 12 * (100 - pct)) / 100;
 }
+
+export type SubscriptionPaymentResult = {
+  payment_id: string;
+  status: string;
+  idempotent?: boolean;
+  kind: 'new' | 'renewal' | 'upgrade';
+  period: BillingPeriod;
+  amount: number;
+  base_amount: number;
+  discount_percent?: number;
+  discount_source?: 'invite_code' | 'invite_months' | 'referral_reward' | null;
+  discount_months?: number | null;
+  remaining_days?: number | null;
+  total_days?: number | null;
+  current_end_date?: string | null;
+};
+
+/**
+ * Creates a subscription payment through the database. The amount, the one
+ * discount that applies (typed invite code, invite months or referral reward;
+ * never stacked) and the plan change kind are all decided there, using the
+ * caller's own session. Merchants cannot insert subscription payments directly.
+ */
+export async function createSubscriptionPayment(
+  ctx: PagesContext,
+  args: {
+    storeId: string;
+    planId: string;
+    period: BillingPeriod;
+    inviteCode: string;
+    status: 'pending' | 'processing';
+    idempotencyKey?: string;
+    description?: string;
+  }
+): Promise<{ ok: true; payment: SubscriptionPaymentResult } | { ok: false; error: string; status: 400 | 409 | 500 }> {
+  const res = await supabaseRest(ctx, 'rpc/create_subscription_payment', {
+    method: 'POST',
+    body: {
+      p_store_id: args.storeId,
+      p_plan: args.planId,
+      p_period: args.period,
+      p_code: args.inviteCode || null,
+      p_status: args.status,
+      p_idempotency_key: args.idempotencyKey || null,
+      p_description: args.description || null,
+    },
+  }).catch(() => null);
+  const data = res?.data as (Partial<SubscriptionPaymentResult> & { ok?: boolean; error?: string; code?: string }) | undefined;
+  if (!res || !res.ok || !data || typeof data !== 'object') {
+    return { ok: false, error: 'تعذر تسجيل طلب الدفع. تحقق أن المتجر معتمد ومرتبط بحسابك.', status: 500 };
+  }
+  if (!data.ok) {
+    return { ok: false, error: data.error || 'تعذر تسجيل طلب الدفع.', status: data.code === 'downgrade' ? 409 : 400 };
+  }
+  return {
+    ok: true,
+    payment: {
+      ...(data as SubscriptionPaymentResult),
+      amount: Number(data.amount),
+      base_amount: Number(data.base_amount),
+    },
+  };
+}

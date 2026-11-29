@@ -248,6 +248,9 @@ export interface PaymentRecord {
   inviteCodeId?: string;
   billingPeriod?: 'monthly' | 'yearly';
   paymentKind?: 'new' | 'renewal' | 'upgrade';
+  baseAmount?: number;
+  discountPercent?: number;
+  discountSource?: 'invite_code' | 'invite_months' | 'referral_reward';
   date: string;
 }
 
@@ -321,4 +324,6 @@ export interface PlatformSettings {
   heroImageUrl: string;
   subscriptionGraceDays: number;
   yearlyDiscountPercent: number;
+  referralRewardPercent: number;
+  referralMonthlyCap: number;
 }

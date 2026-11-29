@@ -52,6 +52,8 @@ export interface ManualPlanPaymentResponse {
   paymentId: string;
   status: PaymentStatus;
   amount: number;
+  baseAmount?: number;
+  discountSource?: 'invite_code' | 'invite_months' | 'referral_reward';
   kind?: 'new' | 'renewal' | 'upgrade';
   billingPeriod?: 'monthly' | 'yearly';
   remainingDays?: number | null;
@@ -84,6 +86,50 @@ export async function requestManualPlanPayment(
     throw new Error(data.error || 'تعذر تسجيل طلب الدفع');
   }
   return data;
+}
+
+export interface SubscriptionPreview {
+  ok: boolean;
+  error?: string;
+  kind?: 'new' | 'renewal' | 'upgrade';
+  period?: 'monthly' | 'yearly';
+  baseAmount?: number;
+  amount?: number;
+  discountPercent?: number;
+  discountSource?: 'invite_code' | 'invite_months' | 'referral_reward' | null;
+}
+
+/**
+ * What the next subscription payment would cost, including the one discount
+ * that applies (typed invite code, remaining invite months or referral reward).
+ * Read-only: nothing is created or consumed.
+ */
+export async function previewSubscriptionPayment(
+  storeId: string,
+  planId: 'pro' | 'business' | 'ultra',
+  billingPeriod: 'monthly' | 'yearly',
+  inviteCode?: string
+): Promise<SubscriptionPreview> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false };
+  const { data, error } = await client.rpc('preview_subscription_payment', {
+    p_store_id: storeId,
+    p_plan: planId,
+    p_period: billingPeriod,
+    p_code: inviteCode?.trim() || null,
+  });
+  if (error || !data) return { ok: false };
+  const d = data as Record<string, unknown>;
+  if (!d.ok) return { ok: false, error: typeof d.error === 'string' ? d.error : undefined };
+  return {
+    ok: true,
+    kind: d.kind as SubscriptionPreview['kind'],
+    period: d.period as SubscriptionPreview['period'],
+    baseAmount: Number(d.base_amount),
+    amount: Number(d.amount),
+    discountPercent: Number(d.discount_percent) || 0,
+    discountSource: (d.discount_source as SubscriptionPreview['discountSource']) ?? null,
+  };
 }
 
 let karamPayEnabledCache: boolean | null = null;

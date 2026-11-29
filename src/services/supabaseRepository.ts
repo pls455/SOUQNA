@@ -165,6 +165,8 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
           heroImageUrl: String(settingsRes.data.hero_image_url || ''),
           subscriptionGraceDays: Number(settingsRes.data.subscription_grace_days ?? 3),
           yearlyDiscountPercent: Number(settingsRes.data.yearly_discount_percent ?? 17),
+          referralRewardPercent: Number(settingsRes.data.referral_reward_percent ?? 20),
+          referralMonthlyCap: Number(settingsRes.data.referral_monthly_cap ?? 5),
         }
       : null;
 
@@ -202,6 +204,12 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       inviteCodeId: row.invite_code_id ? String(row.invite_code_id) : undefined,
       paymentKind: row.payment_kind === 'upgrade' || row.payment_kind === 'renewal' ? row.payment_kind : 'new',
       billingPeriod: row.billing_period === 'yearly' ? 'yearly' : 'monthly',
+      baseAmount: row.base_amount != null ? Number(row.base_amount) : undefined,
+      discountPercent: row.discount_percent ? Number(row.discount_percent) : undefined,
+      discountSource:
+        row.discount_source === 'invite_code' || row.discount_source === 'invite_months' || row.discount_source === 'referral_reward'
+          ? row.discount_source
+          : undefined,
       date: String(row.created_at || '').slice(0, 10),
     }));
 
@@ -307,6 +315,8 @@ export async function persistPlatformSettingsToSupabase(
       hero_image_url: settings.heroImageUrl || null,
       subscription_grace_days: Math.min(60, Math.max(0, Math.round(settings.subscriptionGraceDays))),
       yearly_discount_percent: Math.min(90, Math.max(0, Math.round(settings.yearlyDiscountPercent))),
+      referral_reward_percent: Math.min(100, Math.max(0, Math.round(settings.referralRewardPercent))),
+      referral_monthly_cap: Math.min(100, Math.max(0, Math.round(settings.referralMonthlyCap))),
     })
     .eq('id', 1);
   return !error;

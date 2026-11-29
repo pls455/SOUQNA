@@ -17,6 +17,7 @@ import {
   Megaphone,
   Package,
   Plus,
+  MoreHorizontal,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -64,6 +65,20 @@ import {
   isKaramPayEnabled,
   type PlanChangeQuote,
 } from '../../services/paymentService';
+
+const MOBILE_MAIN_TABS = [
+  { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard },
+  { id: 'products', label: 'المنتجات', icon: Package },
+  { id: 'orders', label: 'الطلبات', icon: ClipboardList },
+  { id: 'analytics', label: 'الإحصائيات', icon: BarChart3 },
+] as const;
+
+// Reachable from the "المزيد" menu so every desktop section also exists on mobile.
+const MOBILE_MORE_TABS = [
+  { id: 'subscriptions', label: 'الباقات والاشتراك', icon: CreditCard },
+  { id: 'staff', label: 'فريق العمل', icon: Users },
+  { id: 'settings', label: 'إعدادات المتجر', icon: Settings },
+] as const;
 
 export function MerchantApp() {
   const {
@@ -128,6 +143,7 @@ export function MerchantApp() {
   }, [plans, currentStore?.plan]);
 
   // Auth / Onboarding states
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [authTab, setAuthTab] = useState<'login' | 'register' | 'forgot'>('register');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -2389,24 +2405,48 @@ export function MerchantApp() {
       </ModalDialog>
       )}
 
+      {moreMenuOpen && (
+        <div className="md:hidden sticky bottom-16 z-30 px-3 pb-2">
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl shadow-lg divide-y divide-[#E4E7E2] overflow-hidden">
+            {MOBILE_MORE_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = merchantScreen === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setMerchantScreen(tab.id);
+                    setMoreMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-3 text-xs text-right cursor-pointer ${
+                    active ? 'text-[#153D35] font-extrabold bg-[#E6EFEA]' : 'text-[#252A28] font-semibold'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <nav
         aria-label="تنقل التاجر السفلي"
         className="md:hidden sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E7E2] grid grid-cols-5 h-16 px-1"
       >
-        {[
-          { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard },
-          { id: 'products', label: 'المنتجات', icon: Package },
-          { id: 'orders', label: 'الطلبات', icon: ClipboardList },
-          { id: 'analytics', label: 'الإحصائيات', icon: BarChart3 },
-          { id: 'settings', label: 'الإعدادات', icon: Settings },
-        ].map((tab) => {
+        {MOBILE_MAIN_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = merchantScreen === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setMerchantScreen(tab.id as typeof merchantScreen)}
+              onClick={() => {
+                setMerchantScreen(tab.id);
+                setMoreMenuOpen(false);
+              }}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] cursor-pointer ${
                 active ? 'text-[#153D35] font-extrabold' : 'text-[#78827D] font-medium'
               }`}
@@ -2416,6 +2456,19 @@ export function MerchantApp() {
             </button>
           );
         })}
+        <button
+          type="button"
+          aria-expanded={moreMenuOpen}
+          onClick={() => setMoreMenuOpen((open) => !open)}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] cursor-pointer ${
+            moreMenuOpen || MOBILE_MORE_TABS.some((t) => t.id === merchantScreen)
+              ? 'text-[#153D35] font-extrabold'
+              : 'text-[#78827D] font-medium'
+          }`}
+        >
+          <MoreHorizontal className="w-5 h-5" />
+          <span>المزيد</span>
+        </button>
       </nav>
     </div>
   );

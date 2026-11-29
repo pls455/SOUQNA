@@ -415,3 +415,38 @@ export async function updateOrderStatusInSupabase(
     .eq('order_number', orderNumber);
   return !error;
 }
+
+export interface StoreRatingResult {
+  ok: boolean;
+  error?: string;
+  rating?: number;
+  reviewCount?: number;
+}
+
+/**
+ * Submits a verified store rating through the submit_store_rating RPC, which
+ * only accepts ratings from the buyer of a completed order (once per order).
+ */
+export async function submitStoreRatingToSupabase(
+  orderId: string,
+  rating: number,
+  comment: string,
+  customerPhone?: string
+): Promise<StoreRatingResult> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false, error: 'offline' };
+  const { data, error } = await client.rpc('submit_store_rating', {
+    p_order_id: orderId,
+    p_rating: rating,
+    p_comment: comment,
+    p_customer_phone: customerPhone ?? null,
+  });
+  if (error) return { ok: false, error: error.message };
+  const payload = (data ?? {}) as { ok?: boolean; error?: string; rating?: number; review_count?: number };
+  return {
+    ok: Boolean(payload.ok),
+    error: payload.error,
+    rating: typeof payload.rating === 'number' ? payload.rating : undefined,
+    reviewCount: typeof payload.review_count === 'number' ? payload.review_count : undefined,
+  };
+}

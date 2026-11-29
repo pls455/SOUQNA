@@ -20,6 +20,7 @@ import {
   updateStoreApplicationStatusInSupabase,
   updateStoreRowInSupabase,
   persistOrderToSupabase,
+  submitStoreRatingToSupabase,
   updateOrderStatusInSupabase,
   persistPlatformSettingsToSupabase,
   persistPlanToSupabase,
@@ -179,6 +180,12 @@ interface MarketplaceContextValue {
   duplicateProduct: (productId: string) => void;
   deleteProduct: (productId: string) => void;
   addProductReview: (productId: string, review: { author: string; rating: number; comment: string }) => void;
+  submitStoreRating: (
+    orderId: string,
+    rating: number,
+    comment: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  ratedOrderIds: string[];
 
   updateOrderStatus: (orderId: string, nextStatus: OrderStatus, actor: string, note?: string) => void;
   updateOrderInternalNote: (orderId: string, note: string) => void;
@@ -242,6 +249,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [products, setProducts] = useState<Product[]>(initialSnap.products);
   const [dataLoading, setDataLoading] = useState<boolean>(isSupabaseConfigured);
   const [orders, setOrders] = useState<Order[]>(initialSnap.orders);
+  const [ratedOrderIds, setRatedOrderIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem('souqna.rated.orders') ?? '[]');
+    } catch {
+      return [];
+    }
+  });
   const [applications, setApplications] = useState<StoreApplication[]>(initialSnap.applications);
   const [selectedApplicationId, setSelectedApplicationId] = useState<string>('');
   const [activeMerchantStoreId, setActiveMerchantStoreId] = useState<string>('');
@@ -435,6 +449,23 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       ...prev,
     ]);
   };
+
+  // Deep link support: /?product=<id> opens the product detail directly
+  // (used by the product share button). Handled once data has loaded.
+  const deepLinkHandled = React.useRef(false);
+  useEffect(() => {
+    if (deepLinkHandled.current || products.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const pid = params.get('product');
+    if (pid && products.some((p) => p.id === pid)) {
+      deepLinkHandled.current = true;
+      openProduct(pid);
+      params.delete('product');
+      const qs = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [products]);
 
   const openProduct = (productId: string) => {
     setSelectedProductId(productId);
@@ -1100,6 +1131,34 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast(next ? 'تم إبراز المتجر في الواجهة الرئيسية' : 'تم إلغاء إبراز المتجر', 'success');
   };
 
+  const submitStoreRating = async (
+    orderId: string,
+    rating: number,
+    comment: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const order = orders.find((o) => o.id === orderId);
+    if (!order) return { ok: false, error: 'order_not_found' };
+    const res = await submitStoreRatingToSupabase(orderId, rating, comment, order.customerPhone);
+    if (res.ok || res.error === 'already_rated') {
+      const next = Array.from(new Set([...ratedOrderIds, orderId]));
+      setRatedOrderIds(next);
+      try {
+        window.localStorage.setItem('souqna.rated.orders', JSON.stringify(next));
+      } catch {
+        // storage full/blocked — rating is still saved server-side
+      }
+    }
+    if (res.ok && typeof res.rating === 'number' && typeof res.reviewCount === 'number') {
+      setStores((prev) =>
+        prev.map((st) =>
+          st.id === order.storeId ? { ...st, rating: res.rating!, reviewCount: res.reviewCount! } : st
+        )
+      );
+      showToast('شكراً لك، تم تسجيل تقييمك للمتجر', 'success');
+    }
+    return { ok: res.ok, error: res.error };
+  };
+
   const addProductReview = (
     productId: string,
     review: { author: string; rating: number; comment: string }
@@ -1220,6 +1279,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         duplicateProduct,
         deleteProduct,
         addProductReview,
+        submitStoreRating,
+        ratedOrderIds,
         updateOrderStatus,
         updateOrderInternalNote,
         upgradeStorePlan,

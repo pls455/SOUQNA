@@ -106,6 +106,8 @@ export function BuyerApp() {
     showToast,
     platformSettings,
     dataLoading,
+    submitStoreRating,
+    ratedOrderIds,
   } = useMarketplace();
 
   // Search & Filter states
@@ -144,7 +146,14 @@ export function BuyerApp() {
   const [storeCatFilter, setStoreCatFilter] = useState<string>('all');
 
   // Checkout states
-  const [guestName, setGuestName] = useState(buyerAccount.signedIn ? buyerAccount.name : '');
+  const [guestName, setGuestName] = useState(() => {
+    if (buyerAccount.signedIn && buyerAccount.name) return buyerAccount.name;
+    try {
+      return JSON.parse(window.localStorage.getItem('souqna.guest.details') ?? '{}').name ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -193,17 +202,52 @@ export function BuyerApp() {
       setAuthBusy(false);
     }
   };
-  const [guestPhone, setGuestPhone] = useState(buyerAccount.signedIn ? buyerAccount.phone : '');
-  const [guestRegion, setGuestRegion] = useState<GazaRegion>(
-    selectedRegion === 'الكل' ? 'مدينة غزة' : selectedRegion
-  );
-  const [guestAddress, setGuestAddress] = useState('');
+  const [guestPhone, setGuestPhone] = useState(() => {
+    if (buyerAccount.signedIn && buyerAccount.phone) return buyerAccount.phone;
+    try {
+      return JSON.parse(window.localStorage.getItem('souqna.guest.details') ?? '{}').phone ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [guestRegion, setGuestRegion] = useState<GazaRegion>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('souqna.guest.details') ?? '{}').region;
+      if (saved && (GAZA_REGIONS as string[]).includes(saved)) return saved as GazaRegion;
+    } catch {
+      // ignore
+    }
+    return 'مدينة غزة';
+  });
+  const [guestAddress, setGuestAddress] = useState(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem('souqna.guest.details') ?? '{}').address ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [guestNotes, setGuestNotes] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+
+  // Remember guest delivery details on this device so returning guests
+  // don't retype them for every order.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'souqna.guest.details',
+        JSON.stringify({ name: guestName, phone: guestPhone, region: guestRegion, address: guestAddress })
+      );
+    } catch {
+      // storage blocked — non-fatal
+    }
+  }, [guestName, guestPhone, guestRegion, guestAddress]);
   const [orderFailedBanner, setOrderFailedBanner] = useState(false);
 
   // Order tracking lookup
   const [trackingLookup, setTrackingLookup] = useState('');
+  const [storeRatingValue, setStoreRatingValue] = useState(5);
+  const [storeRatingComment, setStoreRatingComment] = useState('');
+  const [storeRatingBusy, setStoreRatingBusy] = useState(false);
 
   // WhatsApp Preview Modal
   const [whatsappPreview, setWhatsappPreview] = useState<{
@@ -1005,6 +1049,26 @@ export function BuyerApp() {
             <ArrowRight className="w-4 h-4" />
             العودة
           </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const url = `${window.location.origin}/?product=${product.id}`;
+                const shareData = { title: product.name, text: `${product.name} — ${store?.name ?? 'سوقنا'}`, url };
+                if (navigator.share) {
+                  navigator.share(shareData).catch(() => {});
+                } else {
+                  navigator.clipboard
+                    ?.writeText(url)
+                    .then(() => showToast('تم نسخ رابط المنتج', 'success'))
+                    .catch(() => showToast(url, 'info'));
+                }
+              }}
+              aria-label="مشاركة المنتج"
+              className="w-10 h-10 rounded-xl bg-white border border-[#E4E7E2] flex items-center justify-center cursor-pointer"
+            >
+              <Share2 className="w-4 h-4 text-[#252A28]" />
+            </button>
           <button
             type="button"
             onClick={() => toggleFavorite(product.id)}
@@ -1017,6 +1081,7 @@ export function BuyerApp() {
               }`}
             />
           </button>
+          </div>
         </div>
 
         {/* Gallery with Hover Zoom & Interactive Lightbox */}
@@ -1268,7 +1333,7 @@ export function BuyerApp() {
             <div className="space-y-2">
               <h2 className="text-sm font-bold text-[#252A28]">منتجات مشابهة</h2>
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                {similar.slice(0, 2).map((sp) => (
+                {similar.slice(0, 4).map((sp) => (
                   <ProductCard
                     key={sp.id}
                     product={sp}
@@ -1980,6 +2045,64 @@ export function BuyerApp() {
                 <MessageCircle className="w-4 h-4" />
                 التواصل مع المتجر بخصوص الطلب
               </Button>
+            )}
+
+            {/* Verified store rating: only for completed orders, once per order */}
+            {order.status === 'completed' && (
+              <div className="pt-3 border-t border-[#E4E7E2] space-y-2.5">
+                {ratedOrderIds.includes(order.id) ? (
+                  <p className="text-xs text-[#2F7D58] font-bold text-center">
+                    شكراً لك — تم تسجيل تقييمك لهذا المتجر.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#153D35]">قيّم تجربتك مع المتجر</span>
+                      <div className="flex items-center gap-1" role="radiogroup" aria-label="تقييم المتجر">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            onClick={() => setStoreRatingValue(star)}
+                            className={`w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center border cursor-pointer tabular-nums ${
+                              star <= storeRatingValue
+                                ? 'bg-[#FAF1DC] text-[#9A6E1B] border-[#D5A64A]'
+                                : 'bg-[#F6F4EE] text-[#78827D] border-[#E4E7E2]'
+                            }`}
+                            aria-label={`تقييم ${star} من 5`}
+                          >
+                            ★
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <TextInput
+                      label="تعليق (اختياري)"
+                      value={storeRatingComment}
+                      onChange={(e) => setStoreRatingComment(e.target.value)}
+                      placeholder="كيف كانت تجربة الطلب والتعامل؟"
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="w-full"
+                      disabled={storeRatingBusy}
+                      onClick={() => {
+                        setStoreRatingBusy(true);
+                        void submitStoreRating(order.id, storeRatingValue, storeRatingComment.trim())
+                          .then((res) => {
+                            if (!res.ok && res.error !== 'already_rated') {
+                              showToast('تعذر تسجيل التقييم — حاول لاحقاً', 'danger');
+                            }
+                          })
+                          .finally(() => setStoreRatingBusy(false));
+                      }}
+                    >
+                      {storeRatingBusy ? 'جارِ الإرسال...' : 'إرسال تقييم المتجر'}
+                    </Button>
+                  </>
+                )}
+              </div>
             )}
 
             {order.status === 'new' && (

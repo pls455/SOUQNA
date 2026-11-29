@@ -443,12 +443,16 @@ export function localDateString(date: Date = new Date()): string {
 }
 
 /** Same day next month, clamped to month end (Jan 31 -> Feb 28). Matches SQL add_plan_month(). */
-export function addPlanMonth(ymd: string): string {
+export function addPlanMonths(ymd: string, months: number): string {
   const [y, m, d] = ymd.split('-').map(Number);
-  const first = new Date(Date.UTC(y, m, 1)); // first day of next month
+  const first = new Date(Date.UTC(y, m - 1 + months, 1)); // first day of the target month
   const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   first.setUTCDate(Math.min(d, lastDay));
   return first.toISOString().slice(0, 10);
+}
+
+export function addPlanMonth(ymd: string): string {
+  return addPlanMonths(ymd, 1);
 }
 
 /** Yearly price = 12 x monthly x (100 - discount) / 100, rounded to 2 decimals. Matches the server. */

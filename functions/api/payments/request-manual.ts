@@ -1,4 +1,4 @@
-import { checkRateLimit, envFlag, json, PagesContext, parseBillingPeriod, subscriptionAmount, supabaseRest, verifySupabaseBearer } from '../../_shared';
+import { checkRateLimit, envFlag, json, PagesContext, parseBillingPeriod, planChangeQuote, supabaseRest, verifySupabaseBearer } from '../../_shared';
 
 type InviteValidation = {
   valid?: boolean;
@@ -30,13 +30,19 @@ export const onRequestPost = async (ctx: PagesContext) => {
   if (planId !== 'pro' && planId !== 'business' && planId !== 'ultra') {
     return json({ ok: false, error: 'الخطة غير مؤهلة للدفع.' }, 400);
   }
-  const period = parseBillingPeriod(body.billingPeriod);
-  let amount = await subscriptionAmount(ctx, planId, period);
+  const quote = await planChangeQuote(ctx, body.storeId.trim(), planId, parseBillingPeriod(body.billingPeriod));
+  if (!quote) return json({ ok: false, error: 'تعذر تحديد سعر الخطة. تحقق أن المتجر مرتبط بحسابك.' }, 500);
+  if (quote.kind === 'downgrade') {
+    return json({ ok: false, error: 'الانتقال إلى باقة أقل يتم عند نهاية الاشتراك الحالي بدون دفع. اختر جدولة التخفيض.' }, 409);
+  }
+  const period = quote.period;
+  const kind = quote.kind;
+  let amount = quote.amount;
   if (!amount) return json({ ok: false, error: 'تعذر تحديد سعر الخطة.' }, 500);
   let invite: InviteValidation | null = null;
   const inviteCode = body.inviteCode?.trim() || '';
-  if (inviteCode && period === 'yearly') {
-    return json({ ok: false, error: 'كود الدعوة متاح للاشتراك الشهري فقط.' }, 400);
+  if (inviteCode && (period === 'yearly' || kind === 'upgrade')) {
+    return json({ ok: false, error: 'كود الدعوة متاح للاشتراك الشهري الجديد أو التجديد فقط.' }, 400);
   }
   if (inviteCode) {
     const res = await supabaseRest(ctx, 'rpc/validate_invite_code', {
@@ -51,7 +57,7 @@ export const onRequestPost = async (ctx: PagesContext) => {
     amount = Math.round(amount * (100 - discount)) / 100;
   }
   const paymentId = crypto.randomUUID();
-  const description = `SOUQNA subscription ${planId} ${period} (WhatsApp manual)`;
+  const description = `SOUQNA subscription ${planId} ${period} ${kind} (WhatsApp manual)`;
   const insert = await supabaseRest(ctx, 'payments', {
     method: 'POST',
     prefer: 'return=minimal',
@@ -66,6 +72,7 @@ export const onRequestPost = async (ctx: PagesContext) => {
       currency: 'ILS',
       plan_id: planId,
       billing_period: period,
+      payment_kind: kind,
       ...(invite
         ? {
             invite_code_id: invite.code_id,
@@ -84,6 +91,8 @@ export const onRequestPost = async (ctx: PagesContext) => {
     status: 'pending',
     amount,
     billingPeriod: period,
+    kind,
+    ...(kind === 'upgrade' ? { remainingDays: quote.remaining_days, totalDays: quote.total_days, endDate: quote.current_end_date } : {}),
     ...(invite ? { discountPercent: invite.discount_percent, discountMonths: invite.discount_months } : {}),
     karamPayEnabled: envFlag(ctx.env.KARAM_PAY_ENABLED),
   });

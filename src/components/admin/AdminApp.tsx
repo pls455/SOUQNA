@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import type { AdminScreenId, PlanTier, Store, StoreStatus } from '../../types/marketplace';
-import { ORDER_STATUS_META, PLAN_LIMITS, yearlyPrice, yearlySaving } from '../../utils/marketplace';
+import { addPlanMonths, localDateString, ORDER_STATUS_META, PLAN_LIMITS, yearlyPrice, yearlySaving } from '../../utils/marketplace';
 import {
   BrandLogo,
   Button,
@@ -230,6 +230,7 @@ export function AdminApp() {
 
   // Platform settings draft & reset confirm
   const [settingsDraft, setSettingsDraft] = useState(platformSettings);
+  const [confirmPaymentId, setConfirmPaymentId] = useState<string | null>(null);
   const [graceDraft, setGraceDraft] = useState(String(platformSettings.subscriptionGraceDays));
   const [discountDraft, setDiscountDraft] = useState(String(platformSettings.yearlyDiscountPercent));
   useEffect(() => {
@@ -1417,6 +1418,73 @@ export function AdminApp() {
         return (
           <div className="space-y-6">
             <h1 className="text-xl font-extrabold text-[#252A28]">إدارة المدفوعات والكوبونات</h1>
+            {(() => {
+              const pay = payments.find((x) => x.id === confirmPaymentId);
+              const st = pay ? stores.find((x) => x.id === pay.storeId) : undefined;
+              const tier = pay?.planId;
+              const kind = pay?.paymentKind || 'new';
+              const months = pay?.billingPeriod === 'yearly' ? 12 : 1;
+              const today = localDateString();
+              const active = Boolean(st && st.plan !== 'free' && st.planEndDate >= today);
+              const resultingEnd = !st
+                ? ''
+                : kind === 'upgrade'
+                ? st.planEndDate
+                : addPlanMonths(active ? st.planEndDate : today, months);
+              return (
+                <ModalDialog
+                  open={Boolean(pay)}
+                  title="تأكيد تفعيل الاشتراك"
+                  onClose={() => setConfirmPaymentId(null)}
+                >
+                  {pay && (
+                    <div className="space-y-3 text-xs">
+                      <div className="rounded-xl bg-[#F6F4EE] p-3 space-y-1.5">
+                        <div className="font-bold text-[#252A28]">{pay.storeName}</div>
+                        <div className="text-[#78827D]">
+                          {kind === 'upgrade' ? 'ترقية خلال المدة' : active ? 'تجديد مبكر' : 'اشتراك جديد/بعد الانتهاء'}
+                          {' · '}
+                          {tier ? PLAN_LIMITS[tier].label : ''} {pay.billingPeriod === 'yearly' ? '(سنوي)' : '(شهري)'}
+                        </div>
+                        {st && (
+                          <div className="text-[#78827D] tabular-nums">
+                            الحالية: {PLAN_LIMITS[st.plan].label} حتى {st.planEndDate}
+                          </div>
+                        )}
+                      </div>
+                      <div className="rounded-xl border border-[#D5A64A]/60 p-3 text-center">
+                        <div className="text-[11px] text-[#78827D]">
+                          {kind === 'upgrade' ? 'المبلغ المستحق (فرق السعر لباقي المدة)' : 'المبلغ المستحق'}
+                        </div>
+                        <div className="text-xl font-extrabold text-[#153D35] tabular-nums">{pay.amount} ₪</div>
+                      </div>
+                      <div className="text-[#252A28] tabular-nums">
+                        {kind === 'upgrade'
+                          ? `تاريخ الانتهاء يبقى ${resultingEnd}`
+                          : `ينتهي الاشتراك بعد التفعيل: ${resultingEnd}`}
+                      </div>
+                      <p className="text-[11px] text-[#78827D]">تأكد أنك استلمت المبلغ قبل التفعيل.</p>
+                      <div className="flex gap-2">
+                        <Button
+                          variant="primary"
+                          className="flex-1"
+                          onClick={() => {
+                            const id = pay.id;
+                            setConfirmPaymentId(null);
+                            void adminActivatePlanPayment(id);
+                          }}
+                        >
+                          استلمت المبلغ، فعّل
+                        </Button>
+                        <Button variant="outline" onClick={() => setConfirmPaymentId(null)}>
+                          إلغاء
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </ModalDialog>
+              );
+            })()}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
                 <h2 className="text-sm font-bold text-[#252A28]">سجل المدفوعات</h2>
@@ -1427,7 +1495,9 @@ export function AdminApp() {
                         <div className="font-bold text-[#252A28]">{p.storeName}</div>
                         <div className="text-[11px] text-[#78827D]">{p.description}</div>
                         {p.type === 'subscription' && (
-                          <div className="text-[11px] font-bold text-[#153D35]">{p.billingPeriod === 'yearly' ? 'سنوي' : 'شهري'}</div>
+                          <div className="text-[11px] font-bold text-[#153D35]">
+                            {p.paymentKind === 'upgrade' ? 'ترقية (فرق السعر)' : p.billingPeriod === 'yearly' ? 'سنوي' : 'شهري'}
+                          </div>
                         )}
                       </div>
                       <div className="text-left space-y-1">
@@ -1438,7 +1508,7 @@ export function AdminApp() {
                         />
                         {p.type === 'subscription' && p.status !== 'paid' && p.status !== 'cancelled' && p.status !== 'failed' && (
                           <div>
-                            <Button size="sm" variant="primary" onClick={() => adminActivatePlanPayment(p.id)}>
+                            <Button size="sm" variant="primary" onClick={() => setConfirmPaymentId(p.id)}>
                               تفعيل الاشتراك
                             </Button>
                           </div>

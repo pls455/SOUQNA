@@ -81,6 +81,8 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       plan: row.plan,
       planStartDate: String(row.plan_start_date || ''),
       planEndDate: String(row.plan_end_date || ''),
+      billingPeriod: row.billing_period === 'yearly' ? 'yearly' : 'monthly',
+      nextPlan: row.next_plan ? (row.next_plan as Store['plan']) : undefined,
       deliveryFees: (row.delivery_fees as Store['deliveryFees']) || {},
       policies: String(row.policies || ''),
       orderNotificationsEnabled: Boolean(row.order_notifications_enabled),
@@ -198,6 +200,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       activated: Boolean(row.activated_at),
       planId: row.plan_id || undefined,
       inviteCodeId: row.invite_code_id ? String(row.invite_code_id) : undefined,
+      paymentKind: row.payment_kind === 'upgrade' || row.payment_kind === 'renewal' ? row.payment_kind : 'new',
       billingPeriod: row.billing_period === 'yearly' ? 'yearly' : 'monthly',
       date: String(row.created_at || '').slice(0, 10),
     }));

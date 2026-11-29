@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { yearlyPrice, yearlySaving } from './marketplace';
+import { addPlanMonths, yearlyPrice, yearlySaving } from './marketplace';
 import {
   addToStoreCart,
   appendOrderTimeline,
@@ -370,4 +370,11 @@ test('yearly price applies the discount to 12 months', () => {
   assert.equal(yearlyPrice(100, 17), 996);
   assert.equal(yearlySaving(15, 17), 30.6);
   assert.equal(yearlyPrice(10, 200), 12);
+});
+
+test('addPlanMonths clamps to month end and handles yearly', () => {
+  assert.equal(addPlanMonths('2027-01-31', 1), '2027-02-28');
+  assert.equal(addPlanMonths('2024-02-29', 12), '2025-02-28');
+  assert.equal(addPlanMonths('2026-11-29', 12), '2027-11-29');
+  assert.equal(addPlanMonths('2026-12-15', 1), '2027-01-15');
 });

@@ -97,6 +97,10 @@ export interface Store {
   plan: PlanTier;
   planStartDate: string;
   planEndDate: string;
+  /** Billing period of the running subscription. */
+  billingPeriod?: 'monthly' | 'yearly';
+  /** Lower plan (or free) scheduled to start when the running period ends. */
+  nextPlan?: PlanTier;
   deliveryFees: Partial<Record<GazaRegion, number | null>>;
   policies: string;
   orderNotificationsEnabled: boolean;
@@ -243,6 +247,7 @@ export interface PaymentRecord {
   planId?: PlanTier;
   inviteCodeId?: string;
   billingPeriod?: 'monthly' | 'yearly';
+  paymentKind?: 'new' | 'renewal' | 'upgrade';
   date: string;
 }
 

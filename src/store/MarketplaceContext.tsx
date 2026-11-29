@@ -66,7 +66,7 @@ import {
   removeFromStoreCart,
   updateStoreCartQuantity,
 } from '../utils/marketplace';
-import { createPlatformPayment, requestManualPlanPayment } from '../services/paymentService';
+import { createPlatformPayment, requestManualPlanPayment, schedulePlanChange as schedulePlanChangeRpc } from '../services/paymentService';
 
 interface IntegrationStatus {
   supabaseConfigured: boolean;
@@ -201,7 +201,8 @@ interface MarketplaceContextValue {
   updateOrderInternalNote: (orderId: string, note: string) => void;
 
   upgradeStorePlan: (storeId: string, tier: PlanTier) => void;
-  requestPlanUpgrade: (storeId: string, tier: PlanTier, inviteCode?: string, billingPeriod?: 'monthly' | 'yearly') => Promise<{ paymentId: string; amount: number } | null>;
+  requestPlanUpgrade: (storeId: string, tier: PlanTier, inviteCode?: string, billingPeriod?: 'monthly' | 'yearly') => Promise<{ paymentId: string; amount: number; kind: 'new' | 'renewal' | 'upgrade'; billingPeriod: 'monthly' | 'yearly' } | null>;
+  schedulePlanChange: (storeId: string, tier: PlanTier | null) => Promise<boolean>;
   adminActivatePlanPayment: (paymentId: string) => Promise<void>;
   updatePlan: (planId: PlanTier, patch: Partial<SubscriptionPlan>) => void;
   addStaffMember: (member: Omit<StaffMember, 'id' | 'lastActivity'>) => void;
@@ -923,34 +924,45 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     const store = stores.find((s) => s.id === storeId);
     const planObj = plans.find((p) => p.id === tier);
     if (!store || !planObj) return null;
-    if (tier === 'free') {
-      setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, plan: tier } : s)));
-      showToast('تم تحويل المتجر إلى الخطة المجانية', 'info');
-      return null;
-    }
+    if (tier === 'free') return null;
     try {
       const res = await requestManualPlanPayment(storeId, tier, inviteCode, billingPeriod);
+      const kind = res.kind || 'new';
+      const period = res.billingPeriod || billingPeriod;
       setPayments((prev) => [
         {
           id: res.paymentId,
           storeId,
           storeName: store.name,
           type: 'subscription',
-          description: `طلب اشتراك ${planObj.name} ${billingPeriod === 'yearly' ? 'سنوي' : 'شهري'} عبر واتساب`,
+          description: `${kind === 'upgrade' ? 'ترقية إلى' : 'طلب اشتراك'} ${planObj.name} ${period === 'yearly' ? 'سنوي' : 'شهري'} عبر واتساب`,
           amount: res.amount,
           status: 'pending',
           activated: false,
           planId: tier,
-          billingPeriod,
+          billingPeriod: period,
+          paymentKind: kind,
           date: new Date().toISOString().slice(0, 10),
         },
         ...prev,
       ]);
-      return { paymentId: res.paymentId, amount: res.amount };
+      return { paymentId: res.paymentId, amount: res.amount, kind, billingPeriod: period };
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'تعذر تسجيل طلب الدفع', 'danger');
       return null;
     }
+  };
+
+  // Lower plan (or free) takes effect when the running period ends; no refund.
+  const schedulePlanChange: MarketplaceContextValue['schedulePlanChange'] = async (storeId, tier) => {
+    const result = await schedulePlanChangeRpc(storeId, tier);
+    if (!result.ok) {
+      showToast('تعذر جدولة تغيير الباقة. حاول مجدداً.', 'danger');
+      return false;
+    }
+    setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, nextPlan: tier ?? undefined } : s)));
+    showToast(tier ? 'تمت جدولة التغيير عند نهاية الاشتراك الحالي' : 'أُلغي التغيير المجدول', 'success');
+    return true;
   };
 
   // Admin: mark a subscription payment paid and activate the store's plan.
@@ -971,12 +983,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       // request or lack the invite code / plan fields.
       const { data: paymentRow } = await client
         .from('payments')
-        .select('invite_code_id, plan_id, billing_period')
+        .select('invite_code_id, plan_id, billing_period, payment_kind')
         .eq('id', paymentId)
         .maybeSingle();
       const inviteCodeId = (paymentRow?.invite_code_id as string | undefined) || payment.inviteCodeId;
       const livePlanId = (paymentRow?.plan_id as PlanTier | undefined) || planId;
       const livePeriod: 'monthly' | 'yearly' = paymentRow?.billing_period === 'yearly' ? 'yearly' : 'monthly';
+      const liveKind = paymentRow?.payment_kind === 'upgrade' || paymentRow?.payment_kind === 'renewal' ? paymentRow.payment_kind : 'new';
       // Update the store's plan BEFORE marking the payment paid, and fail
       // loudly: a paid payment on a store still on free used to be silent.
       if (livePlanId) {
@@ -986,6 +999,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           p_store_id: payment.storeId,
           p_plan: livePlanId,
           p_period: livePeriod,
+          p_kind: liveKind,
         });
         if (storeError) {
           showToast(`تعذر تحديث باقة المتجر: ${storeError.message}`, 'danger');
@@ -1018,7 +1032,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       const end = activatedDates?.plan_end_date || addPlanMonth(start);
       setStores((prev) =>
         prev.map((s) =>
-          s.id === payment.storeId ? { ...s, plan: planId, planStartDate: start, planEndDate: end } : s
+          s.id === payment.storeId
+            ? {
+                ...s,
+                plan: planId,
+                planStartDate: start,
+                planEndDate: end,
+                ...(payment.paymentKind === 'upgrade' ? {} : { billingPeriod: payment.billingPeriod || 'monthly' }),
+                nextPlan: undefined,
+              }
+            : s
         )
       );
       // Re-fetch products so paused/restored state reflects the server.
@@ -1435,6 +1458,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         updateOrderInternalNote,
         upgradeStorePlan,
         requestPlanUpgrade,
+        schedulePlanChange,
         adminActivatePlanPayment,
         updatePlan,
         addStaffMember,

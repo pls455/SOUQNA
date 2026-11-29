@@ -136,6 +136,37 @@ export async function checkRateLimit(ctx: PagesContext, key: string, limit: numb
 
 export type BillingPeriod = 'monthly' | 'yearly';
 
+export type PlanChangeQuote = {
+  kind: 'new' | 'renewal' | 'upgrade' | 'downgrade';
+  amount: number;
+  period: BillingPeriod;
+  current_plan: string;
+  current_end_date: string;
+  remaining_days?: number | null;
+  total_days?: number | null;
+};
+
+/**
+ * What a plan change costs right now, computed in SQL (plan_change_quote) with
+ * the caller's own session, so it also proves the caller belongs to the store.
+ * An upgrade mid-period is the prorated price difference; a downgrade is free
+ * and handled by scheduling, not by payment.
+ */
+export async function planChangeQuote(
+  ctx: PagesContext,
+  storeId: string,
+  planId: string,
+  period: BillingPeriod
+): Promise<PlanChangeQuote | null> {
+  const res = await supabaseRest(ctx, 'rpc/plan_change_quote', {
+    method: 'POST',
+    body: { p_store_id: storeId, p_plan: planId, p_period: period },
+  }).catch(() => null);
+  if (!res || !res.ok || !res.data || typeof res.data !== 'object') return null;
+  const q = res.data as PlanChangeQuote;
+  return q.kind && Number.isFinite(Number(q.amount)) ? { ...q, amount: Number(q.amount) } : null;
+}
+
 export function parseBillingPeriod(value: unknown): BillingPeriod {
   return value === 'yearly' ? 'yearly' : 'monthly';
 }

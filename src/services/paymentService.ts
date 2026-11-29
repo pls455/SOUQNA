@@ -1,4 +1,4 @@
-import { getSupabaseAccessToken } from '../lib/supabaseClient';
+import { getSupabaseAccessToken, getSupabaseClient } from '../lib/supabaseClient';
 
 export type PaymentStatus =
   | 'pending'
@@ -52,6 +52,11 @@ export interface ManualPlanPaymentResponse {
   paymentId: string;
   status: PaymentStatus;
   amount: number;
+  kind?: 'new' | 'renewal' | 'upgrade';
+  billingPeriod?: 'monthly' | 'yearly';
+  remainingDays?: number | null;
+  totalDays?: number | null;
+  endDate?: string;
   discountPercent?: number;
   discountMonths?: number;
   karamPayEnabled: boolean;
@@ -110,4 +115,44 @@ export async function getPlatformPaymentStatus(paymentId: string) {
   };
   if (!response.ok || !data.ok) throw new Error(data.error || 'تعذر التحقق من عملية الدفع');
   return data;
+}
+
+export interface PlanChangeQuote {
+  kind: 'new' | 'renewal' | 'upgrade' | 'downgrade';
+  amount: number;
+  period: 'monthly' | 'yearly';
+  currentPlan: string;
+  currentEndDate: string;
+  remainingDays: number | null;
+  totalDays: number | null;
+}
+
+/** Server-computed price of moving this store to a plan (upgrade = prorated difference). */
+export async function fetchPlanChangeQuote(
+  storeId: string,
+  planId: string,
+  period: 'monthly' | 'yearly'
+): Promise<PlanChangeQuote | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  const { data, error } = await client.rpc('plan_change_quote', { p_store_id: storeId, p_plan: planId, p_period: period });
+  if (error || !data) return null;
+  const q = data as Record<string, unknown>;
+  return {
+    kind: q.kind as PlanChangeQuote['kind'],
+    amount: Number(q.amount),
+    period: q.period === 'yearly' ? 'yearly' : 'monthly',
+    currentPlan: String(q.current_plan || ''),
+    currentEndDate: String(q.current_end_date || ''),
+    remainingDays: q.remaining_days == null ? null : Number(q.remaining_days),
+    totalDays: q.total_days == null ? null : Number(q.total_days),
+  };
+}
+
+/** Schedule a lower plan (or free) for the end of the running period; null cancels it. */
+export async function schedulePlanChange(storeId: string, planId: string | null): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, error: 'غير متصل' };
+  const { error } = await client.rpc('schedule_plan_change', { p_store_id: storeId, p_plan: planId });
+  return error ? { ok: false, error: error.message } : { ok: true };
 }

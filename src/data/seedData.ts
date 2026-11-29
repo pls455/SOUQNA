@@ -100,4 +100,10 @@ export const INITIAL_PLATFORM_SETTINGS: PlatformSettings = {
   maintenanceMode: false,
   supportWhatsapp: '970599000000',
   buyerTermsSummary: 'سوقنا منصة وسيطة تجمع المتاجر المحلية، ويتم الدفع والتوصيل بالتنسيق المباشر مع المتجر.',
+  heroBadge: 'منصة التجارة المحلية في قطاع غزة',
+  heroTitle: 'تسوّق مباشرة من متاجر غزة الموثقة بكل ثقة وسهولة',
+  heroSubtitle: 'اكتشف المنتجات المحلية والمونة والحرف اليدوية، وأتمم طلبك مباشرة كضيف أو عبر واتساب دون تعقيد.',
+  heroPrimaryLabel: 'تصفح كافة المنتجات',
+  heroSecondaryLabel: 'البحث حسب المنطقة',
+  heroImageUrl: '',
 };

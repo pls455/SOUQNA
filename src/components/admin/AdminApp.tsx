@@ -3,6 +3,8 @@ import {
   Activity,
   AlertTriangle,
   Archive,
+  ArrowDown,
+  ArrowUp,
   BadgeCheck,
   Ban,
   BarChart3,
@@ -14,6 +16,7 @@ import {
   FileCheck2,
   FileText,
   FolderTree,
+  ImagePlus,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -28,6 +31,7 @@ import {
   ShoppingBag,
   Store as StoreIcon,
   Ticket,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -51,6 +55,7 @@ import {
 } from '../ui/DesignSystemKit';
 import { PageTransition, SmoothMenuOverlay } from '../ui/MotionPrimitives';
 import { getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail } from '../../lib/supabaseClient';
+import { uploadMediaImage } from '../../services/cloudflareMedia';
 
 interface AdminInviteCode {
   id: string;
@@ -112,6 +117,8 @@ export function AdminApp() {
     addCategory,
     renameCategory,
     toggleCategoryActive,
+    deleteCategory,
+    moveCategory,
     updatePlan,
     toggleCouponActive,
     addCoupon,
@@ -156,6 +163,8 @@ export function AdminApp() {
   // Categories & Coupons forms
   const [newCategoryName, setNewCategoryName] = useState('');
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [deletingCatId, setDeletingCatId] = useState<string | null>(null);
+  const [heroUploading, setHeroUploading] = useState(false);
   const [editingCatName, setEditingCatName] = useState('');
   const [newCouponCode, setNewCouponCode] = useState('');
   const [inviteCodes, setInviteCodes] = useState<AdminInviteCode[]>([]);
@@ -1109,7 +1118,7 @@ export function AdminApp() {
             </form>
 
             <div className="bg-white border border-[#E4E7E2] rounded-2xl divide-y divide-[#E4E7E2]">
-              {categories.map((cat) => (
+              {[...categories].sort((a, b) => a.sortOrder - b.sortOrder).map((cat, idx, ordered) => (
                 <div key={cat.id} className="p-4 flex items-center justify-between gap-3 flex-wrap text-xs">
                   {editingCatId === cat.id ? (
                     <form
@@ -1147,11 +1156,31 @@ export function AdminApp() {
                       </div>
                     </div>
                   )}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <StatusBadge
                       tone={cat.active ? 'success' : 'neutral'}
                       label={cat.active ? 'مفعل' : 'مخفي'}
                     />
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={idx === 0}
+                        onClick={() => moveCategory(cat.id, 'up')}
+                        aria-label="تقديم التصنيف"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={idx === ordered.length - 1}
+                        onClick={() => moveCategory(cat.id, 'down')}
+                        aria-label="تأخير التصنيف"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -1170,10 +1199,52 @@ export function AdminApp() {
                     >
                       {cat.active ? 'إخفاء' : 'تفعيل'}
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => setDeletingCatId(cat.id)}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      حذف
+                    </Button>
                   </div>
                 </div>
               ))}
             </div>
+
+            <ModalDialog
+              open={deletingCatId !== null}
+              title="تأكيد حذف التصنيف"
+              onClose={() => setDeletingCatId(null)}
+              footer={
+                <>
+                  <Button variant="ghost" size="sm" onClick={() => setDeletingCatId(null)}>
+                    تراجع
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      if (deletingCatId) deleteCategory(deletingCatId);
+                      setDeletingCatId(null);
+                    }}
+                  >
+                    نعم، حذف التصنيف
+                  </Button>
+                </>
+              }
+            >
+              <p className="text-xs text-[#252A28] leading-relaxed">
+                {(() => {
+                  const cat = categories.find((c) => c.id === deletingCatId);
+                  const affected = products.filter((pr) => pr.categoryId === deletingCatId).length;
+                  if (!cat) return '';
+                  return affected > 0
+                    ? `سيُحذف تصنيف «${cat.name}» نهائياً، ويبقى ${affected} منتج مرتبط به ضمن المتاجر لكن بلا تصنيف.`
+                    : `سيُحذف تصنيف «${cat.name}» نهائياً. لا منتجات مرتبطة به.`;
+                })()}
+              </p>
+            </ModalDialog>
           </div>
         );
 
@@ -1556,6 +1627,97 @@ export function AdminApp() {
               </label>
               <Button variant="primary" onClick={() => updatePlatformSettings(settingsDraft)}>
                 حفظ إعدادات المنصة
+              </Button>
+            </div>
+
+            <div className="bg-white border border-[#E4E7E2] rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-extrabold text-[#153D35]">واجهة الصفحة الرئيسية (الهيرو)</h2>
+                <StatusBadge tone="info" label="يظهر لكل الزوار" />
+              </div>
+              <TextInput
+                label="الشريط العلوي الصغير"
+                value={settingsDraft.heroBadge}
+                onChange={(e) => setSettingsDraft({ ...settingsDraft, heroBadge: e.target.value })}
+              />
+              <TextInput
+                label="العنوان الرئيسي"
+                value={settingsDraft.heroTitle}
+                onChange={(e) => setSettingsDraft({ ...settingsDraft, heroTitle: e.target.value })}
+              />
+              <TextInput
+                label="النص التعريفي"
+                value={settingsDraft.heroSubtitle}
+                onChange={(e) => setSettingsDraft({ ...settingsDraft, heroSubtitle: e.target.value })}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <TextInput
+                  label="زر أول (ذهبي)"
+                  value={settingsDraft.heroPrimaryLabel}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, heroPrimaryLabel: e.target.value })
+                  }
+                />
+                <TextInput
+                  label="زر ثانٍ (شفاف)"
+                  value={settingsDraft.heroSecondaryLabel}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, heroSecondaryLabel: e.target.value })
+                  }
+                />
+              </div>
+              <div className="space-y-2">
+                <span className="text-xs font-bold text-[#252A28]">صورة الخلفية (اختياري)</span>
+                {settingsDraft.heroImageUrl ? (
+                  <div className="relative rounded-xl overflow-hidden border border-[#E4E7E2]">
+                    <img
+                      src={settingsDraft.heroImageUrl}
+                      alt="صورة الهيرو"
+                      className="w-full h-36 object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSettingsDraft({ ...settingsDraft, heroImageUrl: '' })}
+                      className="absolute top-2 left-2 px-2.5 py-1 rounded-lg bg-black/55 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      إزالة الصورة
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[#78827D]">
+                    بدون صورة يظهر التدرج الأخضر الافتراضي.
+                  </p>
+                )}
+                <label
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#153D35]/30 text-xs font-bold text-[#153D35] cursor-pointer hover:bg-[#153D35]/5 ${
+                    heroUploading ? 'opacity-50 pointer-events-none' : ''
+                  }`}
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  {heroUploading ? 'جاري الرفع...' : 'رفع صورة للهيرو'}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setHeroUploading(true);
+                      const result = await uploadMediaImage(file, 'site');
+                      setHeroUploading(false);
+                      if (result.ok && result.url) {
+                        setSettingsDraft((prev) => ({ ...prev, heroImageUrl: result.url! }));
+                        showToast('تم رفع الصورة، اضغط حفظ لتثبيتها', 'success');
+                      } else {
+                        showToast(result.error || 'تعذر رفع الصورة', 'danger');
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              <Button variant="primary" onClick={() => updatePlatformSettings(settingsDraft)}>
+                حفظ واجهة الهيرو
               </Button>
             </div>
 

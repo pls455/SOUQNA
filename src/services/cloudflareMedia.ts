@@ -1,6 +1,6 @@
 import { getSupabaseAccessToken } from '../lib/supabaseClient';
 
-export type MediaFolder = 'products' | 'stores' | 'proofs';
+export type MediaFolder = 'products' | 'stores' | 'proofs' | 'site';
 
 export interface MediaUploadResult {
   ok: boolean;

@@ -146,6 +146,19 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
           maintenanceMode: Boolean(settingsRes.data.maintenance_mode),
           supportWhatsapp: String(settingsRes.data.support_whatsapp || ''),
           buyerTermsSummary: String(settingsRes.data.buyer_terms_summary || ''),
+          heroBadge:
+            String(settingsRes.data.hero_badge || '').trim() || 'منصة التجارة المحلية في قطاع غزة',
+          heroTitle:
+            String(settingsRes.data.hero_title || '').trim() ||
+            'تسوّق مباشرة من متاجر غزة الموثقة بكل ثقة وسهولة',
+          heroSubtitle:
+            String(settingsRes.data.hero_subtitle || '').trim() ||
+            'اكتشف المنتجات المحلية والمونة والحرف اليدوية، وأتمم طلبك مباشرة كضيف أو عبر واتساب دون تعقيد.',
+          heroPrimaryLabel:
+            String(settingsRes.data.hero_primary_label || '').trim() || 'تصفح كافة المنتجات',
+          heroSecondaryLabel:
+            String(settingsRes.data.hero_secondary_label || '').trim() || 'البحث حسب المنطقة',
+          heroImageUrl: String(settingsRes.data.hero_image_url || ''),
         }
       : null;
 
@@ -278,8 +291,57 @@ export async function persistPlatformSettingsToSupabase(
       maintenance_mode: settings.maintenanceMode,
       support_whatsapp: settings.supportWhatsapp,
       buyer_terms_summary: settings.buyerTermsSummary,
+      hero_badge: settings.heroBadge,
+      hero_title: settings.heroTitle,
+      hero_subtitle: settings.heroSubtitle,
+      hero_primary_label: settings.heroPrimaryLabel,
+      hero_secondary_label: settings.heroSecondaryLabel,
+      hero_image_url: settings.heroImageUrl || null,
     })
     .eq('id', 1);
+  return !error;
+}
+
+export async function insertCategoryToSupabase(
+  category: Pick<Category, 'name' | 'slug' | 'iconName' | 'active' | 'sortOrder'>
+): Promise<string | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client
+    .from('categories')
+    .insert({
+      name: category.name,
+      slug: category.slug,
+      icon_name: category.iconName,
+      active: category.active,
+      sort_order: category.sortOrder,
+      product_count: 0,
+    })
+    .select('id')
+    .single();
+  if (error || !data) return null;
+  return String(data.id);
+}
+
+export async function updateCategoryInSupabase(
+  catId: string,
+  patch: Partial<Pick<Category, 'name' | 'active' | 'sortOrder' | 'iconName'>>
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const row: Record<string, unknown> = {};
+  if (patch.name !== undefined) row.name = patch.name;
+  if (patch.active !== undefined) row.active = patch.active;
+  if (patch.sortOrder !== undefined) row.sort_order = patch.sortOrder;
+  if (patch.iconName !== undefined) row.icon_name = patch.iconName;
+  const { error } = await client.from('categories').update(row).eq('id', catId);
+  return !error;
+}
+
+export async function deleteCategoryFromSupabase(catId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('categories').delete().eq('id', catId);
   return !error;
 }
 

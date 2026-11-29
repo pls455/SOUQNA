@@ -359,15 +359,27 @@ export function BuyerApp() {
         <HeroReveal className="px-4">
           <div className="relative rounded-2xl overflow-hidden border border-[#153D35]/20 bg-[#153D35]">
             <ParallaxImage className="w-full h-52 md:h-64" intensity={16}>
-              <div className="w-full h-full bg-[radial-gradient(circle_at_top_left,_rgba(213,166,74,0.22),_transparent_52%),radial-gradient(circle_at_bottom_right,_rgba(47,125,88,0.45),_transparent_58%),linear-gradient(135deg,_#153D35_0%,_#0f2c26_100%)]" />
+              {platformSettings.heroImageUrl ? (
+                <img
+                  src={platformSettings.heroImageUrl}
+                  alt=""
+                  className="w-full h-full object-cover"
+                  loading="eager"
+                />
+              ) : (
+                <div className="w-full h-full bg-[radial-gradient(circle_at_top_left,_rgba(213,166,74,0.22),_transparent_52%),radial-gradient(circle_at_bottom_right,_rgba(47,125,88,0.45),_transparent_58%),linear-gradient(135deg,_#153D35_0%,_#0f2c26_100%)]" />
+              )}
             </ParallaxImage>
+            {platformSettings.heroImageUrl && (
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0f2c26]/90 via-[#0f2c26]/45 to-[#0f2c26]/10" />
+            )}
             <div className="absolute inset-0 p-5 md:p-8 flex flex-col justify-end text-white space-y-2">
               <div className="text-[11px] font-bold text-[#D5A64A] tracking-wide">
-                منصة التجارة المحلية في قطاع غزة
+                {platformSettings.heroBadge}
               </div>
               <h1 className="text-lg md:text-2xl font-extrabold leading-snug max-w-2xl">
                 <TextMaskReveal trigger="mount" delay={0.08}>
-                  تسوّق مباشرة من متاجر غزة الموثقة بكل ثقة وسهولة
+                  {platformSettings.heroTitle}
                 </TextMaskReveal>
               </h1>
               <motion.p
@@ -376,7 +388,7 @@ export function BuyerApp() {
                 transition={{ duration: 0.4, delay: 0.16, ease: EASE_OUT_EXPO }}
                 className="text-xs md:text-sm text-white/85 max-w-xl"
               >
-                اكتشف المنتجات المحلية والمونة والحرف اليدوية، وأتمم طلبك مباشرة كضيف أو عبر واتساب دون تعقيد.
+                {platformSettings.heroSubtitle}
               </motion.p>
               <motion.div
                 initial={{ opacity: 0, y: 8 }}
@@ -392,14 +404,14 @@ export function BuyerApp() {
                   }}
                   className="px-4 py-2 rounded-xl bg-[#D5A64A] text-[#252A28] text-xs font-bold whitespace-nowrap cursor-pointer hover:bg-[#c6983d] transition-colors"
                 >
-                  تصفح كافة المنتجات
+                  {platformSettings.heroPrimaryLabel}
                 </button>
                 <button
                   type="button"
                   onClick={() => setBuyerScreen('search')}
                   className="px-4 py-2 rounded-xl bg-white/15 border border-white/25 text-white text-xs font-bold whitespace-nowrap cursor-pointer hover:bg-white/25 transition-colors"
                 >
-                  البحث حسب المنطقة
+                  {platformSettings.heroSecondaryLabel}
                 </button>
               </motion.div>
             </div>

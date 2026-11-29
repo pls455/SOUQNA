@@ -12,8 +12,11 @@ import {
   type BuyerAccountState,
 } from '../services/marketplaceRepository';
 import {
+  deleteCategoryFromSupabase,
   deleteProductFromSupabase,
   fetchSupabaseMarketplaceData,
+  insertCategoryToSupabase,
+  updateCategoryInSupabase,
   insertProductToSupabase,
   insertStoreFromApplicationToSupabase,
   updateProductInSupabase,
@@ -57,6 +60,7 @@ import {
   addToStoreCart,
   appendOrderTimeline,
   appendProductReview,
+  nowStamp,
   removeFromStoreCart,
   updateStoreCartQuantity,
 } from '../utils/marketplace';
@@ -204,6 +208,8 @@ interface MarketplaceContextValue {
   addCategory: (name: string) => void;
   renameCategory: (catId: string, name: string) => void;
   toggleCategoryActive: (catId: string) => void;
+  deleteCategory: (catId: string) => void;
+  moveCategory: (catId: string, direction: 'up' | 'down') => void;
   toggleCouponActive: (couponId: string) => void;
   addCoupon: (code: string, discountPercent: number, scope: string) => void;
   resolveReport: (reportId: string, status: 'resolved' | 'dismissed') => void;
@@ -448,7 +454,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         target,
         details,
         severity,
-        timestamp: 'الآن',
+        timestamp: nowStamp(),
       },
       ...prev,
     ]);
@@ -625,7 +631,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         {
           status: 'new',
           label: 'طلب جديد',
-          timestamp: 'الآن',
+          timestamp: nowStamp(),
           note:
             payload.channel === 'whatsapp'
               ? 'تم إرسال الطلب عبر واتساب'
@@ -653,7 +659,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       ...app,
       id: `app-${Date.now()}`,
       status: 'pending',
-      submittedAt: 'الآن',
+      submittedAt: nowStamp(),
     };
     setApplications((prev) => [created, ...prev]);
     setSelectedApplicationId(created.id);
@@ -860,11 +866,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     const target = orders.find((o) => o.id === orderId);
     setOrders((prev) =>
       prev.map((o) =>
-        o.id === orderId ? appendOrderTimeline(o, nextStatus, actor, note, 'الآن') : o
+        o.id === orderId ? appendOrderTimeline(o, nextStatus, actor, note, nowStamp()) : o
       )
     );
     if (target) {
-      const updated = appendOrderTimeline(target, nextStatus, actor, note, 'الآن');
+      const updated = appendOrderTimeline(target, nextStatus, actor, note, nowStamp());
       void updateOrderStatusInSupabase(target.orderNumber, nextStatus, updated.timeline);
     }
     showToast('تم تحديث حالة الطلب وتسجيلها في التسلسل الزمني', 'success');
@@ -1021,7 +1027,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
     setStaff((prev) => [created, ...prev]);
     setStaffActivity((prev) => [
-      { id: `act-${Date.now()}`, staffName: created.name, action: `تمت إضافة الموظف بصلاحية ${created.role}`, timestamp: 'الآن' },
+      { id: `act-${Date.now()}`, staffName: created.name, action: `تمت إضافة الموظف بصلاحية ${created.role}`, timestamp: nowStamp() },
       ...prev,
     ]);
     showToast(`تمت إضافة الموظف ${created.name}`, 'success');
@@ -1036,26 +1042,92 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const addCategory = (name: string) => {
     if (!name.trim()) return;
+    const trimmed = name.trim();
+    const tempId = `cat-${Date.now()}`;
+    const sortOrder = categories.length + 1;
     setCategories((prev) => [
       ...prev,
       {
-        id: `cat-${Date.now()}`,
-        name: name.trim(),
-        slug: `cat-${prev.length + 1}`,
+        id: tempId,
+        name: trimmed,
+        slug: `cat-${sortOrder}`,
         iconName: 'Tag',
         productCount: 0,
         active: true,
-        sortOrder: prev.length + 1,
+        sortOrder,
       },
     ]);
-    pushAudit('إضافة تصنيف', name.trim(), 'تصنيف جديد في المنصة', 'info');
+    void (async () => {
+      const realId = await insertCategoryToSupabase({
+        name: trimmed,
+        slug: `cat-${Date.now()}`,
+        iconName: 'Tag',
+        active: true,
+        sortOrder,
+      });
+      if (realId) {
+        setCategories((prev) => prev.map((c) => (c.id === tempId ? { ...c, id: realId } : c)));
+      } else if (isSupabaseConfigured) {
+        setCategories((prev) => prev.filter((c) => c.id !== tempId));
+        showToast('تعذر حفظ التصنيف في قاعدة البيانات', 'danger');
+        return;
+      }
+    })();
+    pushAudit('إضافة تصنيف', trimmed, 'تصنيف جديد في المنصة', 'info');
     showToast('تمت إضافة التصنيف', 'success');
   };
 
+  const deleteCategory = (catId: string) => {
+    const target = categories.find((c) => c.id === catId);
+    if (!target) return;
+    const affected = products.filter((p) => p.categoryId === catId).length;
+    setCategories((prev) => prev.filter((c) => c.id !== catId));
+    // Products keep their rows; the FK sets their category_id to null.
+    setProducts((prev) =>
+      prev.map((p) => (p.categoryId === catId ? { ...p, categoryId: '' } : p))
+    );
+    void deleteCategoryFromSupabase(catId).then((ok) => {
+      if (isSupabaseConfigured && !ok) {
+        showToast('حُذف محلياً فقط — تعذر الحذف من قاعدة البيانات', 'danger');
+      }
+    });
+    pushAudit(
+      'حذف تصنيف',
+      target.name,
+      affected > 0 ? `${affected} منتج أصبح بلا تصنيف` : 'لا منتجات مرتبطة',
+      'warning'
+    );
+    showToast('تم حذف التصنيف', 'success');
+  };
+
+  const moveCategory = (catId: string, direction: 'up' | 'down') => {
+    const ordered = [...categories].sort((a, b) => a.sortOrder - b.sortOrder);
+    const idx = ordered.findIndex((c) => c.id === catId);
+    const swapWith = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || swapWith < 0 || swapWith >= ordered.length) return;
+    const a = ordered[idx];
+    const b = ordered[swapWith];
+    setCategories((prev) =>
+      prev.map((c) =>
+        c.id === a.id ? { ...c, sortOrder: b.sortOrder } : c.id === b.id ? { ...c, sortOrder: a.sortOrder } : c
+      )
+    );
+    void updateCategoryInSupabase(a.id, { sortOrder: b.sortOrder });
+    void updateCategoryInSupabase(b.id, { sortOrder: a.sortOrder });
+  };
+
   const toggleCategoryActive = (catId: string) => {
+    const target = categories.find((c) => c.id === catId);
     setCategories((prev) =>
       prev.map((c) => (c.id === catId ? { ...c, active: !c.active } : c))
     );
+    if (target) {
+      void updateCategoryInSupabase(catId, { active: !target.active }).then((ok) => {
+        if (isSupabaseConfigured && !ok) {
+          showToast('حُفظ محلياً فقط — تعذر تحديث قاعدة البيانات', 'danger');
+        }
+      });
+    }
   };
 
   const toggleCouponActive = (couponId: string) => {
@@ -1230,11 +1302,21 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('تم تحديث تفاصيل الباقة', 'success');
   };
 
+  const renameCategoryPersist = (catId: string, name: string) => {
+    void updateCategoryInSupabase(catId, { name }).then((ok) => {
+      if (isSupabaseConfigured && !ok) {
+        showToast('حُفظ محلياً فقط — تعذر تحديث قاعدة البيانات', 'danger');
+      }
+    });
+  };
+
   const renameCategory = (catId: string, name: string) => {
     if (!name.trim()) return;
+    const trimmed = name.trim();
     setCategories((prev) =>
-      prev.map((c) => (c.id === catId ? { ...c, name: name.trim() } : c))
+      prev.map((c) => (c.id === catId ? { ...c, name: trimmed } : c))
     );
+    renameCategoryPersist(catId, trimmed);
     showToast('تم تعديل اسم التصنيف', 'success');
   };
 
@@ -1342,6 +1424,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         addCategory,
         renameCategory,
         toggleCategoryActive,
+        deleteCategory,
+        moveCategory,
         toggleCouponActive,
         addCoupon,
         resolveReport,

@@ -116,9 +116,12 @@ export const localMarketplaceRepository: MarketplaceRepository = {
       if (parsed.version !== CURRENT_VERSION || !Array.isArray(parsed.stores)) {
         return getInitialSnapshot();
       }
+      const base = getInitialSnapshot();
       return {
-        ...getInitialSnapshot(),
+        ...base,
         ...parsed,
+        // Older saved snapshots predate the hero fields; fill any gaps with defaults.
+        platformSettings: { ...base.platformSettings, ...(parsed.platformSettings || {}) },
       };
     } catch {
       return getInitialSnapshot();

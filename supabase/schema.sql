@@ -259,7 +259,13 @@ create table if not exists public.platform_settings (
   guest_checkout_enabled boolean not null default true,
   maintenance_mode boolean not null default false,
   support_whatsapp text not null default '',
-  buyer_terms_summary text not null default ''
+  buyer_terms_summary text not null default '',
+  hero_badge text,
+  hero_title text,
+  hero_subtitle text,
+  hero_primary_label text,
+  hero_secondary_label text,
+  hero_image_url text
 );
 
 -- Enable Row-Level Security (RLS)
@@ -280,6 +286,10 @@ alter table public.payment_webhook_events enable row level security;
 -- Public read access for active storefront entities
 create policy "Public read active categories" on public.categories
   for select using (active = true);
+
+-- Platform admins manage categories via policies added in migration
+-- 20261129060000_admin_content_controls.sql (needs is_platform_admin(),
+-- which is defined by a later migration).
 
 create policy "Public read approved stores" on public.stores
   for select using (status = 'approved' or owner_id = auth.uid());

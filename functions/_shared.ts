@@ -54,7 +54,7 @@ export async function verifySupabaseBearer(ctx: PagesContext) {
 }
 
 export function allowedFolder(value: string | null) {
-  return value === 'products' || value === 'stores' || value === 'proofs' ? value : 'products';
+  return value === 'products' || value === 'stores' || value === 'proofs' || value === 'site' ? value : 'products';
 }
 
 export function allowedImageType(value: string) {

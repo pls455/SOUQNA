@@ -357,6 +357,20 @@ export const ORDER_STATUS_META: Record<
   cancelled: { label: 'ملغي', tone: 'neutral' },
 };
 
+
+const DATE_TIME_FMT = new Intl.DateTimeFormat('ar', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+/** Real localized date-time stamp for log/timeline entries (replaces the old "الآن" placeholder). */
+export function nowStamp(date: Date = new Date()): string {
+  return DATE_TIME_FMT.format(date);
+}
+
 export function getNextOrderStatuses(current: OrderStatus): OrderStatus[] {
   switch (current) {
     case 'new':
@@ -377,7 +391,7 @@ export function appendOrderTimeline(
   nextStatus: OrderStatus,
   actor: string,
   note?: string,
-  timestamp = 'الآن'
+  timestamp = nowStamp()
 ): Order {
   const label = ORDER_STATUS_META[nextStatus].label;
   return {
@@ -407,7 +421,7 @@ export function appendProductReview(
       author: review.author.trim() || 'مشتري',
       rating: clampedRating,
       comment: review.comment.trim(),
-      date: review.date || 'الآن',
+      date: review.date || nowStamp(),
     },
     ...product.reviews,
   ];

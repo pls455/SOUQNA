@@ -4,6 +4,7 @@ import {
   addToStoreCart,
   appendOrderTimeline,
   appendProductReview,
+  nowStamp,
   buildWhatsAppOrderMessage,
   calculateStoreCartTotals,
   canAddProductForPlan,
@@ -314,4 +315,36 @@ test('buildStoreAnalyticsSeries produces weekly (7d) and monthly (6m) real order
   assert.equal(withOrder.totalSales, 60);
   assert.equal(withOrder.totalOrders, 1);
   assert.equal(withOrder.series[6].sales, 60);
+});
+
+test('nowStamp returns a real date-time stamp, never the placeholder', () => {
+  const stamp = nowStamp(new Date('2026-11-29T10:30:00'));
+  assert.notEqual(stamp, 'الآن');
+  assert.match(stamp, /2026/);
+  assert.match(stamp, /10:30/);
+});
+
+test('appendOrderTimeline defaults to a real timestamp', () => {
+  const baseOrder: Order = {
+    id: 'o1',
+    orderNumber: '#SG-1001',
+    storeId: 's1',
+    storeName: 'متجر',
+    customerName: 'ضيف',
+    customerPhone: '0599000000',
+    region: 'مدينة غزة',
+    address: 'الرمال',
+    channel: 'platform',
+    isGuest: true,
+    items: [],
+    subtotal: 10,
+    deliveryFee: 0,
+    total: 10,
+    status: 'new',
+    timeline: [],
+    createdAt: '2026-11-29',
+  };
+  const updated = appendOrderTimeline(baseOrder, 'accepted', 'التاجر');
+  assert.notEqual(updated.timeline[0].timestamp, 'الآن');
+  assert.ok(updated.timeline[0].timestamp.length > 5);
 });

@@ -30,7 +30,9 @@ import { useMarketplace } from '../../store/MarketplaceContext';
 import type { GazaRegion, OrderStatus, PlanTier, Product } from '../../types/marketplace';
 import { buildStoreAnalyticsSeries } from '../../utils/analytics';
 import {
+  formatMaxProducts,
   getNextOrderStatuses,
+  isUnlimitedProducts,
   ORDER_STATUS_META,
   PLAN_LIMITS,
   yearlyPrice,
@@ -876,7 +878,7 @@ export function MerchantApp() {
           <div className="flex items-center justify-between text-xs">
             <span className="font-bold text-[#252A28]">حدود الخطة الحالية: {planMeta.label}</span>
             <span className="font-bold text-[#153D35] tabular-nums">
-              {storeProducts.length} / {planMeta.maxProducts === 999 ? 'غير محدود' : planMeta.maxProducts}
+              {storeProducts.length} / {formatMaxProducts(planMeta.maxProducts)}
             </span>
           </div>
           <div className="h-2 rounded-full bg-[#F6F4EE] overflow-hidden">
@@ -885,7 +887,7 @@ export function MerchantApp() {
               style={{
                 width: `${Math.min(
                   100,
-                  (storeProducts.length / (planMeta.maxProducts === 999 ? 100 : planMeta.maxProducts)) * 100
+                  isUnlimitedProducts(planMeta.maxProducts) ? 0 : (storeProducts.length / planMeta.maxProducts) * 100
                 )}%`,
               }}
             />
@@ -1396,7 +1398,7 @@ export function MerchantApp() {
             من {currentStore.planStartDate} إلى {currentStore.planEndDate}
           </div>
           <div className="text-xs text-white/80 tabular-nums">
-            الحد المسموح: {planLimits.maxProducts >= 1000000 ? 'غير محدود' : `${planLimits.maxProducts} منتجاً`}
+            الحد المسموح: {isUnlimitedProducts(planLimits.maxProducts) ? 'غير محدود' : `${planLimits.maxProducts} منتجاً`}
           </div>
         </div>
 

@@ -465,3 +465,37 @@ export function yearlyPrice(monthlyPrice: number, discountPercent: number): numb
 export function yearlySaving(monthlyPrice: number, discountPercent: number): number {
   return Math.round((monthlyPrice * 12 - yearlyPrice(monthlyPrice, discountPercent)) * 100) / 100;
 }
+
+/** Plans at or above this product limit are shown as unlimited (legacy 999 and the 1,000,000 Ultra value). */
+export const UNLIMITED_PRODUCTS_FROM = 999;
+
+export function isUnlimitedProducts(maxProducts: number): boolean {
+  return maxProducts >= UNLIMITED_PRODUCTS_FROM;
+}
+
+/** Product limit as text: a number, or "غير محدود" for unlimited plans. */
+export function formatMaxProducts(maxProducts: number): string {
+  return isUnlimitedProducts(maxProducts) ? 'غير محدود' : String(maxProducts);
+}
+
+/** Rating text: "جديد" until there is at least one review, so an empty store never shows a fake 5.0. */
+export function formatRating(rating: number, reviewCount: number): string {
+  return reviewCount > 0 ? rating.toFixed(1) : 'جديد';
+}
+
+/** Live product count per category (non-archived products), instead of the stale DB counter. */
+export function countProductsInCategory(
+  products: Array<Pick<Product, 'categoryId' | 'archived'>>,
+  categoryId: string
+): number {
+  return products.filter((p) => p.categoryId === categoryId && !p.archived).length;
+}
+
+export function totalPages(itemCount: number, pageSize: number): number {
+  return Math.max(1, Math.ceil(itemCount / pageSize));
+}
+
+export function paginate<T>(items: T[], page: number, pageSize: number): T[] {
+  const safePage = Math.min(Math.max(1, page), totalPages(items.length, pageSize));
+  return items.slice((safePage - 1) * pageSize, safePage * pageSize);
+}

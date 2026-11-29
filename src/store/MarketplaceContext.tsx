@@ -14,7 +14,12 @@ import {
 import {
   deleteCategoryFromSupabase,
   deleteProductFromSupabase,
+  fetchSupabaseAdminData,
   fetchSupabaseMarketplaceData,
+  updateComplaintStatusInSupabase,
+  updateProfileStatusInSupabase,
+  updateReportStatusInSupabase,
+  writeAuditLogToSupabase,
   insertCategoryToSupabase,
   updateCategoryInSupabase,
   insertProductToSupabase,
@@ -312,6 +317,50 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
   }, []);
 
+  // Data visible to a signed-in user differs from the anonymous view (RLS), so
+  // reload it when the session changes instead of waiting for a page refresh.
+  const lastSessionUserRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    if (authLoading || !isSupabaseConfigured) return;
+    const userId = authProfile?.id ?? null;
+    if (userId === lastSessionUserRef.current) return;
+    const isFirstSettle = lastSessionUserRef.current === null && userId === null;
+    lastSessionUserRef.current = userId;
+    if (isFirstSettle) return;
+    let active = true;
+    void fetchSupabaseMarketplaceData().then((remote) => {
+      if (!active || !remote) return;
+      setStores(remote.stores);
+      setProducts(remote.products);
+      setApplications(remote.applications);
+      setPayments(remote.payments);
+      setOrders((prev) => {
+        const remoteNumbers = new Set(remote.orders.map((o) => o.orderNumber));
+        const unsynced = prev.filter((o) => !remoteNumbers.has(o.orderNumber));
+        return [...remote.orders, ...unsynced];
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [authProfile?.id, authLoading]);
+
+  // Admin-only data (users, reports, complaints, audit log) comes from the database.
+  useEffect(() => {
+    if (!adminAuthenticated || !isSupabaseConfigured) return;
+    let active = true;
+    void fetchSupabaseAdminData().then((admin) => {
+      if (!active || !admin) return;
+      setUsers(admin.users);
+      setReports(admin.reports);
+      setComplaints(admin.complaints);
+      setAuditLogs(admin.auditLogs);
+    });
+    return () => {
+      active = false;
+    };
+  }, [adminAuthenticated]);
+
   // Keep the buyer account mirror in sync with the real Supabase session:
   // a signed-in user is never a guest, and sign-out returns to guest mode.
   useEffect(() => {
@@ -449,10 +498,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     details: string,
     severity: AuditLogEntry['severity'] = 'info'
   ) => {
+    if (isSupabaseConfigured && adminAuthenticated) {
+      void writeAuditLogToSupabase(action, target, details, severity);
+    }
     setAuditLogs((prev) => [
       {
         id: `log-${Date.now()}`,
-        actor: 'مدير المنصة',
+        actor: authProfile?.full_name || authProfile?.email || 'مدير المنصة',
         action,
         target,
         details,
@@ -1165,6 +1217,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const resolveReport = (reportId: string, status: 'resolved' | 'dismissed') => {
     setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status } : r)));
+    if (isSupabaseConfigured) {
+      void updateReportStatusInSupabase(reportId, status).then((ok) => {
+        if (!ok) showToast('تعذر حفظ حالة البلاغ في قاعدة البيانات', 'danger');
+      });
+    }
     pushAudit('معالجة بلاغ', reportId, status === 'resolved' ? 'تمت المعالجة' : 'تم حفظ البلاغ', 'info');
     showToast('تم تحديث حالة البلاغ', 'success');
   };
@@ -1173,10 +1230,23 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     setComplaints((prev) =>
       prev.map((c) => (c.id === complaintId ? { ...c, status } : c))
     );
+    if (isSupabaseConfigured) {
+      void updateComplaintStatusInSupabase(complaintId, status).then((ok) => {
+        if (!ok) showToast('تعذر حفظ حالة الشكوى في قاعدة البيانات', 'danger');
+      });
+    }
     showToast('تم تحديث حالة الشكوى', 'success');
   };
 
   const toggleUserStatus = (userId: string) => {
+    const target = users.find((u) => u.id === userId);
+    if (target && isSupabaseConfigured) {
+      const next = target.status === 'active' ? 'blocked' : 'active';
+      void updateProfileStatusInSupabase(userId, next).then((ok) => {
+        if (!ok) showToast('تعذر حفظ حالة المستخدم في قاعدة البيانات', 'danger');
+      });
+      pushAudit(next === 'blocked' ? 'حظر مستخدم' : 'فك حظر مستخدم', target.email || target.name, '', 'warning');
+    }
     setUsers((prev) =>
       prev.map((u) =>
         u.id === userId ? { ...u, status: u.status === 'active' ? 'blocked' : 'active' } : u

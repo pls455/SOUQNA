@@ -37,6 +37,7 @@ import {
   buildWhatsAppProductMessage,
   calculateStoreCartTotals,
   filterAndSortProducts,
+  formatRating,
   normalizeArabic,
   ORDER_STATUS_META,
   type ProductSortOption,
@@ -304,7 +305,7 @@ export function BuyerApp() {
     const recentProducts = visibleProducts.slice(0, 4);
     const mostViewed = [...visibleProducts].sort((a, b) => b.views - a.views).slice(0, 4);
     const featuredStores = approvedStores.filter((s) => s.featured);
-    const topRatedStores = [...approvedStores].sort((a, b) => b.rating - a.rating).slice(0, 3);
+    const topRatedStores = [...approvedStores].filter((s) => s.reviewCount > 0).sort((a, b) => b.rating - a.rating).slice(0, 3);
 
     return (
       <div className="space-y-8 pb-20 md:pb-12">
@@ -1273,7 +1274,9 @@ export function BuyerApp() {
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold text-[#252A28]">التقييمات</h2>
               <span className="text-xs font-bold text-[#153D35] tabular-nums">
-                ★ {product.rating.toFixed(1)} ({product.reviewCount})
+                {product.reviewCount > 0
+                  ? `★ ${formatRating(product.rating, product.reviewCount)} (${product.reviewCount})`
+                  : 'لا توجد تقييمات بعد'}
               </span>
             </div>
             {product.reviews.length === 0 ? (
@@ -1495,7 +1498,9 @@ export function BuyerApp() {
               <div className="flex items-center gap-1.5 tabular-nums">
                 <Star className="w-3.5 h-3.5 text-[#D5A64A]" />
                 <span>
-                  {store.rating.toFixed(1)} ({store.reviewCount} تقييم)
+                  {store.reviewCount > 0
+                    ? `${formatRating(store.rating, store.reviewCount)} (${store.reviewCount} تقييم)`
+                    : 'متجر جديد · لا توجد تقييمات بعد'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 col-span-2">

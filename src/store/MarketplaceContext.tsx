@@ -21,6 +21,7 @@ import {
   updateStoreRowInSupabase,
   persistOrderToSupabase,
   submitStoreRatingToSupabase,
+  submitProductReviewToSupabase,
   updateOrderStatusInSupabase,
   persistPlatformSettingsToSupabase,
   persistPlanToSupabase,
@@ -179,7 +180,10 @@ interface MarketplaceContextValue {
   updateProduct: (productId: string, patch: Partial<Product>) => void;
   duplicateProduct: (productId: string) => void;
   deleteProduct: (productId: string) => void;
-  addProductReview: (productId: string, review: { author: string; rating: number; comment: string }) => void;
+  addProductReview: (
+    productId: string,
+    review: { author: string; rating: number; comment: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
   submitStoreRating: (
     orderId: string,
     rating: number,
@@ -1159,15 +1163,61 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return { ok: res.ok, error: res.error };
   };
 
-  const addProductReview = (
+  // Reviews are verified: the buyer needs a completed order containing the
+  // product, and each order+product can be reviewed once (enforced by RPC).
+  const addProductReview = async (
     productId: string,
     review: { author: string; rating: number; comment: string }
-  ) => {
-    if (!review.comment.trim()) return;
-    setProducts((prev) =>
-      prev.map((p) => (p.id === productId ? appendProductReview(p, review) : p))
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!review.comment.trim()) return { ok: false, error: 'empty_comment' };
+    const eligible = orders.filter(
+      (o) => o.status === 'completed' && o.items.some((i) => i.productId === productId)
     );
-    showToast('شكراً لك، تمت إضافة تقييمك للمنتج', 'success');
+    let sawAlreadyReviewed = false;
+    for (const o of eligible) {
+      const res = await submitProductReviewToSupabase(
+        o.id,
+        productId,
+        review.rating,
+        review.comment,
+        review.author,
+        o.customerPhone
+      );
+      if (res.ok) {
+        setProducts((prev) =>
+          prev.map((p) =>
+            p.id === productId
+              ? {
+                  ...p,
+                  rating: typeof res.rating === 'number' ? res.rating : p.rating,
+                  reviewCount: typeof res.reviewCount === 'number' ? res.reviewCount : p.reviewCount,
+                  reviews: [
+                    {
+                      id: `rev-${Date.now()}`,
+                      author: review.author.trim() || o.customerName || 'مشتري من سوقنا',
+                      rating: review.rating,
+                      comment: review.comment.trim(),
+                      date: new Date().toISOString().slice(0, 10),
+                    },
+                    ...p.reviews,
+                  ],
+                }
+              : p
+          )
+        );
+        showToast('شكراً لك، تمت إضافة تقييمك للمنتج', 'success');
+        return { ok: true };
+      }
+      if (res.error === 'already_reviewed') {
+        sawAlreadyReviewed = true;
+        continue;
+      }
+      return { ok: false, error: res.error };
+    }
+    return {
+      ok: false,
+      error: sawAlreadyReviewed ? 'already_reviewed' : 'no_completed_order',
+    };
   };
 
   const updatePlan = async (planId: PlanTier, patch: Partial<SubscriptionPlan>) => {

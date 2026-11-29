@@ -264,6 +264,7 @@ export function BuyerApp() {
   const [reviewAuthor, setReviewAuthor] = useState(buyerAccount.signedIn ? buyerAccount.name : '');
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [reviewComment, setReviewComment] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
 
   // Saved address form
   const [newAddrRegion, setNewAddrRegion] = useState<GazaRegion>('مدينة غزة');
@@ -1018,6 +1019,10 @@ export function BuyerApp() {
     const similar = products.filter(
       (p) => p.id !== product.id && p.categoryId === product.categoryId && !p.archived
     );
+    // Reviews are limited to buyers with a completed order containing this product.
+    const reviewEligibleOrder = orders.find(
+      (o) => o.status === 'completed' && o.items.some((i) => i.productId === product.id)
+    );
 
     const handleAdd = (goCheckout = false) => {
       addToCart({
@@ -1275,17 +1280,28 @@ export function BuyerApp() {
               </div>
             )}
 
+            {reviewEligibleOrder ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!reviewComment.trim()) return;
-                addProductReview(product.id, {
-                  author: reviewAuthor.trim() || 'مشتري من سوقنا',
+                if (!reviewComment.trim() || reviewBusy) return;
+                setReviewBusy(true);
+                void addProductReview(product.id, {
+                  author: reviewAuthor.trim(),
                   rating: reviewRating,
                   comment: reviewComment.trim(),
-                });
-                setReviewComment('');
-                setReviewRating(5);
+                })
+                  .then((res) => {
+                    if (res.ok) {
+                      setReviewComment('');
+                      setReviewRating(5);
+                    } else if (res.error === 'already_reviewed') {
+                      showToast('لقد قيّمت هذا المنتج من قبل', 'info');
+                    } else {
+                      showToast('تعذر إرسال التقييم — حاول لاحقاً', 'danger');
+                    }
+                  })
+                  .finally(() => setReviewBusy(false));
               }}
               className="pt-3 border-t border-[#E4E7E2] space-y-2.5"
             >
@@ -1322,10 +1338,15 @@ export function BuyerApp() {
                 placeholder="شارك تجربتك حول الجودة والتغليف..."
                 required
               />
-              <Button type="submit" variant="secondary" size="sm" className="w-full">
-                إرسال التقييم
+              <Button type="submit" variant="secondary" size="sm" className="w-full" disabled={reviewBusy}>
+                {reviewBusy ? 'جارِ الإرسال...' : 'إرسال التقييم'}
               </Button>
             </form>
+            ) : (
+              <p className="pt-3 border-t border-[#E4E7E2] text-[11px] text-[#78827D]">
+                التقييم متاح فقط للمشترين بعد اكتمال طلب يشمل هذا المنتج.
+              </p>
+            )}
           </div>
 
           {/* Similar */}

@@ -2,6 +2,7 @@ import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabaseClient';
 import type {
   Category,
   Order,
+  ProductReview,
   PaymentRecord,
   PlatformSettings,
   Product,
@@ -30,7 +31,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
   if (!isSupabaseConfigured || !client) return null;
 
   try {
-    const [catRes, storeRes, prodRes, planRes, settingsRes, appRes, payRes, ordRes] = await Promise.all([
+    const [catRes, storeRes, prodRes, planRes, settingsRes, appRes, payRes, ordRes, revRes] = await Promise.all([
       client.from('categories').select('*').order('sort_order', { ascending: true }),
       client.from('stores').select('*').order('created_at', { ascending: false }),
       client.from('products').select('*').eq('archived', false).order('created_at', { ascending: false }),
@@ -39,6 +40,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       client.from('store_applications').select('*').order('submitted_at', { ascending: false }).limit(100),
       client.from('payments').select('*').order('created_at', { ascending: false }).limit(100),
       client.from('orders').select('*').order('created_at', { ascending: false }).limit(200),
+      client.from('product_reviews').select('*').order('created_at', { ascending: false }).limit(500),
     ]);
 
     if (catRes.error || storeRes.error || prodRes.error) {
@@ -105,6 +107,25 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       createdAt: String(row.created_at || ''),
       reviews: [],
     }));
+
+    // Attach persisted verified reviews to their products.
+    if (!revRes.error && revRes.data) {
+      const byProduct = new Map<string, ProductReview[]>();
+      for (const row of revRes.data) {
+        const list = byProduct.get(String(row.product_id)) ?? [];
+        list.push({
+          id: String(row.id),
+          author: String(row.author || 'مشتري من سوقنا'),
+          rating: Number(row.rating || 5),
+          comment: String(row.comment || ''),
+          date: String(row.created_at || '').slice(0, 10),
+        });
+        byProduct.set(String(row.product_id), list);
+      }
+      for (const p of products) {
+        p.reviews = byProduct.get(p.id) ?? [];
+      }
+    }
 
     const plans: SubscriptionPlan[] = (planRes.data || []).map((row) => ({
       id: row.id,
@@ -439,6 +460,46 @@ export async function submitStoreRatingToSupabase(
     p_order_id: orderId,
     p_rating: rating,
     p_comment: comment,
+    p_customer_phone: customerPhone ?? null,
+  });
+  if (error) return { ok: false, error: error.message };
+  const payload = (data ?? {}) as { ok?: boolean; error?: string; rating?: number; review_count?: number };
+  return {
+    ok: Boolean(payload.ok),
+    error: payload.error,
+    rating: typeof payload.rating === 'number' ? payload.rating : undefined,
+    reviewCount: typeof payload.review_count === 'number' ? payload.review_count : undefined,
+  };
+}
+
+export interface ProductReviewSubmitResult {
+  ok: boolean;
+  error?: string;
+  rating?: number;
+  reviewCount?: number;
+}
+
+/**
+ * Submits a verified product review through the submit_product_review RPC:
+ * only the buyer of a completed order containing the product, once per
+ * order+product.
+ */
+export async function submitProductReviewToSupabase(
+  orderId: string,
+  productId: string,
+  rating: number,
+  comment: string,
+  author?: string,
+  customerPhone?: string
+): Promise<ProductReviewSubmitResult> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false, error: 'offline' };
+  const { data, error } = await client.rpc('submit_product_review', {
+    p_order_id: orderId,
+    p_product_id: productId,
+    p_rating: rating,
+    p_comment: comment,
+    p_author: author ?? '',
     p_customer_phone: customerPhone ?? null,
   });
   if (error) return { ok: false, error: error.message };

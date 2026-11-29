@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   getSupabaseClient,
   getSupabaseProfile,
+  inviteStoreStaff,
   isSupabaseConfigured,
   signOutSupabase,
   type SupabaseProfile,
@@ -16,6 +17,9 @@ import {
   deleteProductFromSupabase,
   fetchSupabaseAdminData,
   fetchSupabaseMarketplaceData,
+  fetchTeamData,
+  removeStaffFromSupabase,
+  updateStaffInSupabase,
   updateComplaintStatusInSupabase,
   updateProfileStatusInSupabase,
   updateReportStatusInSupabase,
@@ -210,8 +214,11 @@ interface MarketplaceContextValue {
   schedulePlanChange: (storeId: string, tier: PlanTier | null) => Promise<boolean>;
   adminActivatePlanPayment: (paymentId: string) => Promise<void>;
   updatePlan: (planId: PlanTier, patch: Partial<SubscriptionPlan>) => void;
-  addStaffMember: (member: Omit<StaffMember, 'id' | 'lastActivity'>) => void;
+  /** Invites a staff member (server sends the email) and reloads the team. Returns an error message or null. */
+  inviteStaff: (member: Omit<StaffMember, 'id' | 'lastActivity' | 'userId' | 'active'>) => Promise<string | null>;
   toggleStaffActive: (staffId: string) => void;
+  updateStaffPermissions: (staffId: string, permissions: StaffMember['permissions']) => void;
+  removeStaff: (staffId: string) => void;
 
   addCategory: (name: string) => void;
   renameCategory: (catId: string, name: string) => void;
@@ -1079,25 +1086,100 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     }
   };
 
-  const addStaffMember: MarketplaceContextValue['addStaffMember'] = (member) => {
-    const created: StaffMember = {
-      ...member,
-      id: `stf-${Date.now()}`,
-      lastActivity: 'أُضيف الآن',
+  const reloadTeam = async () => {
+    const team = await fetchTeamData();
+    if (!team) return;
+    setStaff(team.staff);
+    setStaffActivity(team.activity);
+  };
+
+  // Staff live in the database (staff_members); RLS gives an owner the whole
+  // team + log and a staff login only their own row.
+  useEffect(() => {
+    if (authLoading || !isSupabaseConfigured) return;
+    if (!authProfile) {
+      setStaff([]);
+      setStaffActivity([]);
+      return;
+    }
+    let active = true;
+    void fetchTeamData().then((team) => {
+      if (!active || !team) return;
+      setStaff(team.staff);
+      setStaffActivity(team.activity);
+    });
+    return () => {
+      active = false;
     };
-    setStaff((prev) => [created, ...prev]);
-    setStaffActivity((prev) => [
-      { id: `act-${Date.now()}`, staffName: created.name, action: `تمت إضافة الموظف بصلاحية ${created.role}`, timestamp: nowStamp() },
-      ...prev,
-    ]);
-    showToast(`تمت إضافة الموظف ${created.name}`, 'success');
+  }, [authProfile?.id, authLoading]);
+
+  const inviteStaff: MarketplaceContextValue['inviteStaff'] = async (member) => {
+    if (!isSupabaseConfigured) {
+      setStaff((prev) => [{ ...member, id: `stf-${Date.now()}`, active: true, lastActivity: 'أُضيف الآن' }, ...prev]);
+      return null;
+    }
+    const res = await inviteStoreStaff({
+      storeId: member.storeId,
+      name: member.name,
+      email: member.email,
+      role: member.role,
+      permissions: member.permissions,
+    });
+    if (!res.ok) return res.error || 'تعذر إرسال الدعوة.';
+    await reloadTeam();
+    showToast(`تم إرسال دعوة إلى ${member.name}`, 'success');
+    return null;
   };
 
   const toggleStaffActive = (staffId: string) => {
-    setStaff((prev) =>
-      prev.map((m) => (m.id === staffId ? { ...m, active: !m.active } : m))
-    );
-    showToast('تم تحديث حالة وصول الموظف', 'info');
+    const current = staff.find((m) => m.id === staffId);
+    if (!current) return;
+    const next = !current.active;
+    setStaff((prev) => prev.map((m) => (m.id === staffId ? { ...m, active: next } : m)));
+    if (!isSupabaseConfigured) return;
+    void updateStaffInSupabase(staffId, { active: next }).then((ok) => {
+      if (!ok) {
+        setStaff((prev) => prev.map((m) => (m.id === staffId ? { ...m, active: current.active } : m)));
+        showToast('تعذر تحديث حالة الموظف', 'danger');
+        return;
+      }
+      showToast('تم تحديث حالة وصول الموظف', 'info');
+      void reloadTeam();
+    });
+  };
+
+  const updateStaffPermissions: MarketplaceContextValue['updateStaffPermissions'] = (staffId, permissions) => {
+    const current = staff.find((m) => m.id === staffId);
+    if (!current) return;
+    setStaff((prev) => prev.map((m) => (m.id === staffId ? { ...m, permissions } : m)));
+    if (!isSupabaseConfigured) return;
+    void updateStaffInSupabase(staffId, { permissions }).then((ok) => {
+      if (!ok) {
+        setStaff((prev) => prev.map((m) => (m.id === staffId ? { ...m, permissions: current.permissions } : m)));
+        showToast('تعذر حفظ الصلاحيات', 'danger');
+        return;
+      }
+      showToast('تم حفظ الصلاحيات', 'success');
+      void reloadTeam();
+    });
+  };
+
+  const removeStaff = (staffId: string) => {
+    const current = staff.find((m) => m.id === staffId);
+    if (!current) return;
+    if (!isSupabaseConfigured) {
+      setStaff((prev) => prev.filter((m) => m.id !== staffId));
+      return;
+    }
+    void removeStaffFromSupabase(staffId).then((ok) => {
+      if (!ok) {
+        showToast('تعذر حذف الموظف', 'danger');
+        return;
+      }
+      setStaff((prev) => prev.filter((m) => m.id !== staffId));
+      showToast('تم حذف الموظف', 'info');
+      void reloadTeam();
+    });
   };
 
   const addCategory = (name: string) => {
@@ -1502,8 +1584,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         schedulePlanChange,
         adminActivatePlanPayment,
         updatePlan,
-        addStaffMember,
+        inviteStaff,
         toggleStaffActive,
+        updateStaffPermissions,
+        removeStaff,
         addCategory,
         renameCategory,
         toggleCategoryActive,

@@ -1605,6 +1605,34 @@ export function AdminApp() {
                   setSettingsDraft({ ...settingsDraft, buyerTermsSummary: e.target.value })
                 }
               />
+              <div className="space-y-2 pt-1">
+                <span className="text-xs font-bold text-[#252A28]">الاشتراكات والباقات</span>
+              <div className="grid grid-cols-2 gap-3">
+                  <TextInput
+                    label="مهلة السماح بعد الانتهاء (أيام)"
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={String(settingsDraft.subscriptionGraceDays)}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, subscriptionGraceDays: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                  <TextInput
+                    label="خصم الاشتراك السنوي (%)"
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={String(settingsDraft.yearlyDiscountPercent)}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, yearlyDiscountPercent: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                </div>
+                <p className="text-[11px] text-[#78827D] leading-relaxed">
+                  المهلة: عدد الأيام بعد انتهاء الاشتراك قبل العودة للباقة المجانية. الخصم: نسبة التوفير عند الاشتراك السنوي على كل الباقات.
+                </p>
+              </div>
               <label className="flex items-center justify-between p-3 rounded-xl bg-[#F6F4EE] text-xs font-semibold cursor-pointer">
                 <span>السماح بالشراء كضيف دون إنشاء حساب</span>
                 <input
@@ -1640,28 +1668,6 @@ export function AdminApp() {
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-extrabold text-[#153D35]">واجهة الصفحة الرئيسية (الهيرو)</h2>
                 <StatusBadge tone="info" label="يظهر لكل الزوار" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <TextInput
-                  label="مهلة السماح بعد الانتهاء (أيام)"
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={String(settingsDraft.subscriptionGraceDays)}
-                  onChange={(e) =>
-                    setSettingsDraft({ ...settingsDraft, subscriptionGraceDays: Math.max(0, Number(e.target.value) || 0) })
-                  }
-                />
-                <TextInput
-                  label="خصم الاشتراك السنوي (%)"
-                  type="number"
-                  min={0}
-                  max={90}
-                  value={String(settingsDraft.yearlyDiscountPercent)}
-                  onChange={(e) =>
-                    setSettingsDraft({ ...settingsDraft, yearlyDiscountPercent: Math.max(0, Number(e.target.value) || 0) })
-                  }
-                />
               </div>
               <TextInput
                 label="الشريط العلوي الصغير"

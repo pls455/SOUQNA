@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { reportError } from '../lib/errorReporting';
 
 interface Props {
   children: ReactNode;
@@ -20,6 +21,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('app-error-boundary', error, info.componentStack);
+    reportError(error.message || 'render crash', `${error.stack || ''}\n${info.componentStack || ''}`);
     this.setState({ stack: info.componentStack || '' });
   }
 

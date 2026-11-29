@@ -15,6 +15,8 @@ const TYPE_ICONS: Record<string, string> = {
   order_new: '🛒',
   order_status: '📦',
   application_new: '📝',
+  subscription_expiring: '⏳',
+  subscription_expired: '⚠️',
   application_approved: '🎉',
   application_rejected: '⚠️',
   complaint_new: '🚨',

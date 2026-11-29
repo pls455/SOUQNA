@@ -59,7 +59,9 @@ import type {
 import {
   addToStoreCart,
   appendOrderTimeline,
+  addPlanMonth,
   appendProductReview,
+  localDateString,
   nowStamp,
   removeFromStoreCart,
   updateStoreCartQuantity,
@@ -695,9 +697,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         (s) => s.username.toLowerCase() === targetApp.username.toLowerCase()
       );
       if (!existing) {
-        const start = new Date();
-        const end = new Date();
-        end.setMonth(end.getMonth() + 1);
+        const start = localDateString();
+        const end = addPlanMonth(start);
         const newStore: Store = {
           id: `store-${Date.now()}`,
           name: targetApp.storeName,
@@ -717,13 +718,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           reviewCount: 0,
           workingHours: 'السبت - الخميس: 9:00 صباحاً - 6:00 مساءً',
           plan: 'free',
-          planStartDate: start.toISOString().slice(0, 10),
-          planEndDate: end.toISOString().slice(0, 10),
+          planStartDate: start,
+          planEndDate: end,
           deliveryFees: { [targetApp.region]: 10 },
           policies: 'الدفع بالتنسيق المباشر مع المتجر عند الاستلام.',
           orderNotificationsEnabled: true,
           views: 0,
-          createdAt: start.toISOString(),
+          createdAt: new Date().toISOString(),
         };
         const remoteId = await insertStoreFromApplicationToSupabase(
           targetApp,
@@ -971,10 +972,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       // Update the store's plan BEFORE marking the payment paid, and fail
       // loudly: a paid payment on a store still on free used to be silent.
       if (livePlanId) {
-        const start = nowIso.slice(0, 10);
-        const endDate = new Date();
-        endDate.setMonth(endDate.getMonth() + 1);
-        const end = endDate.toISOString().slice(0, 10);
+        const start = localDateString();
+        const end = addPlanMonth(start);
         const { error: storeError } = await client
           .from('stores')
           .update({ plan: livePlanId, plan_start_date: start, plan_end_date: end })
@@ -1005,10 +1004,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       prev.map((p) => (p.id === paymentId ? { ...p, status: 'paid', activated: true } : p))
     );
     if (planId) {
-      const start = nowIso.slice(0, 10);
-      const endDate = new Date();
-      endDate.setMonth(endDate.getMonth() + 1);
-      const end = endDate.toISOString().slice(0, 10);
+      const start = localDateString();
+      const end = addPlanMonth(start);
       setStores((prev) =>
         prev.map((s) =>
           s.id === payment.storeId ? { ...s, plan: planId, planStartDate: start, planEndDate: end } : s

@@ -5,6 +5,8 @@ import {
   appendOrderTimeline,
   appendProductReview,
   nowStamp,
+  addPlanMonth,
+  localDateString,
   buildWhatsAppOrderMessage,
   calculateStoreCartTotals,
   canAddProductForPlan,
@@ -347,4 +349,16 @@ test('appendOrderTimeline defaults to a real timestamp', () => {
   const updated = appendOrderTimeline(baseOrder, 'accepted', 'التاجر');
   assert.notEqual(updated.timeline[0].timestamp, 'الآن');
   assert.ok(updated.timeline[0].timestamp.length > 5);
+});
+
+test('addPlanMonth is one calendar month, clamped to month end', () => {
+  assert.equal(addPlanMonth('2026-11-29'), '2026-12-29');
+  assert.equal(addPlanMonth('2027-01-31'), '2027-02-28');
+  assert.equal(addPlanMonth('2028-01-31'), '2028-02-29');
+  assert.equal(addPlanMonth('2026-12-15'), '2027-01-15');
+});
+
+test('localDateString uses Palestine time, not UTC', () => {
+  // 22:30 UTC on Nov 29 is already Nov 30 in Palestine (UTC+2)
+  assert.equal(localDateString(new Date('2026-11-29T22:30:00Z')), '2026-11-30');
 });

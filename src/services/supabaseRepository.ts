@@ -10,6 +10,7 @@ import type {
   StoreApplication,
   SubscriptionPlan,
 } from '../types/marketplace';
+import { addPlanMonth, localDateString } from '../utils/marketplace';
 
 export interface SupabaseBootstrapPayload {
   categories: Category[];
@@ -387,9 +388,8 @@ export async function insertStoreFromApplicationToSupabase(
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return null;
   const id = crypto.randomUUID();
-  const start = new Date();
-  const end = new Date();
-  end.setMonth(end.getMonth() + 1);
+  const start = localDateString();
+  const end = addPlanMonth(start);
   const { error } = await client.from('stores').insert({
     id,
     owner_id: app.applicantId || null,
@@ -409,8 +409,8 @@ export async function insertStoreFromApplicationToSupabase(
     rating: 0,
     review_count: 0,
     plan: 'free',
-    plan_start_date: start.toISOString().slice(0, 10),
-    plan_end_date: end.toISOString().slice(0, 10),
+    plan_start_date: start,
+    plan_end_date: end,
     delivery_fees: { [app.region]: 10 },
     policies: 'الدفع بالتنسيق المباشر مع المتجر عند الاستلام.',
     views: 0,

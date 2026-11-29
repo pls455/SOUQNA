@@ -205,6 +205,7 @@ export interface StoreApplication {
 export interface StaffMember {
   id: string;
   storeId: string;
+  userId?: string;
   name: string;
   email: string;
   role: string;

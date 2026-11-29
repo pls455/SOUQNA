@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Product, Store } from '../../types/marketplace';
+import { formatRating } from '../../utils/marketplace';
 import { thumbUrlFor } from '../../services/cloudflareMedia';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
 
@@ -455,7 +456,7 @@ export function StoreCard({
         <div className="flex items-center gap-2 text-xs text-[#78827D]">
           <span>{store.region}</span>
           <span aria-hidden="true">·</span>
-          <span className="tabular-nums">★ {store.rating.toFixed(1)}</span>
+          <span className="tabular-nums">★ {formatRating(store.rating, store.reviewCount)}</span>
           <span aria-hidden="true">·</span>
           <span dir="ltr" className="truncate">
             @{store.username}

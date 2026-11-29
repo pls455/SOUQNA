@@ -17,6 +17,7 @@ import {
   Megaphone,
   Package,
   Plus,
+  MoreHorizontal,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -30,7 +31,9 @@ import { useMarketplace } from '../../store/MarketplaceContext';
 import type { GazaRegion, OrderStatus, PlanTier, Product } from '../../types/marketplace';
 import { buildStoreAnalyticsSeries } from '../../utils/analytics';
 import {
+  formatMaxProducts,
   getNextOrderStatuses,
+  isUnlimitedProducts,
   ORDER_STATUS_META,
   PLAN_LIMITS,
   yearlyPrice,
@@ -54,7 +57,7 @@ import {
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
 import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
-import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
+import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import {
   createPlatformPayment,
   fetchPlanChangeQuote,
@@ -62,6 +65,20 @@ import {
   isKaramPayEnabled,
   type PlanChangeQuote,
 } from '../../services/paymentService';
+
+const MOBILE_MAIN_TABS = [
+  { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard },
+  { id: 'products', label: 'المنتجات', icon: Package },
+  { id: 'orders', label: 'الطلبات', icon: ClipboardList },
+  { id: 'analytics', label: 'الإحصائيات', icon: BarChart3 },
+] as const;
+
+// Reachable from the "المزيد" menu so every desktop section also exists on mobile.
+const MOBILE_MORE_TABS = [
+  { id: 'subscriptions', label: 'الباقات والاشتراك', icon: CreditCard },
+  { id: 'staff', label: 'فريق العمل', icon: Users },
+  { id: 'settings', label: 'إعدادات المتجر', icon: Settings },
+] as const;
 
 export function MerchantApp() {
   const {
@@ -89,8 +106,10 @@ export function MerchantApp() {
     requestPlanUpgrade,
     schedulePlanChange,
     platformSettings,
-    addStaffMember,
+    inviteStaff,
     toggleStaffActive,
+    updateStaffPermissions,
+    removeStaff,
     updateStoreSettings,
     toggleStoreFeatured,
     showToast,
@@ -102,8 +121,49 @@ export function MerchantApp() {
   // No store switcher: a merchant only ever sees their own store. Other
   // stores' sensitive data is also blocked server-side by RLS, so nothing
   // leaks even if this UI is bypassed.
-  const currentStore =
-    (authProfile && stores.find((s) => s.ownerId && s.ownerId === authProfile.id)) || undefined;
+  // A staff login is bound the same way, through its own active staff_members
+  // row (RLS only returns that row to its owner), and gets only the sections
+  // its permissions allow. The database enforces the same limits.
+  const ownStore = authProfile ? stores.find((s) => s.ownerId && s.ownerId === authProfile.id) : undefined;
+  const myStaffRecord =
+    !ownStore && authProfile
+      ? staff.find((m) => m.userId === authProfile.id && m.active)
+      : undefined;
+  const currentStore = ownStore || (myStaffRecord ? stores.find((s) => s.id === myStaffRecord.storeId) : undefined);
+  const isStaffLogin = !ownStore && Boolean(myStaffRecord);
+  const can = {
+    products: !isStaffLogin || Boolean(myStaffRecord?.permissions.manageProducts),
+    orders: !isStaffLogin || Boolean(myStaffRecord?.permissions.manageOrders),
+    analytics: !isStaffLogin || Boolean(myStaffRecord?.permissions.viewAnalytics),
+    ownerOnly: !isStaffLogin,
+  };
+  const canOpenScreen = (id: string) => {
+    if (id === 'products') return can.products;
+    if (id === 'orders') return can.orders;
+    if (id === 'analytics') return can.analytics;
+    if (id === 'subscriptions' || id === 'staff' || id === 'settings') return can.ownerOnly;
+    return true;
+  };
+
+  // Invited staff arrive signed in with no password: ask them to set one.
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client || !authProfile) {
+      setNeedsPassword(false);
+      return;
+    }
+    let active = true;
+    void client.auth.getUser().then(({ data }) => {
+      if (active) setNeedsPassword(data.user?.user_metadata?.needs_password === true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [authProfile?.id]);
+  const [confirmRemoveStaff, setConfirmRemoveStaff] = useState<string | null>(null);
   const storeProducts = useMemo(
     () => products.filter((p) => p.storeId === currentStore?.id),
     [products, currentStore?.id]
@@ -126,6 +186,7 @@ export function MerchantApp() {
   }, [plans, currentStore?.plan]);
 
   // Auth / Onboarding states
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [authTab, setAuthTab] = useState<'login' | 'register' | 'forgot'>('register');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -478,7 +539,7 @@ export function MerchantApp() {
                 const result = await signInSupabaseEmail(loginEmail.trim(), loginPassword);
                 const profile = result.user ? await getSupabaseProfile(result.user.id) : null;
                 setLoginLoading(false);
-                if (!result.user || !profile || profile.status !== 'active' || !['merchant', 'store_owner', 'store_manager', 'store_staff'].includes(profile.role)) {
+                if (!result.user || !profile || profile.status !== 'active' || !['merchant', 'store_owner', 'store_manager', 'store_staff'].includes(profile.role) && !(await hasActiveStaffRow(result.user.id))) {
                   setLoginError(result.error || 'هذا الحساب لا يملك صلاحية دخول بوابة التاجر.');
                   return;
                 }
@@ -857,18 +918,20 @@ export function MerchantApp() {
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <StatCard title="المبيعات المسجلة" value={`${totalSales} ₪`} subtext={`${storeOrders.length} طلبات`} />
+          {can.orders && <StatCard title="المبيعات المسجلة" value={`${totalSales} ₪`} subtext={`${storeOrders.length} طلبات`} />}
           <StatCard
             title="المنتجات النشطة"
             value={activeProducts.length}
             subtext={`من أصل ${storeProducts.length} منتجات`}
           />
           <StatCard title="زيارات المتجر" value={currentStore.views} subtext="إجمالي مسجل" />
-          <StatCard
-            title="الطلبات الجديدة"
-            value={storeOrders.filter((o) => o.status === 'new').length}
-            subtext="تحتاج إجراء"
-          />
+          {can.orders && (
+            <StatCard
+              title="الطلبات الجديدة"
+              value={storeOrders.filter((o) => o.status === 'new').length}
+              subtext="تحتاج إجراء"
+            />
+          )}
         </div>
 
         {/* Plan usage & Quick Add */}
@@ -876,7 +939,7 @@ export function MerchantApp() {
           <div className="flex items-center justify-between text-xs">
             <span className="font-bold text-[#252A28]">حدود الخطة الحالية: {planMeta.label}</span>
             <span className="font-bold text-[#153D35] tabular-nums">
-              {storeProducts.length} / {planMeta.maxProducts === 999 ? 'غير محدود' : planMeta.maxProducts}
+              {storeProducts.length} / {formatMaxProducts(planMeta.maxProducts)}
             </span>
           </div>
           <div className="h-2 rounded-full bg-[#F6F4EE] overflow-hidden">
@@ -885,7 +948,7 @@ export function MerchantApp() {
               style={{
                 width: `${Math.min(
                   100,
-                  (storeProducts.length / (planMeta.maxProducts === 999 ? 100 : planMeta.maxProducts)) * 100
+                  isUnlimitedProducts(planMeta.maxProducts) ? 0 : (storeProducts.length / planMeta.maxProducts) * 100
                 )}%`,
               }}
             />
@@ -915,17 +978,20 @@ export function MerchantApp() {
               <Plus className="w-4 h-4" />
               إضافة منتج
             </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setMerchantScreen('subscriptions')}
-            >
-              ترقية الخطة
-            </Button>
+            {can.ownerOnly && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setMerchantScreen('subscriptions')}
+              >
+                ترقية الخطة
+              </Button>
+            )}
           </div>
         </div>
 
         {/* Alerts */}
+        {can.orders && (
         <div className="bg-[#E6EFEA] border border-[#2F7D58]/20 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs text-[#153D35]">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
@@ -936,7 +1002,10 @@ export function MerchantApp() {
           </div>
         </div>
 
+        )}
+
         {/* Latest Orders */}
+        {can.orders && (
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-[#252A28]">آخر الطلبات</h2>
@@ -973,6 +1042,7 @@ export function MerchantApp() {
             </button>
           ))}
         </div>
+        )}
       </div>
     );
   };
@@ -1396,7 +1466,7 @@ export function MerchantApp() {
             من {currentStore.planStartDate} إلى {currentStore.planEndDate}
           </div>
           <div className="text-xs text-white/80 tabular-nums">
-            الحد المسموح: {planLimits.maxProducts >= 1000000 ? 'غير محدود' : `${planLimits.maxProducts} منتجاً`}
+            الحد المسموح: {isUnlimitedProducts(planLimits.maxProducts) ? 'غير محدود' : `${planLimits.maxProducts} منتجاً`}
           </div>
         </div>
 
@@ -1845,6 +1915,12 @@ export function MerchantApp() {
       );
     }
 
+    const PERMS = [
+      { key: 'manageProducts', label: 'المنتجات' },
+      { key: 'manageOrders', label: 'الطلبات' },
+      { key: 'viewAnalytics', label: 'الإحصائيات' },
+    ] as const;
+
     return (
       <div className="p-4 space-y-4 pb-24">
         <div className="flex items-center justify-between">
@@ -1855,6 +1931,10 @@ export function MerchantApp() {
           </Button>
         </div>
 
+        {storeStaff.length === 0 && (
+          <EmptyState title="لا يوجد موظفون بعد" description="أضف موظفاً وسنرسل له دعوة بالبريد ليدخل بصلاحيات محددة." />
+        )}
+
         <div className="space-y-2.5">
           {storeStaff.map((m) => (
             <div key={m.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2">
@@ -1862,32 +1942,65 @@ export function MerchantApp() {
                 <div>
                   <div className="text-xs font-bold text-[#252A28]">{m.name}</div>
                   <div className="text-[11px] text-[#78827D]">
-                    {m.role} · {m.email}
+                    {m.role} · <bdi dir="ltr">{m.email}</bdi>
                   </div>
+                  <div className="text-[11px] text-[#78827D]">آخر نشاط: {m.lastActivity}</div>
                 </div>
                 <StatusBadge
                   tone={m.active ? 'success' : 'danger'}
                   label={m.active ? 'مفعل' : 'معطل'}
                 />
               </div>
-              <div className="flex items-center justify-between text-[11px] text-[#78827D] pt-2 border-t border-[#E4E7E2]">
-                <span>
-                  الصلاحيات:{' '}
-                  {[
-                    m.permissions.manageProducts && 'المنتجات',
-                    m.permissions.manageOrders && 'الطلبات',
-                    m.permissions.viewAnalytics && 'الإحصائيات',
-                  ]
-                    .filter(Boolean)
-                    .join('، ')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => toggleStaffActive(m.id)}
-                  className="font-bold text-[#153D35] underline cursor-pointer"
-                >
-                  {m.active ? 'تعطيل الوصول' : 'إعادة التفعيل'}
-                </button>
+              <div className="pt-2 border-t border-[#E4E7E2] space-y-2">
+                <div className="text-[11px] font-bold text-[#252A28]">الصلاحيات (تُطبَّق من قاعدة البيانات):</div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#252A28]">
+                  {PERMS.map((perm) => (
+                    <label key={perm.key} className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={m.permissions[perm.key]}
+                        onChange={(e) =>
+                          updateStaffPermissions(m.id, { ...m.permissions, [perm.key]: e.target.checked })
+                        }
+                      />
+                      {perm.label}
+                    </label>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleStaffActive(m.id)}
+                    className="font-bold text-[#153D35] underline cursor-pointer"
+                  >
+                    {m.active ? 'تعطيل الوصول' : 'إعادة التفعيل'}
+                  </button>
+                  {confirmRemoveStaff === m.id ? (
+                    <span className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          removeStaff(m.id);
+                          setConfirmRemoveStaff(null);
+                        }}
+                        className="font-bold text-[#B3261E] cursor-pointer"
+                      >
+                        تأكيد الحذف
+                      </button>
+                      <button type="button" onClick={() => setConfirmRemoveStaff(null)} className="text-[#78827D] cursor-pointer">
+                        إلغاء
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemoveStaff(m.id)}
+                      className="font-bold text-[#B3261E] cursor-pointer"
+                    >
+                      حذف
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -1895,6 +2008,7 @@ export function MerchantApp() {
 
         <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
           <h2 className="text-xs font-bold text-[#252A28]">سجل نشاط الموظفين</h2>
+          {staffActivity.length === 0 && <p className="text-xs text-[#78827D]">لا يوجد نشاط مسجل بعد.</p>}
           <div className="space-y-2 text-xs">
             {staffActivity.map((act) => (
               <div key={act.id} className="flex justify-between gap-2 text-[#78827D]">
@@ -1917,18 +2031,7 @@ export function MerchantApp() {
               e.preventDefault();
               if (!staffForm.name.trim() || !staffForm.email.trim()) return;
               setStaffInviteLoading(true);
-              const invitation = await inviteTeamMember({
-                action: 'store_staff',
-                fullName: staffForm.name.trim(),
-                email: staffForm.email.trim(),
-                storeId: currentStore.id,
-              });
-              setStaffInviteLoading(false);
-              if (!invitation.ok) {
-                showToast(invitation.error || 'تعذر إرسال دعوة الموظف.', 'danger');
-                return;
-              }
-              addStaffMember({
+              const err = await inviteStaff({
                 storeId: currentStore.id,
                 name: staffForm.name.trim(),
                 email: staffForm.email.trim(),
@@ -1938,8 +2041,12 @@ export function MerchantApp() {
                   manageOrders: staffForm.manageOrders,
                   viewAnalytics: staffForm.viewAnalytics,
                 },
-                active: true,
               });
+              setStaffInviteLoading(false);
+              if (err) {
+                showToast(err, 'danger');
+                return;
+              }
               setStaffModalOpen(false);
             }}
             className="space-y-3"
@@ -2101,7 +2208,7 @@ export function MerchantApp() {
   const merchantAuthorized = Boolean(
     authProfile &&
       authProfile.status === 'active' &&
-      ['merchant', 'store_owner', 'store_manager', 'store_staff'].includes(authProfile.role)
+      (['merchant', 'store_owner', 'store_manager', 'store_staff'].includes(authProfile.role) || isStaffLogin)
   );
 
   const renderScreen = () => {
@@ -2126,6 +2233,16 @@ export function MerchantApp() {
           />
           <Button variant="primary" onClick={() => setMerchantScreen('auth')}>
             تقديم طلب إنشاء متجر
+          </Button>
+        </div>
+      );
+    }
+    if (merchantAuthorized && isStaffLogin && !canOpenScreen(merchantScreen) && merchantScreen !== 'auth') {
+      return (
+        <div className="p-4 pb-24 flex-1 flex flex-col items-center justify-center gap-4">
+          <EmptyState title="لا تملك صلاحية لهذا القسم" description="تواصل مع صاحب المتجر لمنحك الصلاحية." />
+          <Button variant="primary" onClick={() => setMerchantScreen('dashboard')}>
+            العودة للرئيسية
           </Button>
         </div>
       );
@@ -2174,8 +2291,10 @@ export function MerchantApp() {
           { id: 'subscriptions', label: 'الباقات والاشتراك' },
           { id: 'staff', label: 'فريق العمل' },
           { id: 'settings', label: 'إعدادات المتجر' },
-          { id: 'auth', label: 'تسجيل متجر جديد' },
-        ].map((tab) => (
+          ...(isStaffLogin ? [] : [{ id: 'auth', label: 'تسجيل متجر جديد' }]),
+        ]
+          .filter((tab) => canOpenScreen(tab.id))
+          .map((tab) => (
           <button
             key={tab.id}
             type="button"
@@ -2387,24 +2506,78 @@ export function MerchantApp() {
       </ModalDialog>
       )}
 
+      {moreMenuOpen && (
+        <div className="md:hidden sticky bottom-16 z-30 px-3 pb-2">
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl shadow-lg divide-y divide-[#E4E7E2] overflow-hidden">
+            {MOBILE_MORE_TABS.filter((tab) => canOpenScreen(tab.id)).map((tab) => {
+              const Icon = tab.icon;
+              const active = merchantScreen === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setMerchantScreen(tab.id);
+                    setMoreMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-3 text-xs text-right cursor-pointer ${
+                    active ? 'text-[#153D35] font-extrabold bg-[#E6EFEA]' : 'text-[#252A28] font-semibold'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <ModalDialog open={needsPassword} title="عيّن كلمة مرور حسابك" onClose={() => undefined}>
+        <form
+          className="space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (newPassword.length < 8) {
+              showToast('كلمة المرور 8 أحرف على الأقل', 'danger');
+              return;
+            }
+            setPasswordSaving(true);
+            const res = await setOwnPassword(newPassword);
+            setPasswordSaving(false);
+            if (!res.ok) {
+              showToast(res.error || 'تعذر حفظ كلمة المرور', 'danger');
+              return;
+            }
+            setNewPassword('');
+            setNeedsPassword(false);
+            showToast('تم حفظ كلمة المرور. يمكنك الدخول بها لاحقاً.', 'success');
+          }}
+        >
+          <p className="text-xs text-[#78827D]">تمت دعوتك للانضمام إلى فريق المتجر. اختر كلمة مرور لتسجيل الدخول بها لاحقاً.</p>
+          <TextInput label="كلمة المرور الجديدة" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+          <Button variant="primary" type="submit" className="w-full" disabled={passwordSaving}>
+            {passwordSaving ? 'جارٍ الحفظ...' : 'حفظ كلمة المرور'}
+          </Button>
+        </form>
+      </ModalDialog>
+
       <nav
         aria-label="تنقل التاجر السفلي"
-        className="md:hidden sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E7E2] grid grid-cols-5 h-16 px-1"
+        className="md:hidden sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E7E2] grid h-16 px-1"
+        style={{ gridTemplateColumns: `repeat(${MOBILE_MAIN_TABS.filter((t) => canOpenScreen(t.id)).length + (MOBILE_MORE_TABS.some((t) => canOpenScreen(t.id)) ? 1 : 0)}, minmax(0, 1fr))` }}
       >
-        {[
-          { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard },
-          { id: 'products', label: 'المنتجات', icon: Package },
-          { id: 'orders', label: 'الطلبات', icon: ClipboardList },
-          { id: 'analytics', label: 'الإحصائيات', icon: BarChart3 },
-          { id: 'settings', label: 'الإعدادات', icon: Settings },
-        ].map((tab) => {
+        {MOBILE_MAIN_TABS.filter((tab) => canOpenScreen(tab.id)).map((tab) => {
           const Icon = tab.icon;
           const active = merchantScreen === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setMerchantScreen(tab.id as typeof merchantScreen)}
+              onClick={() => {
+                setMerchantScreen(tab.id);
+                setMoreMenuOpen(false);
+              }}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] cursor-pointer ${
                 active ? 'text-[#153D35] font-extrabold' : 'text-[#78827D] font-medium'
               }`}
@@ -2414,6 +2587,21 @@ export function MerchantApp() {
             </button>
           );
         })}
+        {MOBILE_MORE_TABS.some((t) => canOpenScreen(t.id)) && (
+        <button
+          type="button"
+          aria-expanded={moreMenuOpen}
+          onClick={() => setMoreMenuOpen((open) => !open)}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] cursor-pointer ${
+            moreMenuOpen || MOBILE_MORE_TABS.some((t) => t.id === merchantScreen)
+              ? 'text-[#153D35] font-extrabold'
+              : 'text-[#78827D] font-medium'
+          }`}
+        >
+          <MoreHorizontal className="w-5 h-5" />
+          <span>المزيد</span>
+        </button>
+        )}
       </nav>
     </div>
   );

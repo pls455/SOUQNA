@@ -1,16 +1,22 @@
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabaseClient';
 import type {
+  AuditLogEntry,
   Category,
+  ContentReport,
   Order,
+  OrderComplaint,
+  PlatformUser,
   ProductReview,
   PaymentRecord,
   PlatformSettings,
   Product,
+  StaffActivityEntry,
+  StaffMember,
   Store,
   StoreApplication,
   SubscriptionPlan,
 } from '../types/marketplace';
-import { addPlanMonth, localDateString } from '../utils/marketplace';
+import { addPlanMonth, localDateString, nowStamp } from '../utils/marketplace';
 
 export interface SupabaseBootstrapPayload {
   categories: Category[];
@@ -591,4 +597,194 @@ export async function submitProductReviewToSupabase(
     rating: typeof payload.rating === 'number' ? payload.rating : undefined,
     reviewCount: typeof payload.review_count === 'number' ? payload.review_count : undefined,
   };
+}
+
+
+export interface SupabaseAdminPayload {
+  users: PlatformUser[];
+  reports: ContentReport[];
+  complaints: OrderComplaint[];
+  auditLogs: AuditLogEntry[];
+}
+
+function stampFromIso(iso: unknown): string {
+  const d = new Date(String(iso || ''));
+  return Number.isNaN(d.getTime()) ? '' : nowStamp(d);
+}
+
+/**
+ * Admin-only data: users, reports, complaints and the audit log.
+ * Row-level security (and the admin_list_users function) return nothing for
+ * non-admins, so this is only called for a signed-in platform admin.
+ * Returns null when Supabase is not configured or a read fails.
+ */
+export async function fetchSupabaseAdminData(): Promise<SupabaseAdminPayload | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  try {
+    const [userRes, repRes, compRes, logRes] = await Promise.all([
+      client.rpc('admin_list_users'),
+      client.from('content_reports').select('*').order('created_at', { ascending: false }).limit(200),
+      client.from('order_complaints').select('*').order('created_at', { ascending: false }).limit(200),
+      client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200),
+    ]);
+    const users: PlatformUser[] = userRes.error
+      ? []
+      : ((userRes.data as Array<Record<string, unknown>>) || []).map((row) => ({
+          id: String(row.id),
+          name: String(row.full_name || ''),
+          email: String(row.email || ''),
+          phone: String(row.phone || ''),
+          role: ['platform_owner', 'platform_admin', 'admin'].includes(String(row.role))
+            ? 'admin'
+            : row.role === 'merchant'
+            ? 'merchant'
+            : 'buyer',
+          region: row.region as PlatformUser['region'],
+          status: row.status === 'blocked' ? 'blocked' : 'active',
+          ordersCount: Number(row.orders_count || 0),
+          joinedAt: String(row.created_at || '').slice(0, 10),
+        }));
+    const reports: ContentReport[] = (repRes.data || []).map((row) => ({
+      id: String(row.id),
+      targetType: row.target_type === 'store' ? 'store' : 'product',
+      targetId: String(row.target_id),
+      targetName: String(row.target_name || ''),
+      reason: String(row.reason || ''),
+      reporterLabel: String(row.reporter_label || ''),
+      status: row.status === 'resolved' || row.status === 'dismissed' ? row.status : 'open',
+      createdAt: String(row.created_at || '').slice(0, 10),
+    }));
+    const complaints: OrderComplaint[] = (compRes.data || []).map((row) => ({
+      id: String(row.id),
+      orderNumber: String(row.order_number || ''),
+      storeName: String(row.store_name || ''),
+      customerName: String(row.customer_name || ''),
+      subject: String(row.subject || ''),
+      status: row.status === 'resolved' || row.status === 'investigating' ? row.status : 'open',
+      createdAt: String(row.created_at || '').slice(0, 10),
+    }));
+    const auditLogs: AuditLogEntry[] = (logRes.data || []).map((row) => ({
+      id: String(row.id),
+      actor: String(row.actor || ''),
+      action: String(row.action || ''),
+      target: String(row.target || ''),
+      details: String(row.details || ''),
+      severity: row.severity === 'danger' || row.severity === 'warning' ? row.severity : 'info',
+      timestamp: stampFromIso(row.created_at),
+    }));
+    return { users, reports, complaints, auditLogs };
+  } catch {
+    return null;
+  }
+}
+
+/** Best-effort audit write; the admin_write_audit function rejects non-admins. */
+export async function writeAuditLogToSupabase(
+  action: string,
+  target: string,
+  details: string,
+  severity: AuditLogEntry['severity']
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return;
+  await client.rpc('admin_write_audit', {
+    p_action: action,
+    p_target: target,
+    p_details: details,
+    p_severity: severity,
+  });
+}
+
+export async function updateProfileStatusInSupabase(id: string, status: 'active' | 'blocked'): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('profiles').update({ status }).eq('id', id);
+  return !error;
+}
+
+export async function updateReportStatusInSupabase(id: string, status: ContentReport['status']): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('content_reports').update({ status }).eq('id', id);
+  return !error;
+}
+
+export async function updateComplaintStatusInSupabase(id: string, status: OrderComplaint['status']): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('order_complaints').update({ status }).eq('id', id);
+  return !error;
+}
+
+// ---- Team (staff) -----------------------------------------------------------
+// Rows come from staff_members / staff_activity. RLS decides what each login
+// sees: an owner gets the whole team and the log, a staff login only their
+// own row.
+
+type StaffRow = {
+  id: string;
+  store_id: string;
+  user_id: string | null;
+  name: string;
+  email: string;
+  role: string;
+  permissions: Record<string, unknown> | null;
+  active: boolean;
+  last_activity: string | null;
+};
+
+export function mapStaffRow(row: StaffRow): StaffMember {
+  const p = row.permissions || {};
+  return {
+    id: String(row.id),
+    storeId: String(row.store_id),
+    userId: row.user_id ? String(row.user_id) : undefined,
+    name: String(row.name),
+    email: String(row.email),
+    role: String(row.role || ''),
+    permissions: {
+      manageProducts: p.manageProducts === true,
+      manageOrders: p.manageOrders === true,
+      viewAnalytics: p.viewAnalytics === true,
+    },
+    active: Boolean(row.active),
+    lastActivity: row.last_activity ? String(row.last_activity) : 'لم يدخل بعد',
+  };
+}
+
+export async function fetchTeamData(): Promise<{ staff: StaffMember[]; activity: StaffActivityEntry[] } | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  const [staffRes, actRes] = await Promise.all([
+    client.from('staff_members').select('*').order('created_at', { ascending: false }),
+    client.from('staff_activity').select('id, actor_name, action, created_at').order('created_at', { ascending: false }).limit(100),
+  ]);
+  if (staffRes.error) return null;
+  return {
+    staff: ((staffRes.data || []) as StaffRow[]).map(mapStaffRow),
+    activity: (actRes.data || []).map((r) => ({
+      id: String(r.id),
+      staffName: String(r.actor_name),
+      action: String(r.action),
+      timestamp: new Date(String(r.created_at)).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }),
+    })),
+  };
+}
+
+export async function updateStaffInSupabase(
+  staffId: string,
+  patch: { active?: boolean; permissions?: StaffMember['permissions']; role?: string }
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  const { error } = await client.from('staff_members').update(patch).eq('id', staffId);
+  return !error;
+}
+
+export async function removeStaffFromSupabase(staffId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  const { error } = await client.from('staff_members').delete().eq('id', staffId);
+  return !error;
 }

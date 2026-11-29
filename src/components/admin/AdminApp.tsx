@@ -37,7 +37,18 @@ import {
 } from 'lucide-react';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import type { AdminScreenId, PlanTier, Store, StoreStatus } from '../../types/marketplace';
-import { addPlanMonths, localDateString, ORDER_STATUS_META, PLAN_LIMITS, yearlyPrice, yearlySaving } from '../../utils/marketplace';
+import {
+  addPlanMonths,
+  countProductsInCategory,
+  formatMaxProducts,
+  localDateString,
+  ORDER_STATUS_META,
+  paginate,
+  PLAN_LIMITS,
+  totalPages,
+  yearlyPrice,
+  yearlySaving,
+} from '../../utils/marketplace';
 import {
   BrandLogo,
   Button,
@@ -176,6 +187,7 @@ export function AdminApp() {
 
   // Filters & Pagination
   const [storeSearch, setStoreSearch] = useState('');
+  const STORES_PAGE_SIZE = 10;
   const [storeFilter, setStoreFilter] = useState<'all' | 'verified' | 'unverified' | 'suspended'>('all');
   const [storePage, setStorePage] = useState(1);
 
@@ -755,7 +767,10 @@ export function AdminApp() {
                   <button
                     key={f.id}
                     type="button"
-                    onClick={() => setStoreFilter(f.id as typeof storeFilter)}
+                    onClick={() => {
+                      setStoreFilter(f.id as typeof storeFilter);
+                      setStorePage(1);
+                    }}
                     className={`px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
                       storeFilter === f.id
                         ? 'bg-[#153D35] text-white border-[#153D35]'
@@ -780,7 +795,7 @@ export function AdminApp() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E4E7E2]">
-                  {filteredStores.map((st) => (
+                  {paginate(filteredStores, storePage, STORES_PAGE_SIZE).map((st) => (
                     <tr key={st.id}>
                       <td className="py-3 px-4">
                         <div className="font-bold text-[#252A28]">{st.name}</div>
@@ -866,7 +881,11 @@ export function AdminApp() {
                 </tbody>
               </table>
               <div className="px-4 pb-3">
-                <Pagination page={storePage} totalPages={2} onChange={setStorePage} />
+                <Pagination
+                  page={Math.min(storePage, totalPages(filteredStores.length, STORES_PAGE_SIZE))}
+                  totalPages={totalPages(filteredStores.length, STORES_PAGE_SIZE)}
+                  onChange={setStorePage}
+                />
               </div>
             </div>
           </div>
@@ -925,6 +944,13 @@ export function AdminApp() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E4E7E2]">
+                  {users.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-6 px-4 text-center text-[#78827D]">
+                        لا يوجد مستخدمون لعرضهم.
+                      </td>
+                    </tr>
+                  )}
                   {users.map((u) => (
                     <tr key={u.id}>
                       <td className="py-3 px-4 font-bold">{u.name}</td>
@@ -1020,6 +1046,11 @@ export function AdminApp() {
           <div className="space-y-4">
             <h1 className="text-xl font-extrabold text-[#252A28]">مراجعة المنتجات والبلاغات</h1>
             <div className="space-y-3">
+              {reports.length === 0 && (
+                <p className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+                  لا توجد بلاغات حالياً.
+                </p>
+              )}
               {reports.map((rep) => (
                 <div
                   key={rep.id}
@@ -1205,7 +1236,7 @@ export function AdminApp() {
                     <div>
                       <div className="font-bold text-[#252A28]">{cat.name}</div>
                       <div className="text-[11px] text-[#78827D] tabular-nums">
-                        الترتيب: {cat.sortOrder} · {cat.productCount} منتج
+                        الترتيب: {cat.sortOrder} · {countProductsInCategory(products, cat.id)} منتج
                       </div>
                     </div>
                   )}
@@ -1323,7 +1354,7 @@ export function AdminApp() {
                     )}
                     <p className="text-xs text-[#78827D]">{pl.subtitle}</p>
                     <div className="text-xs font-semibold text-[#252A28] pt-2 border-t border-[#E4E7E2]">
-                      الحد الأقصى للمنتجات: {pl.maxProducts === 999 ? 'غير محدود' : pl.maxProducts}
+                      الحد الأقصى للمنتجات: {formatMaxProducts(pl.maxProducts)}
                     </div>
                     <div className="text-xs font-semibold text-[#252A28] tabular-nums">
                       ساعات الإبراز الشهرية: {pl.featuredHoursMonthly ?? 0}
@@ -1803,7 +1834,9 @@ export function AdminApp() {
                     />
                   </div>
                   <p className="text-[11px] text-[#78827D] leading-relaxed">
-                    مخطط الجداول وسياسات RLS جاهزة للتفعيل فور إضافة عنوان المشروع ومفتاح الوصول العام.
+                    {integrationsStatus.supabaseConfigured
+                      ? 'قاعدة البيانات متصلة، وتُحفظ التغييرات فيها مباشرة مع سياسات الوصول (RLS).'
+                      : 'مخطط الجداول وسياسات RLS جاهزة للتفعيل فور إضافة عنوان المشروع ومفتاح الوصول العام.'}
                   </p>
                 </div>
 
@@ -1969,11 +2002,12 @@ export function AdminApp() {
               </Button>
             </div>
 
+            {!integrationsStatus.supabaseConfigured && (
             <div className="bg-white border border-[#B54747]/30 rounded-2xl p-5 flex items-center justify-between gap-4 flex-wrap">
               <div className="space-y-1">
                 <h2 className="text-sm font-bold text-[#B54747]">استعادة بيانات العرض الافتراضية</h2>
                 <p className="text-xs text-[#78827D]">
-                  يتم حفظ جميع التغييرات محلياً في المتصفح لحين ربط قاعدة البيانات. يمكنك إعادة ضبط البيانات في أي وقت.
+                  وضع تجريبي: تُحفظ التغييرات محلياً في المتصفح لأن قاعدة البيانات غير متصلة. يمكنك إعادة ضبط البيانات في أي وقت.
                 </p>
               </div>
               <Button variant="danger" size="sm" onClick={() => setResetConfirmOpen(true)}>
@@ -1981,6 +2015,7 @@ export function AdminApp() {
                 استعادة البيانات الافتراضية
               </Button>
             </div>
+            )}
 
             <ModalDialog
               open={resetConfirmOpen}
@@ -2017,6 +2052,9 @@ export function AdminApp() {
           <div className="space-y-4">
             <h1 className="text-xl font-extrabold text-[#252A28]">سجل العمليات الإدارية (Audit Log)</h1>
             <div className="bg-white border border-[#E4E7E2] rounded-2xl divide-y divide-[#E4E7E2]">
+              {auditLogs.length === 0 && (
+                <p className="p-6 text-center text-xs text-[#78827D]">لا توجد عمليات مسجلة بعد.</p>
+              )}
               {auditLogs.map((log) => (
                 <div key={log.id} className="p-4 flex items-start justify-between gap-4 text-xs">
                   <div className="space-y-1">

@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addPlanMonths, yearlyPrice, yearlySaving } from './marketplace';
+import {
+  addPlanMonths,
+  countProductsInCategory,
+  formatMaxProducts,
+  formatRating,
+  paginate,
+  totalPages,
+  yearlyPrice,
+  yearlySaving,
+} from './marketplace';
 import {
   addToStoreCart,
   appendOrderTimeline,
@@ -377,4 +386,34 @@ test('addPlanMonths clamps to month end and handles yearly', () => {
   assert.equal(addPlanMonths('2024-02-29', 12), '2025-02-28');
   assert.equal(addPlanMonths('2026-11-29', 12), '2027-11-29');
   assert.equal(addPlanMonths('2026-12-15', 1), '2027-01-15');
+});
+
+test('formatMaxProducts shows unlimited for the Ultra limit', () => {
+  assert.equal(formatMaxProducts(1000000), 'غير محدود');
+  assert.equal(formatMaxProducts(999), 'غير محدود');
+  assert.equal(formatMaxProducts(75), '75');
+});
+
+test('formatRating shows "جديد" until a review exists', () => {
+  assert.equal(formatRating(5, 0), 'جديد');
+  assert.equal(formatRating(4.25, 3), '4.3');
+});
+
+test('countProductsInCategory ignores archived products and other categories', () => {
+  const products = [
+    { categoryId: 'a', archived: false },
+    { categoryId: 'a', archived: true },
+    { categoryId: 'b', archived: false },
+  ];
+  assert.equal(countProductsInCategory(products, 'a'), 1);
+  assert.equal(countProductsInCategory(products, 'c'), 0);
+});
+
+test('totalPages and paginate follow the real item count', () => {
+  assert.equal(totalPages(0, 10), 1);
+  assert.equal(totalPages(2, 10), 1);
+  assert.equal(totalPages(21, 10), 3);
+  const items = Array.from({ length: 12 }, (_, i) => i);
+  assert.deepEqual(paginate(items, 2, 10), [10, 11]);
+  assert.deepEqual(paginate(items, 9, 10), [10, 11]);
 });

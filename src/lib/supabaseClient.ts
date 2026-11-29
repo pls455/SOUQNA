@@ -131,3 +131,47 @@ export async function inviteTeamMember(params: {
   if (!data?.ok) return { ok: false, error: data?.error || 'تعذر إرسال الدعوة.' };
   return { ok: true };
 }
+
+/**
+ * Invites a staff member through the server (Pages Function). The server
+ * checks the caller owns the store and has a Business/Ultra plan, sends the
+ * Supabase invite email and stores the staff_members row.
+ */
+export async function inviteStoreStaff(params: {
+  storeId: string;
+  name: string;
+  email: string;
+  role: string;
+  permissions: { manageProducts: boolean; manageOrders: boolean; viewAnalytics: boolean };
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = await getSupabaseAccessToken();
+  if (!token) return { ok: false, error: 'يجب تسجيل الدخول أولاً.' };
+  try {
+    const res = await fetch('/api/team/invite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(params),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) return { ok: false, error: data.error || 'تعذر إرسال دعوة الموظف.' };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'تعذر الاتصال بالخادم.' };
+  }
+}
+
+/** Invited staff land signed in with no password; this lets them set one. */
+export async function setOwnPassword(password: string): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase غير مربوط.' };
+  const { error } = await client.auth.updateUser({ password, data: { needs_password: false } });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+/** True when this user has an active staff_members row (RLS: only their own is visible). */
+export async function hasActiveStaffRow(userId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  const { data } = await client.from('staff_members').select('id').eq('user_id', userId).eq('active', true).limit(1);
+  return Boolean(data && data.length > 0);
+}

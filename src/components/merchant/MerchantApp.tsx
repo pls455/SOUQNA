@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  Gift,
+  Share2,
   CreditCard,
   Download,
   Eye,
@@ -1641,19 +1643,58 @@ export function MerchantApp() {
 
         {/* Founding-store invite code (first 10 registered stores) */}
         {storeInviteCode && (
-          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
-            <h2 className="text-sm font-extrabold text-[#252A28]">كود الدعوة الخاص بمتجرك</h2>
-            <p className="text-xs text-[#78827D]">
-              لأن متجرك من أوائل 10 متاجر مسجلة، لديك كود واحد يمنح تاجراً جديداً خصم 15% على
-              Business و10% على Pro لأول شهرين. يُستخدم مرة واحدة فقط.
+          <div className="relative overflow-hidden rounded-2xl p-4 space-y-3 text-white bg-gradient-to-br from-[#153D35] via-[#1B4A40] to-[#0F2D27] border border-[#D5A64A]/60 shadow-[0_8px_24px_rgba(21,61,53,0.25)]">
+            <div className="absolute -top-8 -left-8 w-28 h-28 rounded-full bg-[#D5A64A]/20 blur-2xl pointer-events-none" aria-hidden="true" />
+            <div className="relative flex items-start gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#D5A64A] text-[#252A28] flex items-center justify-center shrink-0">
+                <Gift className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <span className="inline-block text-[10px] font-extrabold bg-[#D5A64A] text-[#252A28] px-2 py-0.5 rounded-full">
+                  هدية من متجر مؤسس
+                </span>
+                <h2 className="text-base font-extrabold leading-snug">كود الدعوة الخاص بمتجرك</h2>
+              </div>
+            </div>
+            <p className="relative text-xs text-white/90 leading-relaxed">
+              لأن متجرك من أوائل 10 متاجر مسجلة، لديك كود واحد تمنحه لتاجر جديد:{' '}
+              <bdi dir="ltr" className="font-extrabold text-[#D5A64A]">15%</bdi> خصم على باقة{' '}
+              <bdi dir="ltr" className="font-bold">Business</bdi>، و{' '}
+              <bdi dir="ltr" className="font-extrabold text-[#D5A64A]">10%</bdi> خصم على باقة{' '}
+              <bdi dir="ltr" className="font-bold">Pro</bdi>، لأول شهرين. يُستخدم مرة واحدة فقط.
             </p>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 text-center font-mono font-bold text-[#153D35] bg-[#F5F7F4] rounded-xl py-2" dir="ltr">
+            <div className="relative rounded-xl bg-white/10 border border-dashed border-[#D5A64A] p-3 text-center">
+              <code className="block font-mono text-xl font-extrabold tracking-wider text-[#D5A64A] select-all" dir="ltr">
                 {storeInviteCode}
               </code>
-              <Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(storeInviteCode)}>
+            </div>
+            <div className="relative grid grid-cols-2 gap-2">
+              <Button
+                size="sm"
+                variant="gold"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard?.writeText(storeInviteCode);
+                    showToast('تم نسخ كود الدعوة', 'success');
+                  } catch {
+                    showToast('تعذر النسخ، انسخ الكود يدوياً', 'danger');
+                  }
+                }}
+              >
                 <Copy className="w-4 h-4" />
+                نسخ الكود
               </Button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  `جرّب منصة سوقنا لمتاجر غزة. استخدم كود الدعوة ${storeInviteCode} عند الاشتراك لتحصل على خصم لأول شهرين: ${window.location.origin}`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/40 text-xs font-bold text-white py-2 hover:bg-white/10"
+              >
+                <Share2 className="w-4 h-4" />
+                مشاركة واتساب
+              </a>
             </div>
           </div>
         )}

@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { addPlanMonths, yearlyPrice, yearlySaving } from './marketplace';
 import {
   addToStoreCart,
   appendOrderTimeline,
   appendProductReview,
   nowStamp,
+  addPlanMonth,
+  localDateString,
   buildWhatsAppOrderMessage,
   calculateStoreCartTotals,
   canAddProductForPlan,
@@ -347,4 +350,31 @@ test('appendOrderTimeline defaults to a real timestamp', () => {
   const updated = appendOrderTimeline(baseOrder, 'accepted', 'التاجر');
   assert.notEqual(updated.timeline[0].timestamp, 'الآن');
   assert.ok(updated.timeline[0].timestamp.length > 5);
+});
+
+test('addPlanMonth is one calendar month, clamped to month end', () => {
+  assert.equal(addPlanMonth('2026-11-29'), '2026-12-29');
+  assert.equal(addPlanMonth('2027-01-31'), '2027-02-28');
+  assert.equal(addPlanMonth('2028-01-31'), '2028-02-29');
+  assert.equal(addPlanMonth('2026-12-15'), '2027-01-15');
+});
+
+test('localDateString uses Palestine time, not UTC', () => {
+  // 22:30 UTC on Nov 29 is already Nov 30 in Palestine (UTC+2)
+  assert.equal(localDateString(new Date('2026-11-29T22:30:00Z')), '2026-11-30');
+});
+
+test('yearly price applies the discount to 12 months', () => {
+  assert.equal(yearlyPrice(15, 17), 149.4);
+  assert.equal(yearlyPrice(25, 17), 249);
+  assert.equal(yearlyPrice(100, 17), 996);
+  assert.equal(yearlySaving(15, 17), 30.6);
+  assert.equal(yearlyPrice(10, 200), 12);
+});
+
+test('addPlanMonths clamps to month end and handles yearly', () => {
+  assert.equal(addPlanMonths('2027-01-31', 1), '2027-02-28');
+  assert.equal(addPlanMonths('2024-02-29', 12), '2025-02-28');
+  assert.equal(addPlanMonths('2026-11-29', 12), '2027-11-29');
+  assert.equal(addPlanMonths('2026-12-15', 1), '2027-01-15');
 });

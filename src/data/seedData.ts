@@ -106,4 +106,6 @@ export const INITIAL_PLATFORM_SETTINGS: PlatformSettings = {
   heroPrimaryLabel: 'تصفح كافة المنتجات',
   heroSecondaryLabel: 'البحث حسب المنطقة',
   heroImageUrl: '',
+  subscriptionGraceDays: 3,
+  yearlyDiscountPercent: 17,
 };

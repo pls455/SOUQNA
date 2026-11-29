@@ -10,6 +10,7 @@ import type {
   StoreApplication,
   SubscriptionPlan,
 } from '../types/marketplace';
+import { addPlanMonth, localDateString } from '../utils/marketplace';
 
 export interface SupabaseBootstrapPayload {
   categories: Category[];
@@ -80,6 +81,8 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       plan: row.plan,
       planStartDate: String(row.plan_start_date || ''),
       planEndDate: String(row.plan_end_date || ''),
+      billingPeriod: row.billing_period === 'yearly' ? 'yearly' : 'monthly',
+      nextPlan: row.next_plan ? (row.next_plan as Store['plan']) : undefined,
       deliveryFees: (row.delivery_fees as Store['deliveryFees']) || {},
       policies: String(row.policies || ''),
       orderNotificationsEnabled: Boolean(row.order_notifications_enabled),
@@ -101,6 +104,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       stock: Number(row.stock || 0),
       available: Boolean(row.available),
       archived: Boolean(row.archived),
+      pausedByPlan: Boolean(row.paused_by_plan),
       views: Number(row.views || 0),
       rating: Number(row.rating || 5),
       reviewCount: Number(row.review_count || 0),
@@ -159,6 +163,8 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
           heroSecondaryLabel:
             String(settingsRes.data.hero_secondary_label || '').trim() || 'البحث حسب المنطقة',
           heroImageUrl: String(settingsRes.data.hero_image_url || ''),
+          subscriptionGraceDays: Number(settingsRes.data.subscription_grace_days ?? 3),
+          yearlyDiscountPercent: Number(settingsRes.data.yearly_discount_percent ?? 17),
         }
       : null;
 
@@ -194,6 +200,8 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       activated: Boolean(row.activated_at),
       planId: row.plan_id || undefined,
       inviteCodeId: row.invite_code_id ? String(row.invite_code_id) : undefined,
+      paymentKind: row.payment_kind === 'upgrade' || row.payment_kind === 'renewal' ? row.payment_kind : 'new',
+      billingPeriod: row.billing_period === 'yearly' ? 'yearly' : 'monthly',
       date: String(row.created_at || '').slice(0, 10),
     }));
 
@@ -297,6 +305,8 @@ export async function persistPlatformSettingsToSupabase(
       hero_primary_label: settings.heroPrimaryLabel,
       hero_secondary_label: settings.heroSecondaryLabel,
       hero_image_url: settings.heroImageUrl || null,
+      subscription_grace_days: Math.min(60, Math.max(0, Math.round(settings.subscriptionGraceDays))),
+      yearly_discount_percent: Math.min(90, Math.max(0, Math.round(settings.yearlyDiscountPercent))),
     })
     .eq('id', 1);
   return !error;
@@ -387,9 +397,8 @@ export async function insertStoreFromApplicationToSupabase(
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return null;
   const id = crypto.randomUUID();
-  const start = new Date();
-  const end = new Date();
-  end.setMonth(end.getMonth() + 1);
+  const start = localDateString();
+  const end = addPlanMonth(start);
   const { error } = await client.from('stores').insert({
     id,
     owner_id: app.applicantId || null,
@@ -409,8 +418,8 @@ export async function insertStoreFromApplicationToSupabase(
     rating: 0,
     review_count: 0,
     plan: 'free',
-    plan_start_date: start.toISOString().slice(0, 10),
-    plan_end_date: end.toISOString().slice(0, 10),
+    plan_start_date: start,
+    plan_end_date: end,
     delivery_fees: { [app.region]: 10 },
     policies: 'الدفع بالتنسيق المباشر مع المتجر عند الاستلام.',
     views: 0,

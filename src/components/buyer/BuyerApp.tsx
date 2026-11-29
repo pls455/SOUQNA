@@ -657,7 +657,7 @@ export function BuyerApp() {
                       isSelected ? 'text-white/80' : 'text-[#78827D]'
                     }`}
                   >
-                    {products.filter((p) => p.categoryId === cat.id && !p.archived).length} منتجات
+                    {products.filter((p) => p.categoryId === cat.id && !p.archived && !p.pausedByPlan).length} منتجات
                   </div>
                 </button>
               );
@@ -773,7 +773,7 @@ export function BuyerApp() {
     const q = normalizeArabic(searchQuery.trim());
     const suggestions = q
       ? products
-          .filter((p) => !p.archived && normalizeArabic(p.name).includes(q))
+          .filter((p) => !p.archived && !p.pausedByPlan && normalizeArabic(p.name).includes(q))
           .slice(0, 4)
       : [];
 
@@ -1029,7 +1029,7 @@ export function BuyerApp() {
     const chosenSize = selectedSize || product.sizes[0] || '';
     const chosenColor = selectedColor || product.colors[0] || '';
     const similar = products.filter(
-      (p) => p.id !== product.id && p.categoryId === product.categoryId && !p.archived
+      (p) => p.id !== product.id && p.categoryId === product.categoryId && !p.archived && !p.pausedByPlan
     );
     // Reviews are limited to buyers with a completed order containing this product.
     const reviewEligibleOrder = orders.find(
@@ -1433,11 +1433,11 @@ export function BuyerApp() {
     const storeProducts = products.filter(
       (p) =>
         p.storeId === store.id &&
-        !p.archived &&
+        !p.archived && !p.pausedByPlan &&
         (storeCatFilter === 'all' || p.categoryId === storeCatFilter)
     );
     const storeCategories = categories.filter((c) =>
-      products.some((p) => p.storeId === store.id && p.categoryId === c.id && !p.archived)
+      products.some((p) => p.storeId === store.id && p.categoryId === c.id && !p.archived && !p.pausedByPlan)
     );
 
     return (

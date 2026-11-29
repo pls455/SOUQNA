@@ -1,0 +1,25 @@
+name: Nightly DB backup
+
+on:
+  schedule:
+    - cron: '22 1 * * *' # ~03:22 Asia/Hebron nightly
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Postgres client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Dump database
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          pg_dump "host=aws-1-eu-west-1.pooler.supabase.com port=5432 dbname=postgres user=postgres.qtendinlasnlqbxnfknc sslmode=require" \
+            --format=custom --file=souqna-backup.dump
+      - name: Upload artifact (30-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: souqna-db-backup-${{ github.run_id }}
+          path: souqna-backup.dump
+          retention-days: 30

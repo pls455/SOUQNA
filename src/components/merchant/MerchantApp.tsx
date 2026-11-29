@@ -127,7 +127,7 @@ export function MerchantApp() {
 
   // Auth / Onboarding states
   const [authTab, setAuthTab] = useState<'login' | 'register' | 'forgot'>('register');
-  const [loginEmail, setLoginEmail] = useState('sales@oliveharvest.ps');
+  const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginLoading, setLoginLoading] = useState(false);

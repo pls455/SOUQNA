@@ -1297,7 +1297,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (!next) return;
     const merged = { ...next, ...patch };
     setPlans((prev) => prev.map((pl) => (pl.id === planId ? merged : pl)));
-    await persistPlanToSupabase(merged);
+    const persisted = await persistPlanToSupabase(merged);
+    if (isSupabaseConfigured && !persisted) {
+      showToast('حُفظ محلياً فقط — تعذر حفظ الباقة في قاعدة البيانات', 'danger');
+      return;
+    }
     pushAudit('تحديث باقة اشتراك', planId, 'تم تعديل تفاصيل الباقة وحدودها', 'info');
     showToast('تم تحديث تفاصيل الباقة', 'success');
   };

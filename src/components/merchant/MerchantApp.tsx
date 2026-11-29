@@ -28,9 +28,7 @@ import { useMarketplace } from '../../store/MarketplaceContext';
 import type { GazaRegion, OrderStatus, PlanTier, Product } from '../../types/marketplace';
 import { buildStoreAnalyticsSeries } from '../../utils/analytics';
 import {
-  canAddProductForPlan,
   getNextOrderStatuses,
-  getPlanRemainingProducts,
   ORDER_STATUS_META,
   PLAN_LIMITS,
   validateStoreUsername,
@@ -101,6 +99,18 @@ export function MerchantApp() {
     () => orders.filter((o) => o.storeId === currentStore?.id),
     [orders, currentStore?.id]
   );
+
+  // Plan limits: admin-editable values (max products, featured hours) come from
+  // the plans table; PLAN_LIMITS is only a fallback for fields not in the DB.
+  const planLimits = useMemo(() => {
+    const base = PLAN_LIMITS[currentStore?.plan ?? 'free'];
+    const dbPlan = plans.find((p) => p.id === currentStore?.plan);
+    return {
+      ...base,
+      maxProducts: dbPlan?.maxProducts ?? base.maxProducts,
+      featuredHoursMonthly: dbPlan?.featuredHoursMonthly ?? base.featuredHoursMonthly,
+    };
+  }, [plans, currentStore?.plan]);
 
   // Auth / Onboarding states
   const [authTab, setAuthTab] = useState<'login' | 'register' | 'forgot'>('register');
@@ -900,8 +910,8 @@ export function MerchantApp() {
   // 4. PRODUCTS MANAGEMENT
   const renderProducts = () => {
     if (!currentStore) return null;
-    const canAdd = canAddProductForPlan(currentStore.plan, storeProducts.length);
-    const remaining = getPlanRemainingProducts(currentStore.plan, storeProducts.length);
+    const canAdd = storeProducts.length < planLimits.maxProducts;
+    const remaining = Math.max(0, planLimits.maxProducts - storeProducts.length);
     const filtered = storeProducts.filter((p) => {
       if (prodFilter === 'active' && p.archived) return false;
       if (prodFilter === 'archived' && !p.archived) return false;
@@ -1316,7 +1326,7 @@ export function MerchantApp() {
             من {currentStore.planStartDate} إلى {currentStore.planEndDate}
           </div>
           <div className="text-xs text-white/80 tabular-nums">
-            الحد المسموح: {PLAN_LIMITS[currentStore.plan].maxProducts >= 1000000 ? 'غير محدود' : `${PLAN_LIMITS[currentStore.plan].maxProducts} منتجاً`}
+            الحد المسموح: {planLimits.maxProducts >= 1000000 ? 'غير محدود' : `${planLimits.maxProducts} منتجاً`}
           </div>
         </div>
 
@@ -1562,7 +1572,7 @@ export function MerchantApp() {
   // 8. STAFF MANAGEMENT (BUSINESS PLAN)
   const renderStaff = () => {
     if (!currentStore) return null;
-    const allowsStaff = PLAN_LIMITS[currentStore.plan].allowsStaff;
+    const allowsStaff = planLimits.allowsStaff;
     const storeStaff = staff.filter((s) => s.storeId === currentStore.id);
 
     if (!allowsStaff) {
@@ -2024,7 +2034,7 @@ export function MerchantApp() {
           />
           <div className="space-y-2">
             <div className="text-xs font-bold text-[#252A28]">
-              صور المنتج ({prodForm.images.length}/{PLAN_LIMITS[currentStore.plan].maxImagesPerProduct} حسب باقتك)
+              صور المنتج ({prodForm.images.length}/{planLimits.maxImagesPerProduct} حسب باقتك)
             </div>
             {prodForm.images.length > 0 && (
               <div className="flex flex-wrap gap-2">
@@ -2050,7 +2060,7 @@ export function MerchantApp() {
                 ))}
               </div>
             )}
-            {prodForm.images.length < PLAN_LIMITS[currentStore.plan].maxImagesPerProduct ? (
+            {prodForm.images.length < planLimits.maxImagesPerProduct ? (
               <>
                 <div className="flex items-center gap-2">
                   <div className="flex-1">
@@ -2089,7 +2099,7 @@ export function MerchantApp() {
                     onChange={(e) =>
                       void handleImageFileSelect(e.target.files?.[0], 'products', (url) => {
                         setProdForm((prev) =>
-                          prev.images.length < PLAN_LIMITS[currentStore.plan].maxImagesPerProduct
+                          prev.images.length < planLimits.maxImagesPerProduct
                             ? { ...prev, images: [...prev.images, url] }
                             : prev
                         );

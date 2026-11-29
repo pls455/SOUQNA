@@ -1267,6 +1267,9 @@ export function AdminApp() {
                     <div className="text-xs font-semibold text-[#252A28] pt-2 border-t border-[#E4E7E2]">
                       الحد الأقصى للمنتجات: {pl.maxProducts === 999 ? 'غير محدود' : pl.maxProducts}
                     </div>
+                    <div className="text-xs font-semibold text-[#252A28] tabular-nums">
+                      ساعات الإبراز الشهرية: {pl.featuredHoursMonthly ?? 0}
+                    </div>
                     <div className="text-xs text-[#78827D] tabular-nums">
                       المتاجر المشتركة حالياً: {stores.filter((s) => s.plan === pl.id).length}
                     </div>

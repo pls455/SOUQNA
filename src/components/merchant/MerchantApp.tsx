@@ -443,11 +443,23 @@ export function MerchantApp() {
         setAppError('كلمتا المرور غير متطابقتين.');
         return;
       }
+      // Guard: a live session under a DIFFERENT email must not silently own
+      // this application (audit fix, Dec 2026: an application submitted while
+      // signed in as the platform owner became impossible to log into).
+      if (
+        authProfile?.email &&
+        authProfile.email.trim().toLowerCase() !== appEmail.trim().toLowerCase()
+      ) {
+        setAppError(
+          `أنت مسجل دخول بالبريد ${authProfile.email}. سجّل خروج أولاً، أو استخدم نفس البريد في الطلب حتى يرتبط المتجر بالحساب الصحيح.`
+        );
+        return;
+      }
       setAppError(null);
       setAppRegisterLoading(true);
-      // Reuse the live session when the visitor is already signed in;
-      // otherwise create the merchant account first so the password works
-      // immediately, then attach the application to that account.
+      // Reuse the live session when the visitor is already signed in with the
+      // same email; otherwise create the merchant account first so the
+      // password works immediately, then attach the application to it.
       let applicantUserId: string | null = authProfile?.id ?? null;
       if (!applicantUserId) {
         const signUp = await signUpSupabaseEmail({
@@ -793,6 +805,12 @@ export function MerchantApp() {
             تقديم طلب جديد
           </Button>
         </div>
+
+        {authProfile?.email && (
+          <div className="bg-[#E6EFEA] border border-[#2F7D58]/20 rounded-xl p-3 text-xs font-semibold text-[#153D35]">
+            الطلب مرتبط بحساب: <span dir="ltr">{authProfile.email}</span> — سجّل دخول التاجر بنفس هذا البريد.
+          </div>
+        )}
 
         {/* Switch between existing application states */}
         <div className="flex gap-1.5 overflow-x-auto pb-1">

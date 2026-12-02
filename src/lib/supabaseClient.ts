@@ -71,6 +71,57 @@ export async function getSupabaseProfile(userId?: string): Promise<SupabaseProfi
   return data as SupabaseProfile;
 }
 
+export type GuestOrderTracking = {
+  orderNumber: string;
+  storeName: string;
+  status: string;
+  total: number;
+  createdAt: string;
+  timeline: { status?: string; label?: string; timestamp?: string; note?: string }[];
+};
+
+/**
+ * Guest order tracking: returns a limited status view when the caller knows
+ * both the order number and the phone on the order (audit fix Dec 2026:
+ * guests previously lost tracking once local state was gone).
+ */
+export async function trackGuestOrder(
+  orderNumber: string,
+  phone: string
+): Promise<{ order?: GuestOrderTracking; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { error: 'Supabase غير مربوط بعد عبر متغيرات البيئة.' };
+  const { data, error } = await client.rpc('track_guest_order', {
+    p_order_number: orderNumber,
+    p_phone: phone,
+  });
+  if (error || !data) return { error: 'تعذر البحث عن الطلب. جرّب لاحقاً.' };
+  const result = data as {
+    ok?: boolean;
+    reason?: string;
+    order_number?: string;
+    store_name?: string;
+    status?: string;
+    total?: number;
+    created_at?: string;
+    timeline?: GuestOrderTracking['timeline'];
+  };
+  if (!result.ok) {
+    if (result.reason === 'rate_limited') return { error: 'محاولات كثيرة. انتظر ساعة ثم أعد المحاولة.' };
+    return { error: 'لم نعثر على طلب بهذا الرقم مع هذا الهاتف. تحقق منهما.' };
+  }
+  return {
+    order: {
+      orderNumber: result.order_number || orderNumber,
+      storeName: result.store_name || 'متجر',
+      status: result.status || 'new',
+      total: Number(result.total || 0),
+      createdAt: result.created_at || '',
+      timeline: Array.isArray(result.timeline) ? result.timeline : [],
+    },
+  };
+}
+
 export async function signInSupabaseEmail(email: string, password: string): Promise<{
   user: User | null;
   error?: string;

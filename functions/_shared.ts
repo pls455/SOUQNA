@@ -95,17 +95,20 @@ export const paymentMemory = new Map<string, { id: string; status: string; activ
 export async function supabaseRest(
   ctx: PagesContext,
   path: string,
-  init: { method?: string; body?: unknown; prefer?: string } = {}
+  init: { method?: string; body?: unknown; prefer?: string; serviceRole?: boolean } = {}
 ): Promise<{ ok: boolean; status: number; data: unknown } | null> {
   const supabaseUrl = ctx.env.SUPABASE_URL?.trim().replace(/\/+$/, '');
   const anonKey = ctx.env.SUPABASE_ANON_KEY?.trim();
   if (!supabaseUrl || !anonKey) return null;
-  const authHeader = ctx.request.headers.get('Authorization') || '';
+  // serviceRole: server-to-server write that must bypass RLS (e.g. error
+  // logging, whose table no longer accepts anonymous inserts).
+  const serviceKey = init.serviceRole ? ctx.env.SUPABASE_SERVICE_ROLE_KEY?.trim() : undefined;
+  const authHeader = serviceKey ? `Bearer ${serviceKey}` : ctx.request.headers.get('Authorization') || '';
   try {
     const response = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
       method: init.method || 'GET',
       headers: {
-        apikey: anonKey,
+        apikey: serviceKey || anonKey,
         Authorization: authHeader || `Bearer ${anonKey}`,
         'Content-Type': 'application/json',
         ...(init.prefer ? { Prefer: init.prefer } : {}),

@@ -17,8 +17,12 @@ export const onRequestPost = async (ctx: PagesContext) => {
   }
   const message = (body.message || '').slice(0, 500);
   if (!message) return json({ ok: false, error: 'missing_message' }, 400);
+  // Anonymous inserts on error_logs are revoked (audit fix Dec 2026): write
+  // with the service role when configured; otherwise the caller's token
+  // applies (RLS then requires an authenticated user).
   const res = await supabaseRest(ctx, 'error_logs', {
     method: 'POST',
+    serviceRole: true,
     body: {
       message,
       stack: (body.stack || '').slice(0, 4000) || null,

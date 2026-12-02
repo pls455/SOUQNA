@@ -29,9 +29,14 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { GAZA_REGIONS } from '../../data/seedData';
-import { signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
+import {
+  signInSupabaseEmail,
+  signUpSupabaseEmail,
+  trackGuestOrder,
+  type GuestOrderTracking,
+} from '../../lib/supabaseClient';
 import { useMarketplace } from '../../store/MarketplaceContext';
-import type { GazaRegion } from '../../types/marketplace';
+import type { GazaRegion, OrderStatus } from '../../types/marketplace';
 import {
   buildWhatsAppOrderMessage,
   buildWhatsAppProductMessage,
@@ -246,6 +251,10 @@ export function BuyerApp() {
 
   // Order tracking lookup
   const [trackingLookup, setTrackingLookup] = useState('');
+  const [trackingPhone, setTrackingPhone] = useState('');
+  const [trackingGuest, setTrackingGuest] = useState<GuestOrderTracking | null>(null);
+  const [trackingGuestBusy, setTrackingGuestBusy] = useState(false);
+  const [trackingGuestError, setTrackingGuestError] = useState<string | null>(null);
   const [storeRatingValue, setStoreRatingValue] = useState(5);
   const [storeRatingComment, setStoreRatingComment] = useState('');
   const [storeRatingBusy, setStoreRatingBusy] = useState(false);
@@ -1976,14 +1985,30 @@ export function BuyerApp() {
 
   // SCREEN 8: ORDER SUCCESS & GUEST TRACKING
   const renderOrderTracking = () => {
+    const lookup = trackingLookup.trim();
+    // With a lookup entered, only a real match counts - silently falling back
+    // to the newest order misleads the guest (audit fix Dec 2026).
     const order =
       orders.find(
         (o) =>
           o.id === activeOrderId ||
-          (trackingLookup.trim() &&
-            (o.orderNumber.toLowerCase().includes(trackingLookup.trim().toLowerCase()) ||
-              o.customerPhone.includes(trackingLookup.trim())))
-      ) || orders[0];
+          (lookup &&
+            (o.orderNumber.toLowerCase().includes(lookup.toLowerCase()) ||
+              o.customerPhone.includes(lookup)))
+      ) || (!lookup && !trackingGuest ? orders[0] : undefined);
+
+    const handleTrackGuest = async () => {
+      if (!lookup || !trackingPhone.trim() || trackingGuestBusy) return;
+      setTrackingGuestBusy(true);
+      setTrackingGuestError(null);
+      const result = await trackGuestOrder(lookup, trackingPhone.trim());
+      setTrackingGuestBusy(false);
+      if (result.error || !result.order) {
+        setTrackingGuestError(result.error || 'تعذر البحث عن الطلب.');
+        return;
+      }
+      setTrackingGuest(result.order);
+    };
 
     const store = order ? storeMap.get(order.storeId) : undefined;
     const statusMeta = order ? ORDER_STATUS_META[order.status] : ORDER_STATUS_META.new;
@@ -2003,10 +2028,84 @@ export function BuyerApp() {
         <div className="flex gap-2">
           <SearchInputBar
             value={trackingLookup}
-            onChange={setTrackingLookup}
+            onChange={(value) => {
+              setTrackingLookup(value);
+              setTrackingGuest(null);
+              setTrackingGuestError(null);
+            }}
             placeholder="أدخل رقم الطلب مثل #SG-1047 أو الهاتف..."
           />
         </div>
+
+        {!order && lookup && !trackingGuest && (
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
+            <p className="text-xs font-semibold text-[#252A28]">
+              الطلب غير موجود على هذا الجهاز. أدخل رقم الهاتف المستخدم في الطلب لعرض حالته:
+            </p>
+            <TextInput
+              label="رقم الهاتف"
+              required
+              value={trackingPhone}
+              onChange={(event) => setTrackingPhone(event.target.value)}
+              placeholder="05XXXXXXXX"
+              dir="ltr"
+              inputMode="tel"
+            />
+            {trackingGuestError && (
+              <p className="text-xs font-semibold text-red-600">{trackingGuestError}</p>
+            )}
+            <Button
+              variant="primary"
+              disabled={trackingGuestBusy || !trackingPhone.trim()}
+              onClick={handleTrackGuest}
+            >
+              {trackingGuestBusy ? 'جاري البحث...' : 'عرض حالة الطلب'}
+            </Button>
+          </div>
+        )}
+
+        {trackingGuest && !order && (
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E4E7E2]">
+              <div>
+                <div className="text-xs text-[#78827D]">رقم الطلب</div>
+                <div className="text-base font-extrabold text-[#153D35] tabular-nums">
+                  {trackingGuest.orderNumber}
+                </div>
+              </div>
+              <StatusBadge
+                tone={(ORDER_STATUS_META[trackingGuest.status as OrderStatus] || ORDER_STATUS_META.new).tone}
+                label={(ORDER_STATUS_META[trackingGuest.status as OrderStatus] || ORDER_STATUS_META.new).label}
+              />
+            </div>
+            <div className="flex justify-between text-xs">
+              <span className="text-[#78827D]">المتجر</span>
+              <span className="font-bold text-[#252A28]">{trackingGuest.storeName}</span>
+            </div>
+            <div className="flex justify-between text-xs">
+              <span className="text-[#78827D]">الإجمالي</span>
+              <span className="font-extrabold text-[#153D35] tabular-nums">
+                {trackingGuest.total} ₪
+              </span>
+            </div>
+            {trackingGuest.timeline.length > 0 && (
+              <div className="pt-3 border-t border-[#E4E7E2] space-y-2">
+                {trackingGuest.timeline.map((entry, index) => (
+                  <div key={`${entry.timestamp || index}-${index}`} className="flex justify-between text-xs">
+                    <span className="font-semibold text-[#252A28]">
+                      {entry.label || ORDER_STATUS_META[entry.status as OrderStatus]?.label || entry.status || ''}
+                    </span>
+                    {entry.timestamp && (
+                      <span className="text-[#78827D] tabular-nums">
+                        {new Date(entry.timestamp).toLocaleString('ar-PS')}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {order && (
           <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-4">

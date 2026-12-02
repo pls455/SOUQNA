@@ -1,4 +1,4 @@
-import { envFlag, json, PagesContext, paymentMemory, supabaseRest } from '../../_shared';
+import { envFlag, json, PagesContext, paymentMemory, supabaseRest, verifySupabaseBearer } from '../../_shared';
 
 type PaymentRow = {
   id: string;
@@ -45,6 +45,10 @@ export const onRequestGet = async (ctx: PagesContext) => {
     return json({ ok: true, paymentId: row.id, status, activated: Boolean(row.activated_at) }, 200, { 'Cache-Control': 'no-store' });
   }
 
+  // The in-memory fallback has no RLS behind it: only serve it to a caller
+  // with a valid session (audit fix Dec 2026 - payment ids are guessable).
+  const auth = await verifySupabaseBearer(ctx);
+  if (!auth.ok) return json({ ok: false, error: 'عملية الدفع غير موجودة.' }, 404);
   const payment = paymentMemory.get(paymentId);
   if (!payment) return json({ ok: false, error: 'عملية الدفع غير موجودة.' }, 404);
   if (payment.externalPaymentId && envFlag(ctx.env.KARAM_PAY_ENABLED)) {

@@ -6,6 +6,8 @@ import {
   formatMaxProducts,
   formatRating,
   paginate,
+  PROBLEM_REPORT_STATUS_LABELS,
+  PROBLEM_TYPE_OPTIONS,
   totalPages,
   yearlyPrice,
   yearlySaving,
@@ -416,4 +418,13 @@ test('totalPages and paginate follow the real item count', () => {
   const items = Array.from({ length: 12 }, (_, i) => i);
   assert.deepEqual(paginate(items, 2, 10), [10, 11]);
   assert.deepEqual(paginate(items, 9, 10), [10, 11]);
+});
+
+test('problem report types are unique and include other', () => {
+  const ids = PROBLEM_TYPE_OPTIONS.map((t) => t.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.includes('other'));
+  assert.ok(ids.length >= 5);
+  assert.ok(PROBLEM_TYPE_OPTIONS.every((t) => t.label.trim().length > 0));
+  assert.deepEqual(Object.keys(PROBLEM_REPORT_STATUS_LABELS).sort(), ['answered', 'in_progress', 'new', 'resolved']);
 });

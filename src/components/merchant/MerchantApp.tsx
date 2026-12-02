@@ -9,6 +9,7 @@ import {
   Gift,
   Share2,
   CreditCard,
+  Flag,
   Download,
   Eye,
   FileText,
@@ -58,6 +59,7 @@ import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitiv
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
 import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
 import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
+import { ProblemReportForm } from '../reports/ProblemReportForm';
 import {
   createPlatformPayment,
   fetchPlanChangeQuote,
@@ -77,6 +79,7 @@ const MOBILE_MAIN_TABS = [
 const MOBILE_MORE_TABS = [
   { id: 'subscriptions', label: 'الباقات والاشتراك', icon: CreditCard },
   { id: 'staff', label: 'فريق العمل', icon: Users },
+  { id: 'support', label: 'الإبلاغ عن مشكلة', icon: Flag },
   { id: 'settings', label: 'إعدادات المتجر', icon: Settings },
 ] as const;
 
@@ -2286,6 +2289,17 @@ export function MerchantApp() {
         return renderStaff();
       case 'settings':
         return renderSettings();
+      case 'support':
+        return (
+          <div className="p-4 pb-24 max-w-lg mx-auto w-full">
+            <ProblemReportForm
+              source="merchant"
+              defaultEmail={authProfile?.email || ''}
+              storeId={currentStore?.id || null}
+              storeName={currentStore?.name}
+            />
+          </div>
+        );
       default:
         return renderDashboard();
     }
@@ -2308,6 +2322,7 @@ export function MerchantApp() {
           { id: 'analytics', label: 'الإحصائيات والرسوم البيانية' },
           { id: 'subscriptions', label: 'الباقات والاشتراك' },
           { id: 'staff', label: 'فريق العمل' },
+          { id: 'support', label: 'الإبلاغ عن مشكلة' },
           { id: 'settings', label: 'إعدادات المتجر' },
           ...(isStaffLogin ? [] : [{ id: 'auth', label: 'تسجيل متجر جديد' }]),
         ]

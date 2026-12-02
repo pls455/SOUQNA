@@ -22,6 +22,7 @@ import {
   updateStaffInSupabase,
   updateComplaintStatusInSupabase,
   updateProfileStatusInSupabase,
+  updateProblemReportInSupabase,
   updateReportStatusInSupabase,
   writeAuditLogToSupabase,
   insertCategoryToSupabase,
@@ -46,6 +47,7 @@ import type {
   CartItem,
   Category,
   ContentReport,
+  ProblemReport,
   Coupon,
   GazaRegion,
   MerchantScreenId,
@@ -151,6 +153,7 @@ interface MarketplaceContextValue {
   coupons: Coupon[];
   users: PlatformUser[];
   reports: ContentReport[];
+  problemReports: ProblemReport[];
   complaints: OrderComplaint[];
   auditLogs: AuditLogEntry[];
   platformSettings: PlatformSettings;
@@ -228,6 +231,8 @@ interface MarketplaceContextValue {
   toggleCouponActive: (couponId: string) => void;
   addCoupon: (code: string, discountPercent: number, scope: string) => void;
   resolveReport: (reportId: string, status: 'resolved' | 'dismissed') => void;
+  replyProblemReport: (reportId: string, replyText: string) => void;
+  resolveProblemReport: (reportId: string, status: ProblemReport['status'], adminNote?: string) => void;
   updateComplaintStatus: (complaintId: string, status: OrderComplaint['status']) => void;
   toggleUserStatus: (userId: string) => void;
   updatePlatformSettings: (patch: Partial<PlatformSettings>) => Promise<void>;
@@ -291,6 +296,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [coupons, setCoupons] = useState<Coupon[]>(initialSnap.coupons);
   const [users, setUsers] = useState<PlatformUser[]>(initialSnap.users);
   const [reports, setReports] = useState<ContentReport[]>(initialSnap.reports);
+  const [problemReports, setProblemReports] = useState<ProblemReport[]>([]);
   const [complaints, setComplaints] = useState<OrderComplaint[]>(initialSnap.complaints);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(initialSnap.auditLogs);
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(initialSnap.platformSettings);
@@ -360,6 +366,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       if (!active || !admin) return;
       setUsers(admin.users);
       setReports(admin.reports);
+      setProblemReports(admin.problemReports);
       setComplaints(admin.complaints);
       setAuditLogs(admin.auditLogs);
     });
@@ -482,6 +489,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     coupons,
     users,
     reports,
+    problemReports,
     complaints,
     auditLogs,
     platformSettings,
@@ -1308,6 +1316,34 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('تم تحديث حالة البلاغ', 'success');
   };
 
+  const replyProblemReport = (reportId: string, replyText: string) => {
+    setProblemReports((prev) =>
+      prev.map((r) => (r.id === reportId ? { ...r, status: 'answered', replyText } : r))
+    );
+    if (isSupabaseConfigured) {
+      void updateProblemReportInSupabase(reportId, { status: 'answered', replyText }).then((ok) => {
+        if (!ok) showToast('تعذر حفظ الرد في قاعدة البيانات', 'danger');
+        else showToast('تم حفظ الرد للسجل', 'success');
+      });
+    } else {
+      showToast('تم حفظ الرد للسجل', 'success');
+    }
+    pushAudit('تسجيل رد على بلاغ مشكلة', reportId, replyText.slice(0, 80), 'info');
+  };
+
+  const resolveProblemReport = (reportId: string, status: ProblemReport['status'], adminNote?: string) => {
+    setProblemReports((prev) =>
+      prev.map((r) => (r.id === reportId ? { ...r, status, adminNote: adminNote ?? r.adminNote } : r))
+    );
+    if (isSupabaseConfigured) {
+      void updateProblemReportInSupabase(reportId, { status, adminNote }).then((ok) => {
+        if (!ok) showToast('تعذر حفظ حالة البلاغ في قاعدة البيانات', 'danger');
+      });
+    }
+    pushAudit('معالجة بلاغ مشكلة', reportId, status, 'info');
+    showToast('تم تحديث حالة البلاغ', 'success');
+  };
+
   const updateComplaintStatus = (complaintId: string, status: OrderComplaint['status']) => {
     setComplaints((prev) =>
       prev.map((c) => (c.id === complaintId ? { ...c, status } : c))
@@ -1551,6 +1587,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         coupons,
         users,
         reports,
+        problemReports,
         complaints,
         auditLogs,
         platformSettings,
@@ -1596,6 +1633,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         toggleCouponActive,
         addCoupon,
         resolveReport,
+        replyProblemReport,
+        resolveProblemReport,
         updateComplaintStatus,
         toggleUserStatus,
         updatePlatformSettings,

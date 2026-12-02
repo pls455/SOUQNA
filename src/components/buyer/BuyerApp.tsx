@@ -6,6 +6,7 @@ import {
   Bell,
   Check,
   CheckCircle2,
+  ChevronLeft,
   Clock,
   Heart,
   Home,
@@ -2302,6 +2303,25 @@ export function BuyerApp() {
             )}
           </div>
         </div>
+
+        {/* Entry point for guest order tracking (order number + phone), so a
+            guest on a new device can reach the tracking screen at all. */}
+        <button
+          type="button"
+          onClick={() => setBuyerScreen('order-tracking')}
+          className="w-full bg-white border border-[#E4E7E2] rounded-2xl p-4 flex items-center justify-between gap-3 cursor-pointer text-right"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#E6EFEA] text-[#153D35] flex items-center justify-center">
+              <Package className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-sm font-extrabold text-[#252A28]">تتبع طلبك</div>
+              <div className="text-[11px] text-[#78827D]">برقم الطلب ورقم الهاتف، حتى بدون حساب.</div>
+            </div>
+          </div>
+          <ChevronLeft className="w-4 h-4 text-[#78827D]" />
+        </button>
 
         {!authProfile && (
           <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">

@@ -1,11 +1,41 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import {execSync} from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+// Version stamp: proves which commit is actually deployed (deploy-drift audit
+// fix Dec 2026). Shown via import.meta.env.VITE_APP_VERSION and console.
+function buildVersion(): string {
+  if (process.env.VITE_APP_VERSION) return process.env.VITE_APP_VERSION;
+  if (process.env.CF_PAGES_COMMIT_SHA) return process.env.CF_PAGES_COMMIT_SHA.slice(0, 8);
+  try {
+    return execSync('git rev-parse --short=8 HEAD').toString().trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
 export default defineConfig(() => {
   return {
+    define: {
+      'import.meta.env.VITE_APP_VERSION': JSON.stringify(buildVersion()),
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(moduleId: string): string | undefined {
+            if (!moduleId.includes('node_modules')) return undefined;
+            if (moduleId.includes('/react-dom/') || moduleId.includes('/react/') || moduleId.includes('/scheduler/'))
+              return 'react';
+            if (moduleId.includes('@supabase')) return 'supabase';
+            if (moduleId.includes('/motion/') || moduleId.includes('/framer-motion/')) return 'motion';
+            return undefined;
+          },
+        },
+      },
+    },
     plugins: [
       react(),
       tailwindcss(),

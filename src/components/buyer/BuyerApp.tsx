@@ -2098,7 +2098,11 @@ export function BuyerApp() {
                     </span>
                     {entry.timestamp && (
                       <span className="text-[#78827D] tabular-nums">
-                        {new Date(entry.timestamp).toLocaleString('ar-PS')}
+                        {/* Older orders store preformatted Arabic timestamps;
+                            show those as-is instead of "Invalid Date". */}
+                        {Number.isNaN(new Date(entry.timestamp).getTime())
+                          ? entry.timestamp
+                          : new Date(entry.timestamp).toLocaleString('ar-PS')}
                       </span>
                     )}
                   </div>

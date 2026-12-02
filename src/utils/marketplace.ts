@@ -499,3 +499,21 @@ export function paginate<T>(items: T[], page: number, pageSize: number): T[] {
   const safePage = Math.min(Math.max(1, page), totalPages(items.length, pageSize));
   return items.slice((safePage - 1) * pageSize, safePage * pageSize);
 }
+
+export const PROBLEM_TYPE_OPTIONS: { id: import('../types/marketplace').ProblemTypeKey; label: string }[] = [
+  { id: 'order', label: 'مشكلة في طلب' },
+  { id: 'payment', label: 'مشكلة في الدفع' },
+  { id: 'product', label: 'مشكلة في منتج' },
+  { id: 'store', label: 'مشكلة في متجر' },
+  { id: 'delivery', label: 'مشكلة في التوصيل' },
+  { id: 'account', label: 'مشكلة في الحساب' },
+  { id: 'technical', label: 'مشكلة تقنية في التطبيق' },
+  { id: 'other', label: 'أخرى' },
+];
+
+export const PROBLEM_REPORT_STATUS_LABELS: Record<import('../types/marketplace').ProblemReportStatus, string> = {
+  new: 'جديد',
+  in_progress: 'قيد المعالجة',
+  answered: 'تم الرد',
+  resolved: 'تم الحل',
+};

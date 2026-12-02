@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   Clock,
+  Flag,
   Heart,
   Home,
   LayoutGrid,
@@ -36,6 +37,7 @@ import {
   trackGuestOrder,
   type GuestOrderTracking,
 } from '../../lib/supabaseClient';
+import { ProblemReportForm } from '../reports/ProblemReportForm';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import type { GazaRegion, OrderStatus } from '../../types/marketplace';
 import {
@@ -2327,6 +2329,23 @@ export function BuyerApp() {
           <ChevronLeft className="w-4 h-4 text-[#78827D]" />
         </button>
 
+        <button
+          type="button"
+          onClick={() => setBuyerScreen('report-problem')}
+          className="w-full bg-white border border-[#E4E7E2] rounded-2xl p-4 flex items-center justify-between gap-3 cursor-pointer text-right"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#E6EFEA] text-[#153D35] flex items-center justify-center">
+              <Flag className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-sm font-extrabold text-[#252A28]">الإبلاغ عن مشكلة</div>
+              <div className="text-[11px] text-[#78827D]">أخبر الإدارة عن أي مشكلة تواجهك في المنصة.</div>
+            </div>
+          </div>
+          <ChevronLeft className="w-4 h-4 text-[#78827D]" />
+        </button>
+
         {!authProfile && (
           <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
             <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
@@ -2570,6 +2589,12 @@ export function BuyerApp() {
         return renderOrderTracking();
       case 'account':
         return renderAccount();
+      case 'report-problem':
+        return (
+          <div className="p-4 pb-24">
+            <ProblemReportForm source="buyer" defaultEmail={authProfile?.email || ''} />
+          </div>
+        );
       default:
         return renderHome();
     }

@@ -9,7 +9,8 @@ export type BuyerScreenId =
   | 'cart'
   | 'checkout'
   | 'order-tracking'
-  | 'account';
+  | 'account'
+  | 'report-problem';
 
 export type MerchantScreenId =
   | 'auth'
@@ -21,7 +22,8 @@ export type MerchantScreenId =
   | 'analytics'
   | 'subscriptions'
   | 'staff'
-  | 'settings';
+  | 'settings'
+  | 'support';
 
 export type AdminScreenId =
   | 'login'
@@ -327,4 +329,32 @@ export interface PlatformSettings {
   yearlyDiscountPercent: number;
   referralRewardPercent: number;
   referralMonthlyCap: number;
+}
+
+export type ProblemTypeKey =
+  | 'order'
+  | 'payment'
+  | 'product'
+  | 'store'
+  | 'delivery'
+  | 'account'
+  | 'technical'
+  | 'other';
+
+export type ProblemReportStatus = 'new' | 'in_progress' | 'answered' | 'resolved';
+
+export interface ProblemReport {
+  id: string;
+  problemType: ProblemTypeKey;
+  email: string;
+  details: string;
+  reporterName: string;
+  source: 'buyer' | 'merchant';
+  storeId: string | null;
+  status: ProblemReportStatus;
+  adminNote: string;
+  replyText: string;
+  repliedBy: string | null;
+  repliedAt: string;
+  createdAt: string;
 }

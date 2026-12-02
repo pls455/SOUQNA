@@ -3,6 +3,7 @@ import type {
   AuditLogEntry,
   Category,
   ContentReport,
+  ProblemReport,
   Order,
   OrderComplaint,
   PlatformUser,
@@ -603,6 +604,7 @@ export async function submitProductReviewToSupabase(
 export interface SupabaseAdminPayload {
   users: PlatformUser[];
   reports: ContentReport[];
+  problemReports: ProblemReport[];
   complaints: OrderComplaint[];
   auditLogs: AuditLogEntry[];
 }
@@ -622,9 +624,10 @@ export async function fetchSupabaseAdminData(): Promise<SupabaseAdminPayload | n
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return null;
   try {
-    const [userRes, repRes, compRes, logRes] = await Promise.all([
+    const [userRes, repRes, probRes, compRes, logRes] = await Promise.all([
       client.rpc('admin_list_users'),
       client.from('content_reports').select('*').order('created_at', { ascending: false }).limit(200),
+      client.from('problem_reports').select('*').order('created_at', { ascending: false }).limit(200),
       client.from('order_complaints').select('*').order('created_at', { ascending: false }).limit(200),
       client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200),
     ]);
@@ -655,6 +658,23 @@ export async function fetchSupabaseAdminData(): Promise<SupabaseAdminPayload | n
       status: row.status === 'resolved' || row.status === 'dismissed' ? row.status : 'open',
       createdAt: String(row.created_at || '').slice(0, 10),
     }));
+    const problemReports: ProblemReport[] = (probRes.data || []).map((row) => ({
+      id: String(row.id),
+      problemType: (row.problem_type || 'other') as ProblemReport['problemType'],
+      email: String(row.email || ''),
+      details: String(row.details || ''),
+      reporterName: String(row.reporter_name || ''),
+      source: row.source === 'merchant' ? 'merchant' : 'buyer',
+      storeId: row.store_id ? String(row.store_id) : null,
+      status: (['new', 'in_progress', 'answered', 'resolved'].includes(String(row.status))
+        ? row.status
+        : 'new') as ProblemReport['status'],
+      adminNote: String(row.admin_note || ''),
+      replyText: String(row.reply_text || ''),
+      repliedBy: row.replied_by ? String(row.replied_by) : null,
+      repliedAt: String(row.replied_at || '').slice(0, 10),
+      createdAt: String(row.created_at || '').slice(0, 10),
+    }));
     const complaints: OrderComplaint[] = (compRes.data || []).map((row) => ({
       id: String(row.id),
       orderNumber: String(row.order_number || ''),
@@ -673,7 +693,7 @@ export async function fetchSupabaseAdminData(): Promise<SupabaseAdminPayload | n
       severity: row.severity === 'danger' || row.severity === 'warning' ? row.severity : 'info',
       timestamp: stampFromIso(row.created_at),
     }));
-    return { users, reports, complaints, auditLogs };
+    return { users, reports, problemReports, complaints, auditLogs };
   } catch {
     return null;
   }
@@ -788,3 +808,63 @@ export async function removeStaffFromSupabase(staffId: string): Promise<boolean>
   const { error } = await client.from('staff_members').delete().eq('id', staffId);
   return !error;
 }
+
+/**
+ * Submit a "report a problem" entry. Anyone (including guests) can insert;
+ * the server-side trigger caps lengths, rewrites identity fields and
+ * rate-limits per email, so only the basic fields are sent.
+ */
+export async function submitProblemReportToSupabase(input: {
+  problemType: ProblemReport['problemType'];
+  email: string;
+  details: string;
+  reporterName?: string;
+  source: 'buyer' | 'merchant';
+  storeId?: string | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false, error: 'Supabase غير مربوط بعد عبر متغيرات البيئة.' };
+  const id = crypto.randomUUID();
+  const { error } = await client.from('problem_reports').insert({
+    id,
+    problem_type: input.problemType,
+    email: input.email,
+    details: input.details,
+    reporter_name: input.reporterName || null,
+    source: input.source,
+    store_id: input.storeId || null,
+  });
+  if (!error) {
+    // Fire-and-forget: email the admin inbox about the new report. No-op
+    // until a mail provider is configured server-side.
+    void fetch('/api/report-notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ report_id: id }),
+    }).catch(() => undefined);
+    return { ok: true };
+  }
+  const msg = String(error.message || '');
+  if (msg.includes('rate_limited')) return { ok: false, error: 'تم إرسال عدة بلاغات مؤخراً من هذا البريد. انتظر ساعة ثم أعد المحاولة.' };
+  if (msg.includes('email_invalid')) return { ok: false, error: 'البريد الإلكتروني غير صالح.' };
+  if (msg.includes('details_invalid')) return { ok: false, error: 'تفاصيل المشكلة يجب أن تكون بين 5 و4000 حرف.' };
+  return { ok: false, error: 'تعذر إرسال البلاغ. جرّب لاحقاً.' };
+}
+
+export async function updateProblemReportInSupabase(
+  id: string,
+  patch: { status?: ProblemReport['status']; adminNote?: string; replyText?: string }
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client
+    .from('problem_reports')
+    .update({
+      ...(patch.status ? { status: patch.status } : {}),
+      ...(patch.adminNote !== undefined ? { admin_note: patch.adminNote } : {}),
+      ...(patch.replyText !== undefined ? { reply_text: patch.replyText } : {}),
+    })
+    .eq('id', id);
+  return !error;
+}
+

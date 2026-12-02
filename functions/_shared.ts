@@ -11,6 +11,10 @@ export type Env = {
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  MAIL_PROVIDER?: string;
+  RESEND_API_KEY?: string;
+  MAIL_FROM?: string;
+  ADMIN_NOTIFY_EMAIL?: string;
   R2_PUBLIC_URL?: string;
   MEDIA_BUCKET?: { put: (key: string, value: ArrayBuffer | ArrayBufferView | ReadableStream, options?: unknown) => Promise<void> };
 };

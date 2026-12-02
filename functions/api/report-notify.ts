@@ -14,24 +14,10 @@
 // once the domain/provider allows it) in the Pages project env. Until then the
 // endpoint returns 501 email_not_configured and sends nothing. The in-app
 // admin notification (notifications table) already covers alerting.
-import { Env, PagesContext, json } from '../_shared';
+import { PagesContext, json } from '../_shared';
+import { mailProvider, oneLine, sendPlainTextEmail } from '../_mail';
 
 const NOTIFY_LIMIT_PER_HOUR = 30;
-
-type ProviderConfig = { provider: 'resend'; apiKey: string; from: string } | { provider: 'none' };
-
-function mailProvider(env: Env): ProviderConfig {
-  const from = env.MAIL_FROM?.trim() || '';
-  const apiKey = env.RESEND_API_KEY?.trim() || '';
-  if (env.MAIL_PROVIDER?.trim().toLowerCase() === 'resend' && apiKey && from) {
-    return { provider: 'resend', apiKey, from };
-  }
-  return { provider: 'none' };
-}
-
-function oneLine(value: string, max: number) {
-  return value.replace(/[\r\n]+/g, ' ').trim().slice(0, max);
-}
 
 const PROBLEM_TYPE_AR: Record<string, string> = {
   order: 'مشكلة في طلب',
@@ -117,12 +103,8 @@ export async function onRequestPost(ctx: PagesContext) {
     'ملاحظة: الرد يكتب من بريد SOUQNA ويرسل إلى البريد المدخل أعلاه، ثم يسجل نص الرد في لوحة الإدارة.',
   ].join('\n');
 
-  const sendRes = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${cfg.apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: cfg.from, to: [adminEmail], subject, text: body }),
-  });
-  if (!sendRes.ok) return json({ ok: false, error: 'failed' }, 502);
+  const sent = await sendPlainTextEmail(cfg, adminEmail, subject, body);
+  if (!sent) return json({ ok: false, error: 'failed' }, 502);
 
   await fetch(`${supabaseUrl}/rest/v1/problem_reports?id=eq.${reportId}`, {
     method: 'PATCH',

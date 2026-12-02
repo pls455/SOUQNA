@@ -1,4 +1,5 @@
 import { appBaseUrl, checkRateLimit, json, PagesContext, supabaseRest, verifySupabaseBearer } from '../../_shared';
+import { mailConfigured } from '../../_mail';
 
 /**
  * Invite a staff member to a store (Business / Ultra only).
@@ -103,5 +104,21 @@ export const onRequestPost = async (ctx: PagesContext) => {
     return json({ ok: false, error: dup ? 'هذا الموظف مضاف مسبقاً.' : 'تعذر حفظ الموظف.' }, dup ? 409 : 500);
   }
   const saved = (await insert.json().catch(() => [])) as Array<{ id?: string }>;
+
+  // Email the invitee a staff_confirm verification code (plain text, only
+  // when the mail provider is configured). The staff member enters it when
+  // they set their password, proving the email is real.
+  if (mailConfigured(ctx.env)) {
+    try {
+      const origin = new URL(ctx.request.url).origin;
+      await fetch(`${origin}/api/email/send-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, purpose: 'staff_confirm' }),
+      });
+    } catch {
+      // Best effort: the invite itself already succeeded.
+    }
+  }
   return json({ ok: true, staffId: saved[0]?.id ?? null });
 };

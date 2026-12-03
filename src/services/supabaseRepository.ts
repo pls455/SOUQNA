@@ -57,6 +57,9 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       client.rpc('get_store_private'),
     ]);
 
+    // Kept out of the Promise.all above: its tuple inference stops at 10 entries.
+    const varRes = await client.from('product_variants').select('*');
+
     const privateByStore = new Map<string, { owner_id: string | null; owner_name: string | null; email: string | null }>();
     for (const r of (privRes.data as { store_id: string; owner_id: string | null; owner_name: string | null; email: string | null }[] | null) || []) {
       privateByStore.set(String(r.store_id), r);
@@ -123,12 +126,37 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       available: Boolean(row.available),
       archived: Boolean(row.archived),
       pausedByPlan: Boolean(row.paused_by_plan),
+      variants: [],
+      colorImages:
+        row.color_images && typeof row.color_images === 'object'
+          ? (row.color_images as Record<string, string[]>)
+          : {},
+      lowStockThreshold: row.low_stock_threshold != null ? Number(row.low_stock_threshold) : undefined,
       views: Number(row.views || 0),
       rating: Number(row.rating || 5),
       reviewCount: Number(row.review_count || 0),
       createdAt: String(row.created_at || ''),
       reviews: [],
     }));
+
+    if (!varRes.error && varRes.data) {
+      const byProduct = new Map<string, Product['variants']>();
+      for (const row of varRes.data) {
+        const list = byProduct.get(String(row.product_id)) ?? [];
+        list.push({
+          id: String(row.id),
+          color: String(row.color || ''),
+          size: String(row.size || ''),
+          price: row.price != null ? Number(row.price) : undefined,
+          stock: Number(row.stock || 0),
+          lowStockThreshold: row.low_stock_threshold != null ? Number(row.low_stock_threshold) : undefined,
+        });
+        byProduct.set(String(row.product_id), list);
+      }
+      for (const p of products) {
+        p.variants = byProduct.get(p.id) ?? [];
+      }
+    }
 
     // Attach persisted verified reviews to their products.
     if (!revRes.error && revRes.data) {
@@ -283,6 +311,10 @@ export function orderFailureMessage(result: Pick<PersistOrderResult, 'reason' | 
       return 'أرسلت طلبات كثيرة بهذا الرقم. حاول بعد قليل.';
     case 'store_unavailable':
       return 'المتجر غير متاح حالياً.';
+    case 'variant_required':
+      return `${name} يحتاج اختيار اللون/المقاس. حدّث الصفحة واختر الخيار قبل الطلب.`;
+    case 'unknown_variant':
+      return `${name} تغيّرت خياراته. حدّث الصفحة وأعد اختيار اللون/المقاس.`;
     default:
       return 'تعذر إرسال طلبك ولم يتم تسجيله. حاول مرة أخرى أو اطلب عبر واتساب.';
   }
@@ -335,7 +367,7 @@ export async function persistOrderToSupabase(
     if (text.includes('client_request_id')) return { ok: true, duplicate: false };
     return { ok: false, duplicate: true };
   }
-  const known = ['out_of_stock', 'product_unavailable', 'quantity_invalid', 'rate_limited', 'store_unavailable', 'items_invalid', 'unknown_product'];
+  const known = ['out_of_stock', 'product_unavailable', 'quantity_invalid', 'rate_limited', 'store_unavailable', 'items_invalid', 'unknown_product', 'variant_required', 'unknown_variant'];
   const reason = known.find((k) => (error?.message || '').includes(k));
   return { ok: false, duplicate: false, reason, productName: reason === 'out_of_stock' || reason === 'product_unavailable' ? error.details || undefined : undefined };
 }
@@ -561,8 +593,84 @@ export async function insertProductToSupabase(product: Product): Promise<string 
     stock: product.stock,
     available: product.available,
     archived: product.archived,
+    color_images: product.colorImages ?? {},
+    low_stock_threshold: product.lowStockThreshold ?? null,
   });
-  return error ? null : id;
+  if (error) return null;
+  if (product.variants && product.variants.length > 0) {
+    const ok = await replaceProductVariantsInSupabase(id, product.variants);
+    if (!ok) return null;
+  }
+  return id;
+}
+
+/**
+ * Syncs a product's variant rows with the form state: upserts by
+ * (product_id, color, size) so existing rows keep their ids (order history
+ * references them), and removes rows the merchant deleted.
+ */
+export async function replaceProductVariantsInSupabase(
+  productId: string,
+  variants: Product['variants']
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const rows = variants.map((v) => ({
+    product_id: productId,
+    color: v.color,
+    size: v.size,
+    price: v.price ?? null,
+    stock: v.stock,
+    low_stock_threshold: v.lowStockThreshold ?? null,
+  }));
+  if (rows.length > 0) {
+    const { error } = await client
+      .from('product_variants')
+      .upsert(rows, { onConflict: 'product_id,color,size' });
+    if (error) return false;
+  }
+  // Remove variants no longer present. Without variants left this clears the table for the product.
+  const keepKeys = new Set(rows.map((r) => `${r.color}${r.size}`));
+  const { data: existing, error: readError } = await client
+    .from('product_variants')
+    .select('id, color, size')
+    .eq('product_id', productId);
+  if (readError) return false;
+  const stale = (existing || [])
+    .filter((r) => !keepKeys.has(`${r.color}${r.size}`))
+    .map((r) => r.id);
+  if (stale.length > 0) {
+    const { error } = await client.from('product_variants').delete().in('id', stale);
+    if (error) return false;
+  }
+  return true;
+}
+
+/** Reads back a product's variants with their real database ids (after insert/sync). */
+export async function fetchVariantsForProductsFromSupabase(
+  productIds: string[]
+): Promise<Map<string, Product['variants']> | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client || productIds.length === 0) return null;
+  const { data, error } = await client
+    .from('product_variants')
+    .select('*')
+    .in('product_id', productIds);
+  if (error) return null;
+  const map = new Map<string, Product['variants']>();
+  for (const row of data || []) {
+    const list = map.get(String(row.product_id)) ?? [];
+    list.push({
+      id: String(row.id),
+      color: String(row.color || ''),
+      size: String(row.size || ''),
+      price: row.price != null ? Number(row.price) : undefined,
+      stock: Number(row.stock || 0),
+      lowStockThreshold: row.low_stock_threshold != null ? Number(row.low_stock_threshold) : undefined,
+    });
+    map.set(String(row.product_id), list);
+  }
+  return map;
 }
 
 export async function updateProductInSupabase(
@@ -583,9 +691,16 @@ export async function updateProductInSupabase(
   if (patch.available !== undefined) row.available = patch.available;
   if (patch.archived !== undefined) row.archived = patch.archived;
   if (patch.categoryId !== undefined) row.category_id = patch.categoryId || null;
-  if (Object.keys(row).length === 0) return true;
-  const { error } = await client.from('products').update(row).eq('id', productId);
-  return !error;
+  if (patch.colorImages !== undefined) row.color_images = patch.colorImages ?? {};
+  if (patch.lowStockThreshold !== undefined) row.low_stock_threshold = patch.lowStockThreshold ?? null;
+  if (Object.keys(row).length > 0) {
+    const { error } = await client.from('products').update(row).eq('id', productId);
+    if (error) return false;
+  }
+  if (patch.variants !== undefined) {
+    return replaceProductVariantsInSupabase(productId, patch.variants);
+  }
+  return true;
 }
 
 export async function deleteProductFromSupabase(productId: string): Promise<boolean> {

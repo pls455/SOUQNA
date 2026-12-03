@@ -25,6 +25,7 @@ import {
   updateProblemReportInSupabase,
   updateReportStatusInSupabase,
   writeAuditLogToSupabase,
+  fetchVariantsForProductsFromSupabase,
   insertCategoryToSupabase,
   updateCategoryInSupabase,
   insertProductToSupabase,
@@ -757,7 +758,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           setProducts((prev) =>
             prev.map((p) => {
               const sold = items.filter((i) => i.productId === p.id).reduce((n, i) => n + i.quantity, 0);
-              return sold ? { ...p, stock: Math.max(0, p.stock - sold) } : p;
+              if (!sold) return p;
+              if (p.variants.length > 0) {
+                return {
+                  ...p,
+                  variants: p.variants.map((v) => {
+                    const vSold = items
+                      .filter((i) => i.productId === p.id && i.variantId === v.id)
+                      .reduce((n, i) => n + i.quantity, 0);
+                    return vSold ? { ...v, stock: Math.max(0, v.stock - vSold) } : v;
+                  }),
+                };
+              }
+              return { ...p, stock: Math.max(0, p.stock - sold) };
             })
           );
           return;
@@ -981,9 +994,17 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       createdAt: new Date().toISOString(),
       reviews: [],
     };
-    void insertProductToSupabase(created).then((remoteId) => {
+    void insertProductToSupabase(created).then(async (remoteId) => {
       if (remoteId) {
-        setProducts((prev) => prev.map((p) => (p.id === created.id ? { ...p, id: remoteId } : p)));
+        let realVariants = created.variants;
+        if (created.variants.length > 0) {
+          // Swap the optimistic variant ids for the database ids, or orders against them fail.
+          const fetched = await fetchVariantsForProductsFromSupabase([remoteId]);
+          realVariants = fetched?.get(remoteId) ?? created.variants;
+        }
+        setProducts((prev) =>
+          prev.map((p) => (p.id === created.id ? { ...p, id: remoteId, variants: realVariants } : p))
+        );
       } else if (isSupabaseConfigured) {
         // Roll the optimistic insert back: a product that only exists locally
         // disappears on reload and the merchant would never know why.
@@ -998,7 +1019,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const updateProduct = (productId: string, patch: Partial<Product>) => {
     setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, ...patch } : p)));
-    void updateProductInSupabase(productId, patch);
+    void (async () => {
+      const ok = await updateProductInSupabase(productId, patch);
+      if (ok && patch.variants !== undefined) {
+        // Same id swap as addProduct: upserted variants come back with database ids.
+        const fetched = await fetchVariantsForProductsFromSupabase([productId]);
+        const realVariants = fetched?.get(productId);
+        if (realVariants) {
+          setProducts((prev) =>
+            prev.map((p) => (p.id === productId ? { ...p, variants: realVariants } : p))
+          );
+        }
+      }
+    })();
     showToast('تم تحديث بيانات المنتج', 'success');
   };
 

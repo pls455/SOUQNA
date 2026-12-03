@@ -39,16 +39,22 @@ import {
 } from '../../lib/supabaseClient';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import { useMarketplace } from '../../store/MarketplaceContext';
-import type { GazaRegion, OrderStatus } from '../../types/marketplace';
+import type { CartItem, GazaRegion, OrderStatus, Product } from '../../types/marketplace';
 import {
   buildWhatsAppOrderMessage,
   buildWhatsAppProductMessage,
   calculateStoreCartTotals,
+  displayStock,
+  effectiveVariantPrice,
   filterAndSortProducts,
+  findVariant,
   formatRating,
+  imagesForColor,
   normalizeArabic,
   normalizePalestinePhone,
   ORDER_STATUS_META,
+  variantColors,
+  variantSizesForColor,
   type ProductSortOption,
 } from '../../utils/marketplace';
 import {
@@ -542,18 +548,7 @@ export function BuyerApp() {
                     onToggleFavorite={() => toggleFavorite(p.id)}
                     onOpenProduct={() => openProduct(p.id)}
                     onOpenStore={() => st && openStore(st.id)}
-                    onQuickAdd={() =>
-                      addToCart({
-                        productId: p.id,
-                        storeId: p.storeId,
-                        name: p.name,
-                        price: p.price,
-                        image: p.images[0] || '',
-                        quantity: 1,
-                        selectedSize: p.sizes[0],
-                        selectedColor: p.colors[0],
-                      })
-                    }
+                    onQuickAdd={() => addToCart(quickAddPayload(p))}
                   />
                 );
               })}
@@ -762,16 +757,7 @@ export function BuyerApp() {
                   onOpenProduct={() => openProduct(p.id)}
                   onOpenStore={() => st && openStore(st.id)}
                   onQuickAdd={() =>
-                    addToCart({
-                      productId: p.id,
-                      storeId: p.storeId,
-                      name: p.name,
-                      price: p.price,
-                      image: p.images[0],
-                      quantity: 1,
-                      selectedSize: p.sizes[0],
-                      selectedColor: p.colors[0],
-                    })
+                    addToCart(quickAddPayload(p))
                   }
                 />
               );
@@ -1035,13 +1021,52 @@ export function BuyerApp() {
     );
   };
 
+  // Quick-add from a card: picks the first in-stock variant when the product has them.
+  const quickAddPayload = (p: Product): CartItem => {
+    if (p.variants.length > 0) {
+      const v = p.variants.find((entry) => entry.stock > 0) ?? p.variants[0];
+      return {
+        productId: p.id,
+        storeId: p.storeId,
+        name: p.name,
+        price: effectiveVariantPrice(p, v),
+        image: imagesForColor(p, v.color)[0] || p.images[0] || '',
+        quantity: 1,
+        selectedSize: v.size || undefined,
+        selectedColor: v.color || undefined,
+        variantId: v.id,
+      };
+    }
+    return {
+      productId: p.id,
+      storeId: p.storeId,
+      name: p.name,
+      price: p.price,
+      image: p.images[0] || '',
+      quantity: 1,
+      selectedSize: p.sizes[0],
+      selectedColor: p.colors[0],
+    };
+  };
+
   // SCREEN 4: PRODUCT DETAILS
   const renderProductDetail = () => {
     const product = products.find((p) => p.id === selectedProductId) || products[0];
     if (!product) return null;
     const store = storeMap.get(product.storeId);
-    const chosenSize = selectedSize || product.sizes[0] || '';
-    const chosenColor = selectedColor || product.colors[0] || '';
+    const hasVariants = product.variants.length > 0;
+    const colorOptions = hasVariants ? variantColors(product) : product.colors;
+    const chosenColor = selectedColor || colorOptions[0] || '';
+    const sizeOptions = hasVariants ? variantSizesForColor(product, chosenColor) : product.sizes;
+    const chosenSize =
+      selectedSize && sizeOptions.includes(selectedSize) ? selectedSize : sizeOptions[0] || '';
+    const chosenVariant = hasVariants ? findVariant(product, chosenColor, chosenSize) : undefined;
+    const galleryImages = imagesForColor(product, chosenColor);
+    const shownPrice = chosenVariant ? effectiveVariantPrice(product, chosenVariant) : product.price;
+    const shownStock = hasVariants
+      ? displayStock(product, chosenColor, chosenSize)
+      : product.stock;
+    const canBuy = product.available && shownStock > 0 && (!hasVariants || Boolean(chosenVariant));
     const similar = products.filter(
       (p) => p.id !== product.id && p.categoryId === product.categoryId && !p.archived && !p.pausedByPlan
     );
@@ -1051,15 +1076,17 @@ export function BuyerApp() {
     );
 
     const handleAdd = (goCheckout = false) => {
+      if (!canBuy) return;
       addToCart({
         productId: product.id,
         storeId: product.storeId,
         name: product.name,
-        price: product.price,
-        image: product.images[0],
+        price: shownPrice,
+        image: galleryImages[0] || product.images[0] || '',
         quantity: 1,
         selectedSize: chosenSize || undefined,
         selectedColor: chosenColor || undefined,
+        variantId: chosenVariant?.id,
       });
       if (goCheckout) {
         startCheckoutForStore(product.storeId);
@@ -1125,7 +1152,7 @@ export function BuyerApp() {
               className="w-full h-full block cursor-zoom-in overflow-hidden"
             >
               <ImageWithFallback
-                src={product.images[activeImageIdx] || product.images[0]}
+                src={galleryImages[activeImageIdx] || galleryImages[0]}
                 alt={product.name}
                 className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.07]"
                 fallbackTitle={product.name}
@@ -1141,9 +1168,9 @@ export function BuyerApp() {
               تكبير
             </button>
           </div>
-          {product.images.length > 1 && (
+          {galleryImages.length > 1 && (
             <div className="flex gap-2">
-              {product.images.map((img, i) => (
+              {galleryImages.map((img, i) => (
                 <button
                   key={i}
                   type="button"
@@ -1164,12 +1191,8 @@ export function BuyerApp() {
           <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <StatusBadge
-                tone={product.available && product.stock > 0 ? 'success' : 'danger'}
-                label={
-                  product.available && product.stock > 0
-                    ? `متوفر (${product.stock} قطعة)`
-                    : 'غير متوفر حالياً'
-                }
+                tone={canBuy ? 'success' : 'danger'}
+                label={canBuy ? `متوفر (${shownStock} قطعة)` : 'غير متوفر حالياً'}
               />
             </div>
 
@@ -1178,7 +1201,7 @@ export function BuyerApp() {
             </h1>
 
             <div className="flex items-baseline gap-2.5 tabular-nums">
-              <span className="text-2xl font-extrabold text-[#153D35]">{product.price} ₪</span>
+              <span className="text-2xl font-extrabold text-[#153D35]">{shownPrice} ₪</span>
               {product.compareAtPrice && (
                 <span className="text-sm text-[#78827D] line-through">{product.compareAtPrice} ₪</span>
               )}
@@ -1205,38 +1228,21 @@ export function BuyerApp() {
           </div>
 
           {/* Options */}
-          {(product.sizes.length > 0 || product.colors.length > 0) && (
+          {(sizeOptions.length > 0 || colorOptions.length > 0) && (
             <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
-              {product.sizes.length > 0 && (
-                <div className="space-y-1.5">
-                  <span className="text-xs font-bold text-[#252A28]">الحجم / المقاس</span>
-                  <div className="flex flex-wrap gap-2">
-                    {product.sizes.map((sz) => (
-                      <button
-                        key={sz}
-                        type="button"
-                        onClick={() => setSelectedSize(sz)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                          chosenSize === sz
-                            ? 'bg-[#153D35] text-white border-[#153D35]'
-                            : 'bg-[#F6F4EE] text-[#252A28] border-[#E4E7E2]'
-                        }`}
-                      >
-                        {sz}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {product.colors.length > 0 && (
+              {colorOptions.length > 0 && (
                 <div className="space-y-1.5">
                   <span className="text-xs font-bold text-[#252A28]">اللون / النوع</span>
                   <div className="flex flex-wrap gap-2">
-                    {product.colors.map((cl) => (
+                    {colorOptions.map((cl) => (
                       <button
                         key={cl}
                         type="button"
-                        onClick={() => setSelectedColor(cl)}
+                        onClick={() => {
+                          setSelectedColor(cl);
+                          setSelectedSize('');
+                          setActiveImageIdx(0);
+                        }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                           chosenColor === cl
                             ? 'bg-[#153D35] text-white border-[#153D35]'
@@ -1248,6 +1254,37 @@ export function BuyerApp() {
                     ))}
                   </div>
                 </div>
+              )}
+              {sizeOptions.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#252A28]">الحجم / المقاس</span>
+                  <div className="flex flex-wrap gap-2">
+                    {sizeOptions.map((sz) => {
+                      const combo = hasVariants ? findVariant(product, chosenColor, sz) : undefined;
+                      const soldOut = hasVariants && (!combo || combo.stock <= 0);
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          disabled={soldOut}
+                          onClick={() => setSelectedSize(sz)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                            chosenSize === sz
+                              ? 'bg-[#153D35] text-white border-[#153D35]'
+                              : soldOut
+                                ? 'bg-[#F6F4EE] text-[#B7BDB9] border-[#E4E7E2] line-through cursor-not-allowed'
+                                : 'bg-[#F6F4EE] text-[#252A28] border-[#E4E7E2]'
+                          }`}
+                        >
+                          {sz}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {hasVariants && chosenVariant && chosenVariant.stock > 0 && chosenVariant.stock <= 3 && (
+                <p className="text-[11px] font-bold text-[#B54747]">باقي {chosenVariant.stock} فقط من هذا الخيار</p>
               )}
             </div>
           )}
@@ -1401,7 +1438,7 @@ export function BuyerApp() {
             <Button
               variant={justAddedDetail ? 'primary' : 'secondary'}
               className="flex-1"
-              disabled={!product.available || product.stock <= 0}
+              disabled={!canBuy}
               onClick={() => handleAdd(false)}
             >
               {justAddedDetail ? (
@@ -1416,7 +1453,7 @@ export function BuyerApp() {
             <Button
               variant="primary"
               className="flex-1"
-              disabled={!product.available || product.stock <= 0}
+              disabled={!canBuy}
               onClick={() => handleAdd(true)}
             >
               اشتر الآن
@@ -1609,18 +1646,7 @@ export function BuyerApp() {
                 isFavorite={favorites.includes(p.id)}
                 onToggleFavorite={() => toggleFavorite(p.id)}
                 onOpenProduct={() => openProduct(p.id)}
-                onQuickAdd={() =>
-                  addToCart({
-                    productId: p.id,
-                    storeId: p.storeId,
-                    name: p.name,
-                    price: p.price,
-                    image: p.images[0],
-                    quantity: 1,
-                    selectedSize: p.sizes[0],
-                    selectedColor: p.colors[0],
-                  })
-                }
+                onQuickAdd={() => addToCart(quickAddPayload(p))}
               />
             ))}
           </div>

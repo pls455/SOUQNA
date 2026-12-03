@@ -30,11 +30,13 @@ import { GAZA_REGIONS } from '../../data/seedData';
 import { uploadMediaImage } from '../../services/cloudflareMedia';
 import { ImageCropper } from '../ui/ImageCropper';
 import { useMarketplace } from '../../store/MarketplaceContext';
-import type { GazaRegion, OrderStatus, PlanTier, Product } from '../../types/marketplace';
+import type { GazaRegion, OrderStatus, PlanTier, Product, ProductVariant } from '../../types/marketplace';
 import { buildStoreAnalyticsSeries } from '../../utils/analytics';
 import {
+  displayStock,
   formatMaxProducts,
   getNextOrderStatuses,
+  isLowStock,
   isUnlimitedProducts,
   ORDER_STATUS_META,
   PLAN_LIMITS,
@@ -281,7 +283,32 @@ export function MerchantApp() {
     description: '',
     images: [] as string[],
     imageUrl: '',
+    variants: [] as ProductVariant[],
+    colorImages: {} as Record<string, string[]>,
+    lowStockThreshold: '',
   });
+  const emptyProdForm = {
+    name: '',
+    categoryId: categories[0]?.id || 'cat-food',
+    price: '45',
+    compareAtPrice: '',
+    stock: '10',
+    sizes: 'قياسي, كبير',
+    colors: 'أخضر, عاجي',
+    description: '',
+    images: [] as string[],
+    imageUrl: '',
+    variants: [] as ProductVariant[],
+    colorImages: {} as Record<string, string[]>,
+    lowStockThreshold: '',
+  };
+  // Bulk tools (Phase 2)
+  const [bulkAddOpen, setBulkAddOpen] = useState(false);
+  const [bulkRows, setBulkRows] = useState([{ name: '', price: '', stock: '10', categoryId: '' }]);
+  const [csvOpen, setCsvOpen] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [bulkEditMode, setBulkEditMode] = useState(false);
+  const [bulkEdits, setBulkEdits] = useState<Record<string, { price: string; stock: string }>>({});
   const [confirmDeleteProd, setConfirmDeleteProd] = useState<Product | null>(null);
 
   // Orders management states
@@ -1010,18 +1037,7 @@ export function MerchantApp() {
               className="flex-1"
               onClick={() => {
                 setEditingProductId(null);
-                setProdForm({
-                  name: '',
-                  categoryId: categories[0]?.id || 'cat-food',
-                  price: '50',
-                  compareAtPrice: '',
-                  stock: '12',
-                  sizes: 'قياسي, كبير',
-                  colors: 'أخضر, عاجي',
-                  description: '',
-                  images: [],
-                  imageUrl: '',
-                });
+                setProdForm({ ...emptyProdForm, price: '50', stock: '12' });
                 setProductModalOpen(true);
               }}
             >
@@ -1124,6 +1140,11 @@ export function MerchantApp() {
         description: p.description,
         images: [...p.images],
         imageUrl: '',
+        variants: p.variants.map((v) => ({ ...v })),
+        colorImages: Object.fromEntries(
+          Object.entries(p.colorImages ?? {}).map(([c, imgs]) => [c, [...imgs]])
+        ),
+        lowStockThreshold: p.lowStockThreshold != null ? String(p.lowStockThreshold) : '',
       });
       setProductModalOpen(true);
     };
@@ -1138,18 +1159,34 @@ export function MerchantApp() {
               {currentStore.plan === 'business' ? 'غير محدود' : remaining}
             </p>
           </div>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={!canAdd}
-            onClick={() => {
-              setEditingProductId(null);
-              setProductModalOpen(true);
-            }}
-          >
-            <Plus className="w-4 h-4" />
-            منتج جديد
-          </Button>
+          <div className="flex flex-wrap gap-1.5 justify-end">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setBulkEditMode((v) => !v)}
+            >
+              {bulkEditMode ? 'إنهاء التعديل الجماعي' : 'تعديل جماعي'}
+            </Button>
+            <Button variant="outline" size="sm" disabled={!canAdd} onClick={() => setBulkAddOpen(true)}>
+              إضافة دفعة
+            </Button>
+            <Button variant="outline" size="sm" disabled={!canAdd} onClick={() => setCsvOpen(true)}>
+              استيراد CSV
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!canAdd}
+              onClick={() => {
+                setEditingProductId(null);
+                setProdForm(emptyProdForm);
+                setProductModalOpen(true);
+              }}
+            >
+              <Plus className="w-4 h-4" />
+              منتج جديد
+            </Button>
+          </div>
         </div>
 
         <SearchInputBar value={prodQuery} onChange={setProdQuery} placeholder="ابحث في منتجاتك..." />
@@ -1199,8 +1236,26 @@ export function MerchantApp() {
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-xs font-bold text-[#252A28] line-clamp-2">{p.name}</h3>
                       <StatusBadge
-                        tone={p.archived || p.pausedByPlan ? 'neutral' : p.stock > 0 ? 'success' : 'danger'}
-                        label={p.archived ? 'مؤرشف' : p.pausedByPlan ? 'مخفي (حد الباقة)' : p.stock > 0 ? `مخزون ${p.stock}` : 'نفد'}
+                        tone={
+                          p.archived || p.pausedByPlan
+                            ? 'neutral'
+                            : displayStock(p) <= 0
+                              ? 'danger'
+                              : isLowStock(p)
+                                ? 'warning'
+                                : 'success'
+                        }
+                        label={
+                          p.archived
+                            ? 'مؤرشف'
+                            : p.pausedByPlan
+                              ? 'مخفي (حد الباقة)'
+                              : displayStock(p) <= 0
+                                ? 'نفد'
+                                : isLowStock(p)
+                                  ? `مخزون منخفض (${displayStock(p)})`
+                                  : `مخزون ${displayStock(p)}`
+                        }
                       />
                     </div>
                     <div className="flex items-center gap-2 text-xs tabular-nums">
@@ -1209,6 +1264,68 @@ export function MerchantApp() {
                     </div>
                   </div>
                 </div>
+
+                {bulkEditMode && (
+                  <div className="flex items-end gap-1.5 pt-2 border-t border-[#E4E7E2]">
+                    <div className="flex-1">
+                      <label className="text-[10px] font-bold text-[#78827D]">السعر</label>
+                      <input
+                        className="w-full h-8 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                        type="number"
+                        value={bulkEdits[p.id]?.price ?? String(p.price)}
+                        onChange={(e) =>
+                          setBulkEdits((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              price: e.target.value,
+                              stock: prev[p.id]?.stock ?? String(displayStock(p)),
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <label className="text-[10px] font-bold text-[#78827D]">
+                        {p.variants.length > 0 ? 'المخزون (للمنتج، المتغيرات من شاشة التعديل)' : 'المخزون'}
+                      </label>
+                      <input
+                        className="w-full h-8 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                        type="number"
+                        value={bulkEdits[p.id]?.stock ?? String(displayStock(p))}
+                        onChange={(e) =>
+                          setBulkEdits((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              price: prev[p.id]?.price ?? String(p.price),
+                              stock: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        const edit = bulkEdits[p.id];
+                        if (!edit) return;
+                        const nextStock = Number(edit.stock) || 0;
+                        updateProduct(p.id, {
+                          price: Number(edit.price) || p.price,
+                          ...(p.variants.length === 0
+                            ? { stock: nextStock, available: nextStock > 0 }
+                            : {}),
+                        });
+                        setBulkEdits((prev) => {
+                          const { [p.id]: _, ...rest } = prev;
+                          return rest;
+                        });
+                      }}
+                    >
+                      حفظ
+                    </Button>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[#E4E7E2]">
                   <Button variant="outline" size="sm" onClick={() => openEditModal(p)}>
@@ -1266,6 +1383,206 @@ export function MerchantApp() {
           <p className="text-xs text-[#252A28]">
             هل أنت متأكد من حذف المنتج "{confirmDeleteProd?.name}"؟ يمكنك استخدام الأرشفة بدلاً من الحذف للحفاظ على سجل الطلبات.
           </p>
+        </ModalDialog>
+
+        {/* Bulk add modal */}
+        <ModalDialog
+          open={bulkAddOpen}
+          title="إضافة منتجات دفعة واحدة"
+          onClose={() => setBulkAddOpen(false)}
+          footer={
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setBulkAddOpen(false)}>
+                إلغاء
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  const rows = bulkRows.filter((r) => r.name.trim() && r.price);
+                  for (const r of rows) {
+                    addProduct({
+                      storeId: currentStore.id,
+                      categoryId: r.categoryId || categories[0]?.id || '',
+                      name: r.name.trim(),
+                      description: '',
+                      price: Number(r.price) || 0,
+                      images: [],
+                      sizes: [],
+                      colors: [],
+                      stock: Number(r.stock) || 0,
+                      available: (Number(r.stock) || 0) > 0,
+                      archived: false,
+                      variants: [],
+                    });
+                  }
+                  setBulkRows([{ name: '', price: '', stock: '10', categoryId: '' }]);
+                  setBulkAddOpen(false);
+                }}
+              >
+                إضافة ({bulkRows.filter((r) => r.name.trim() && r.price).length})
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-2">
+            <p className="text-[11px] text-[#78827D]">
+              أدخل الاسم والسعر والكمية لكل منتج. يمكنك إكمال الصور والتفاصيل لاحقاً من زر تعديل.
+            </p>
+            {bulkRows.map((r, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                <input
+                  className="col-span-5 h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs"
+                  placeholder="اسم المنتج"
+                  value={r.name}
+                  onChange={(e) =>
+                    setBulkRows((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))
+                  }
+                />
+                <input
+                  className="col-span-2 h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                  placeholder="السعر"
+                  type="number"
+                  value={r.price}
+                  onChange={(e) =>
+                    setBulkRows((prev) => prev.map((x, i) => (i === idx ? { ...x, price: e.target.value } : x)))
+                  }
+                />
+                <input
+                  className="col-span-2 h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                  placeholder="الكمية"
+                  type="number"
+                  value={r.stock}
+                  onChange={(e) =>
+                    setBulkRows((prev) => prev.map((x, i) => (i === idx ? { ...x, stock: e.target.value } : x)))
+                  }
+                />
+                <select
+                  className="col-span-2 h-9 rounded-lg border border-[#E4E7E2] px-1 text-xs bg-white"
+                  value={r.categoryId}
+                  onChange={(e) =>
+                    setBulkRows((prev) =>
+                      prev.map((x, i) => (i === idx ? { ...x, categoryId: e.target.value } : x))
+                    )
+                  }
+                >
+                  <option value="">التصنيف</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  aria-label="حذف السطر"
+                  className="col-span-1 h-9 rounded-lg text-[#B54747] hover:bg-[#B54747]/10 cursor-pointer"
+                  onClick={() => setBulkRows((prev) => prev.filter((_, i) => i !== idx))}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setBulkRows((prev) => [...prev, { name: '', price: '', stock: '10', categoryId: '' }])
+              }
+            >
+              <Plus className="w-3.5 h-3.5" />
+              سطر آخر
+            </Button>
+          </div>
+        </ModalDialog>
+
+        {/* CSV import modal */}
+        <ModalDialog
+          open={csvOpen}
+          title="استيراد منتجات من CSV"
+          onClose={() => setCsvOpen(false)}
+          footer={
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setCsvOpen(false)}>
+                إلغاء
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  const lines = csvText
+                    .split('\n')
+                    .map((l) => l.trim())
+                    .filter(Boolean);
+                  let imported = 0;
+                  for (const line of lines) {
+                    const cols = line.split(',').map((c) => c.trim());
+                    // Skip a header row like: name,price,stock,...
+                    if (cols[0] && isNaN(Number(cols[1]))) continue;
+                    const [name, price, stock, categoryName, description] = cols;
+                    if (!name || !price || isNaN(Number(price))) continue;
+                    const cat = categories.find(
+                      (c) => c.name === categoryName || c.slug === categoryName
+                    );
+                    addProduct({
+                      storeId: currentStore.id,
+                      categoryId: cat?.id || categories[0]?.id || '',
+                      name,
+                      description: description || '',
+                      price: Number(price),
+                      images: [],
+                      sizes: [],
+                      colors: [],
+                      stock: Number(stock) || 0,
+                      available: (Number(stock) || 0) > 0,
+                      archived: false,
+                      variants: [],
+                    });
+                    imported += 1;
+                  }
+                  showToast(
+                    imported > 0 ? `تم استيراد ${imported} منتج` : 'لم يتم العثور على أسطر صالحة',
+                    imported > 0 ? 'success' : 'danger'
+                  );
+                  setCsvText('');
+                  setCsvOpen(false);
+                }}
+              >
+                استيراد
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-2">
+            <p className="text-[11px] text-[#78827D]">
+              الصق محتوى CSV هنا. كل سطر: الاسم، السعر، الكمية، التصنيف (اختياري)، الوصف (اختياري).
+            </p>
+            <p className="text-[11px] text-[#78827D] tabular-nums" dir="ltr">
+              Example: زيتون مكبوس,45,20,أغذية,وصف اختياري
+            </p>
+            <textarea
+              className="w-full h-40 rounded-xl border border-[#E4E7E2] p-2 text-xs"
+              dir="rtl"
+              placeholder={'زيتون مكبوس,45,20\nجبنة بيضاء,30,15'}
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+            />
+            {csvText.trim() && (
+              <p className="text-[11px] font-bold text-[#153D35]">
+                أسطر صالحة للاستيراد:{' '}
+                {
+                  csvText
+                    .split('\n')
+                    .map((l) => l.trim())
+                    .filter((l) => {
+                      if (!l) return false;
+                      const cols = l.split(',').map((c) => c.trim());
+                      return cols[0] && cols[1] && !isNaN(Number(cols[1]));
+                    }).length
+                }
+              </p>
+            )}
+          </div>
         </ModalDialog>
       </div>
     );
@@ -2437,6 +2754,11 @@ export function MerchantApp() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!prodForm.name.trim() || !prodForm.price) return;
+            const variantList = prodForm.variants
+              .map((v) => ({ ...v, color: v.color.trim(), size: v.size.trim() }))
+              .filter((v) => v.color || v.size);
+            const variantStock = variantList.reduce((n, v) => n + (Number(v.stock) || 0), 0);
+            const totalStock = variantList.length > 0 ? variantStock : Number(prodForm.stock) || 0;
             const payload = {
               storeId: currentStore.id,
               categoryId: prodForm.categoryId,
@@ -2455,9 +2777,14 @@ export function MerchantApp() {
                 .split(',')
                 .map((s) => s.trim())
                 .filter(Boolean),
-              stock: Number(prodForm.stock) || 0,
-              available: (Number(prodForm.stock) || 0) > 0,
+              stock: totalStock,
+              available: totalStock > 0,
               archived: false,
+              variants: variantList,
+              colorImages: prodForm.colorImages,
+              lowStockThreshold: prodForm.lowStockThreshold
+                ? Number(prodForm.lowStockThreshold)
+                : undefined,
             };
             if (editingProductId) {
               updateProduct(editingProductId, payload);
@@ -2517,6 +2844,198 @@ export function MerchantApp() {
             value={prodForm.colors}
             onChange={(e) => setProdForm({ ...prodForm, colors: e.target.value })}
           />
+          <TextInput
+            label="حد تنبيه نقص المخزون (اختياري، الافتراضي 3)"
+            type="number"
+            value={prodForm.lowStockThreshold}
+            onChange={(e) => setProdForm({ ...prodForm, lowStockThreshold: e.target.value })}
+          />
+
+          {/* Variants: independent color x size rows with their own stock and optional price */}
+          <div className="space-y-2 rounded-xl border border-[#E4E7E2] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#252A28]">متغيرات المنتج (مخزون مستقل لكل لون/مقاس)</span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  className="px-2.5 py-1 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[11px] font-bold cursor-pointer"
+                  onClick={() => {
+                    const cs = prodForm.colors.split(',').map((s) => s.trim()).filter(Boolean);
+                    const ss = prodForm.sizes.split(',').map((s) => s.trim()).filter(Boolean);
+                    const colors = cs.length > 0 ? cs : [''];
+                    const sizes = ss.length > 0 ? ss : [''];
+                    const generated: ProductVariant[] = [];
+                    for (const color of colors) {
+                      for (const size of sizes) {
+                        if (!generated.some((g) => g.color === color && g.size === size)) {
+                          generated.push({
+                            id: `var-${crypto.randomUUID()}`,
+                            color,
+                            size,
+                            stock: Number(prodForm.stock) || 0,
+                          });
+                        }
+                      }
+                    }
+                    setProdForm((prev) => ({ ...prev, variants: generated }));
+                  }}
+                >
+                  توليد من الألوان والمقاسات
+                </button>
+                <button
+                  type="button"
+                  className="px-2.5 py-1 rounded-lg bg-[#153D35] text-white text-[11px] font-bold cursor-pointer"
+                  onClick={() =>
+                    setProdForm((prev) => ({
+                      ...prev,
+                      variants: [
+                        ...prev.variants,
+                        { id: `var-${crypto.randomUUID()}`, color: '', size: '', stock: 0 },
+                      ],
+                    }))
+                  }
+                >
+                  + متغير
+                </button>
+              </div>
+            </div>
+            {prodForm.variants.length === 0 ? (
+              <p className="text-[11px] text-[#78827D]">
+                بدون متغيرات يُستخدم حقل المخزون الواحد أعلاه. أضف متغيرات لتتبع المخزون لكل لون ومقاس على حدة.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {prodForm.variants.map((v, idx) => (
+                  <div key={v.id} className="grid grid-cols-6 gap-1.5 items-end">
+                    <input
+                      className="col-span-2 h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs"
+                      placeholder="اللون"
+                      value={v.color}
+                      onChange={(e) =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.map((x, i) =>
+                            i === idx ? { ...x, color: e.target.value } : x
+                          ),
+                        }))
+                      }
+                    />
+                    <input
+                      className="h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs"
+                      placeholder="المقاس"
+                      value={v.size}
+                      onChange={(e) =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.map((x, i) =>
+                            i === idx ? { ...x, size: e.target.value } : x
+                          ),
+                        }))
+                      }
+                    />
+                    <input
+                      className="h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                      placeholder="المخزون"
+                      type="number"
+                      value={String(v.stock)}
+                      onChange={(e) =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.map((x, i) =>
+                            i === idx ? { ...x, stock: Number(e.target.value) || 0 } : x
+                          ),
+                        }))
+                      }
+                    />
+                    <input
+                      className="h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                      placeholder="سعر خاص"
+                      type="number"
+                      value={v.price != null ? String(v.price) : ''}
+                      onChange={(e) =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.map((x, i) =>
+                            i === idx
+                              ? { ...x, price: e.target.value ? Number(e.target.value) : undefined }
+                              : x
+                          ),
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      aria-label="حذف المتغير"
+                      className="h-9 rounded-lg text-[#B54747] hover:bg-[#B54747]/10 cursor-pointer"
+                      onClick={() =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.filter((_, i) => i !== idx),
+                        }))
+                      }
+                    >
+                      <Trash2 className="w-3.5 h-3.5 mx-auto" />
+                    </button>
+                  </div>
+                ))}
+                <p className="text-[11px] text-[#78827D]">
+                  "سعر خاص" اختياري: اتركه فارغاً ليُستخدم سعر المنتج الأساسي.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Per-color images */}
+          {prodForm.images.length > 0 &&
+            prodForm.colors.split(',').map((s) => s.trim()).filter(Boolean).length > 0 && (
+              <div className="space-y-2 rounded-xl border border-[#E4E7E2] p-3">
+                <div className="text-xs font-bold text-[#252A28]">صور كل لون (تظهر عند اختيار اللون)</div>
+                {prodForm.colors
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .map((color) => (
+                    <div key={color} className="space-y-1">
+                      <span className="text-[11px] font-bold text-[#78827D]">{color}</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {prodForm.images.map((url, idx) => {
+                          const selected = (prodForm.colorImages[color] ?? []).includes(url);
+                          return (
+                            <button
+                              key={url + idx}
+                              type="button"
+                              onClick={() =>
+                                setProdForm((prev) => {
+                                  const current = prev.colorImages[color] ?? [];
+                                  const next = selected
+                                    ? current.filter((u) => u !== url)
+                                    : [...current, url];
+                                  return {
+                                    ...prev,
+                                    colorImages: { ...prev.colorImages, [color]: next },
+                                  };
+                                })
+                              }
+                              className={`w-11 h-11 rounded-lg overflow-hidden border-2 cursor-pointer ${
+                                selected ? 'border-[#153D35]' : 'border-[#E4E7E2] opacity-50'
+                              }`}
+                            >
+                              <ImageWithFallback
+                                src={url}
+                                alt={`${color} ${idx + 1}`}
+                                className="w-full h-full object-cover"
+                                fallbackTitle="صورة"
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                <p className="text-[11px] text-[#78827D]">اللون بدون صور محددة يعرض كل صور المنتج.</p>
+              </div>
+            )}
+
           <div className="space-y-2">
             <div className="text-xs font-bold text-[#252A28]">
               صور المنتج ({prodForm.images.length}/{planLimits.maxImagesPerProduct} حسب باقتك)

@@ -118,6 +118,17 @@ export interface ProductReview {
   date: string;
 }
 
+export interface ProductVariant {
+  id: string;
+  color: string;
+  size: string;
+  /** Price override; undefined = the product price. */
+  price?: number;
+  stock: number;
+  /** Alert threshold; undefined = the product threshold, else 3. */
+  lowStockThreshold?: number;
+}
+
 export interface Product {
   id: string;
   storeId: string;
@@ -130,6 +141,11 @@ export interface Product {
   sizes: string[];
   colors: string[];
   stock: number;
+  /** Independent color x size rows. Empty = a plain product using `stock`. */
+  variants: ProductVariant[];
+  /** Color name -> image urls shown when the buyer picks that color. */
+  colorImages?: Record<string, string[]>;
+  lowStockThreshold?: number;
   available: boolean;
   archived: boolean;
   /** Hidden because the store's plan limit shrank; restored on renewal. Never deleted. */
@@ -150,6 +166,8 @@ export interface CartItem {
   quantity: number;
   selectedSize?: string;
   selectedColor?: string;
+  /** Set when the product has variants; the database deducts this row's stock. */
+  variantId?: string;
 }
 
 export interface OrderTimelineEntry {

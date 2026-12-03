@@ -71,6 +71,7 @@ import {
   addToStoreCart,
   appendOrderTimeline,
   addPlanMonth,
+  addPlanMonths,
   appendProductReview,
   localDateString,
   nowStamp,
@@ -216,6 +217,8 @@ interface MarketplaceContextValue {
   requestPlanUpgrade: (storeId: string, tier: PlanTier, inviteCode?: string, billingPeriod?: 'monthly' | 'yearly') => Promise<{ paymentId: string; amount: number; kind: 'new' | 'renewal' | 'upgrade'; billingPeriod: 'monthly' | 'yearly' } | null>;
   schedulePlanChange: (storeId: string, tier: PlanTier | null) => Promise<boolean>;
   adminActivatePlanPayment: (paymentId: string) => Promise<void>;
+  /** Admin: grant a plan to a store directly (free never expires; paid gets `months` from today). */
+  adminGrantStorePlan: (storeId: string, plan: PlanTier, months: number) => Promise<boolean>;
   updatePlan: (planId: PlanTier, patch: Partial<SubscriptionPlan>) => void;
   /** Invites a staff member (server sends the email) and reloads the team. Returns an error message or null. */
   inviteStaff: (member: Omit<StaffMember, 'id' | 'lastActivity' | 'userId' | 'active'>) => Promise<string | null>;
@@ -1094,6 +1097,46 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     }
   };
 
+  const adminGrantStorePlan: MarketplaceContextValue['adminGrantStorePlan'] = async (storeId, plan, months) => {
+    const target = stores.find((st) => st.id === storeId);
+    if (!target) return false;
+    const client = getSupabaseClient();
+    let start = localDateString();
+    let end = addPlanMonths(start, plan === 'free' ? 1 : months);
+    if (client && isSupabaseConfigured) {
+      const { data, error } = await client.rpc('admin_grant_store_plan', {
+        p_store_id: storeId,
+        p_plan: plan,
+        p_months: plan === 'free' ? 1 : months,
+      });
+      if (error) {
+        showToast(`تعذر منح الباقة: ${error.message}`, 'danger');
+        return false;
+      }
+      const d = data as { plan_start_date?: string; plan_end_date?: string } | null;
+      if (d?.plan_start_date) start = d.plan_start_date;
+      if (d?.plan_end_date) end = d.plan_end_date;
+    }
+    setStores((prev) =>
+      prev.map((st) =>
+        st.id === storeId
+          ? { ...st, plan, planStartDate: start, planEndDate: end, billingPeriod: 'monthly', nextPlan: undefined }
+          : st
+      )
+    );
+    void fetchSupabaseMarketplaceData().then((remote) => {
+      if (remote) setProducts(remote.products);
+    });
+    pushAudit(
+      'منح باقة للمتجر',
+      `${target.name} (@${target.username})`,
+      plan === 'free' ? 'الباقة المجانية (بدون انتهاء)' : `خطة ${plan} لمدة ${months} شهر حتى ${end}`,
+      'info'
+    );
+    showToast('تم منح الباقة للمتجر', 'success');
+    return true;
+  };
+
   const reloadTeam = async () => {
     const team = await fetchTeamData();
     if (!team) return;
@@ -1620,6 +1663,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         requestPlanUpgrade,
         schedulePlanChange,
         adminActivatePlanPayment,
+        adminGrantStorePlan,
         updatePlan,
         inviteStaff,
         toggleStaffActive,

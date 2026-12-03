@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Archive, ArrowRight, BadgeCheck, Ban, ExternalLink, Phone } from 'lucide-react';
 import type {
   AuditLogEntry,
+  PlanTier,
   ContentReport,
   Order,
   OrderComplaint,
@@ -15,7 +16,9 @@ import {
   PLAN_LIMITS,
   PROBLEM_REPORT_STATUS_LABELS,
   PROBLEM_TYPE_OPTIONS,
+  addPlanMonths,
   formatMaxProducts,
+  localDateString,
 } from '../../utils/marketplace';
 import { Button, ImageWithFallback, StatCard, StatusBadge, VerifiedBadge } from '../ui/DesignSystemKit';
 
@@ -35,6 +38,7 @@ interface StoreDetailProps {
   onReactivate: () => void;
   onToggleProductHidden: (product: Product) => void;
   onOpenReports: () => void;
+  onGrantPlan: (plan: PlanTier, months: number) => Promise<boolean>;
 }
 
 const STATUS_LABEL: Record<Store['status'], string> = {
@@ -89,6 +93,13 @@ export function StoreDetail(props: StoreDetailProps) {
   const storeAudit = auditLogs.filter((a) => a.target.includes(tag)).slice(0, 8);
   const plan = PLAN_LIMITS[store.plan];
   const typeLabel = (k: string) => PROBLEM_TYPE_OPTIONS.find((o) => o.id === k)?.label || k;
+  const [grantPlan, setGrantPlan] = useState<PlanTier>(store.plan === 'free' ? 'pro' : store.plan);
+  const [grantMonths, setGrantMonths] = useState(1);
+  const [granting, setGranting] = useState(false);
+  const grantEnd = grantPlan === 'free' ? '' : addPlanMonths(localDateString(), grantMonths);
+  const grantLimit = PLAN_LIMITS[grantPlan].maxProducts;
+  const overLimit = storeProducts.filter((p) => !p.archived).length > grantLimit;
+  const isFree = store.plan === 'free';
   const wa = (store.whatsapp || store.phone || '').replace(/\D/g, '');
 
   return (
@@ -189,9 +200,72 @@ export function StoreDetail(props: StoreDetailProps) {
 
         <Section title="الباقة والمدفوعات" count={storePayments.length}>
           <Row label="الباقة" value={plan.label} />
-          <Row label="تبدأ" value={store.planStartDate} />
-          <Row label="تنتهي" value={store.planEndDate} />
+          {isFree ? (
+            <Row label="المدة" value="الباقة المجانية دائمة، لا تنتهي" />
+          ) : (
+            <>
+              <Row label="تبدأ" value={store.planStartDate} />
+              <Row label="تنتهي" value={store.planEndDate} />
+            </>
+          )}
           <Row label="الحد الأقصى للصور لكل منتج" value={plan.maxImagesPerProduct} />
+          <div className="rounded-xl bg-[#F6F4EE] p-3 space-y-2" data-testid="grant-plan">
+            <div className="text-xs font-extrabold text-[#252A28]">منح باقة للمتجر</div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-[11px] text-[#78827D] space-y-1">
+                الباقة
+                <select
+                  value={grantPlan}
+                  onChange={(e) => setGrantPlan(e.target.value as PlanTier)}
+                  className="w-full rounded-xl border border-[#E4E7E2] bg-white px-2 py-2 text-xs text-[#252A28]"
+                >
+                  {(Object.keys(PLAN_LIMITS) as PlanTier[]).map((id) => (
+                    <option key={id} value={id}>
+                      {PLAN_LIMITS[id].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {grantPlan !== 'free' && (
+                <label className="text-[11px] text-[#78827D] space-y-1">
+                  المدة
+                  <select
+                    value={grantMonths}
+                    onChange={(e) => setGrantMonths(Number(e.target.value))}
+                    className="w-full rounded-xl border border-[#E4E7E2] bg-white px-2 py-2 text-xs text-[#252A28]"
+                  >
+                    {[1, 3, 6, 12].map((m) => (
+                      <option key={m} value={m}>
+                        {m === 1 ? 'شهر' : m === 12 ? 'سنة' : `${m} أشهر`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            <p className="text-[11px] text-[#78827D]">
+              {grantPlan === 'free'
+                ? 'ترجع للباقة المجانية، وهي دائمة بلا انتهاء.'
+                : `تبدأ اليوم وتنتهي ${grantEnd}. بدون أي دفع.`}
+            </p>
+            {overLimit && (
+              <p className="text-[11px] text-[#B54747]">
+                المتجر عنده منتجات أكثر من حد هذه الباقة ({formatMaxProducts(grantLimit)}). الأقدم يبقى ظاهراً والباقي يُخفى تلقائياً ولا يُحذف.
+              </p>
+            )}
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={granting || (grantPlan === store.plan && grantPlan === 'free')}
+              onClick={async () => {
+                setGranting(true);
+                await props.onGrantPlan(grantPlan, grantMonths);
+                setGranting(false);
+              }}
+            >
+              {granting ? 'جارٍ المنح...' : 'منح الباقة'}
+            </Button>
+          </div>
           {storePayments.slice(0, 5).map((p) => (
             <Row key={p.id} label={p.date} value={`${p.description} · ₪${p.amount} · ${p.status}`} />
           ))}

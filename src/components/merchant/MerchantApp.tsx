@@ -1484,7 +1484,9 @@ export function MerchantApp() {
             </span>
           </div>
           <div className="text-xs text-white/90 tabular-nums">
-            من {currentStore.planStartDate} إلى {currentStore.planEndDate}
+            {currentStore.plan === 'free'
+              ? 'الباقة المجانية دائمة ولا تنتهي'
+              : `من ${currentStore.planStartDate} إلى ${currentStore.planEndDate}`}
           </div>
           <div className="text-xs text-white/80 tabular-nums">
             الحد المسموح: {isUnlimitedProducts(planLimits.maxProducts) ? 'غير محدود' : `${planLimits.maxProducts} منتجاً`}

@@ -110,4 +110,5 @@ export const INITIAL_PLATFORM_SETTINGS: PlatformSettings = {
   yearlyDiscountPercent: 17,
   referralRewardPercent: 20,
   referralMonthlyCap: 5,
+  adCreditPrice: 1,
 };

@@ -146,7 +146,9 @@ const AD_CAMPAIGN_STATUS_LABELS: Record<string, string> = {
 };
 
 function AdminAdsPanel({ stores }: { stores: Store[] }) {
-  const { showToast } = useMarketplace();
+  const { showToast, platformSettings, updatePlatformSettings } = useMarketplace();
+  const [priceInput, setPriceInput] = useState('');
+  const [priceBusy, setPriceBusy] = useState(false);
   const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
   const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
   const [creditStoreId, setCreditStoreId] = useState('');
@@ -213,8 +215,33 @@ function AdminAdsPanel({ stores }: { stores: Store[] }) {
           </Button>
         </div>
         <p className="text-[11px] text-[#78827D]">
-          التسعير لم يُحدد بعد: لا يوجد أي خصم تلقائي من الرصيد حالياً.
+          التسعير الإعلاني لم يُحدد بعد: لا يوجد أي خصم تلقائي من الرصيد حالياً.
         </p>
+        <div className="flex items-end gap-2 border-t border-[#E4E7E2] pt-2">
+          <TextInput
+            label={`سعر الرصيدة بالشيكل (الحالي: ${platformSettings?.adCreditPrice ?? 1})`}
+            type="number"
+            value={priceInput}
+            onChange={(e) => setPriceInput(e.target.value)}
+            placeholder="مثال: 2"
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={priceBusy || !Number(priceInput)}
+            onClick={() => {
+              setPriceBusy(true);
+              void updatePlatformSettings({ adCreditPrice: Number(priceInput) })
+                .then(() => {
+                  showToast('حُدّث سعر الرصيد', 'success');
+                  setPriceInput('');
+                })
+                .finally(() => setPriceBusy(false));
+            }}
+          >
+            حفظ السعر
+          </Button>
+        </div>
         {(ledger ?? []).slice(0, 8).map((r) => (
           <div key={r.id} className="flex items-center justify-between text-[11px] text-[#78827D] border-t border-[#E4E7E2] pt-1.5">
             <span>{storeName(r.storeId)} · {r.note}</span>

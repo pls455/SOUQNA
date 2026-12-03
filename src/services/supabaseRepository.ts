@@ -230,6 +230,7 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
           yearlyDiscountPercent: Number(settingsRes.data.yearly_discount_percent ?? 17),
           referralRewardPercent: Number(settingsRes.data.referral_reward_percent ?? 20),
           referralMonthlyCap: Number(settingsRes.data.referral_monthly_cap ?? 5),
+          adCreditPrice: Number(settingsRes.data.ad_credit_price ?? 1),
         }
       : null;
 
@@ -449,6 +450,7 @@ export async function persistPlatformSettingsToSupabase(
       yearly_discount_percent: Math.min(90, Math.max(0, Math.round(settings.yearlyDiscountPercent))),
       referral_reward_percent: Math.min(100, Math.max(0, Math.round(settings.referralRewardPercent))),
       referral_monthly_cap: Math.min(100, Math.max(0, Math.round(settings.referralMonthlyCap))),
+      ad_credit_price: Math.min(10000, Math.max(0.5, Number(settings.adCreditPrice) || 1)),
     })
     .eq('id', 1);
   return !error;

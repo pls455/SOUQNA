@@ -76,7 +76,8 @@ import {
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
 import { MerchantStartCards } from './MerchantStartCards';
-import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
+import {
+  createAdCreditPayment, previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
 import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import {
@@ -149,7 +150,10 @@ const AD_STATUS_LABELS: Record<string, string> = {
 };
 
 function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Product[] }) {
-  const { showToast } = useMarketplace();
+  const { showToast, platformSettings } = useMarketplace();
+  const creditPrice = platformSettings?.adCreditPrice ?? 1;
+  const [topupCredits, setTopupCredits] = useState('');
+  const [topupBusy, setTopupBusy] = useState(false);
   const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
   const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
   const [counts, setCounts] = useState<Record<string, { impressions: number; clicks: number }>>({});
@@ -183,8 +187,59 @@ function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Pr
         <h2 className="text-xs font-extrabold text-[#153D35]">رصيدك الإعلاني</h2>
         <p className="text-2xl font-extrabold text-[#252A28] tabular-nums">{balance} ₪</p>
         <p className="text-[11px] text-[#78827D]">
-          الشحن يدوي عبر واتساب مع الإدارة وتسجّله الإدارة هنا. تسعير الإعلانات سيُحدد لاحقاً ولا يُخصم أي رصيد حالياً.
+          سعر الرصيد: {creditPrice} ₪ للرصيدة الواحدة (تحدده الإدارة). لا يُخصم أي رصيد حالياً — تفعيل الخصم يأتي مع تسعير الإعلانات.
         </p>
+        <div className="space-y-2 border-t border-[#E4E7E2] pt-2">
+          <TextInput
+            label="اشحن رصيدك"
+            type="number"
+            value={topupCredits}
+            onChange={(e) => setTopupCredits(e.target.value)}
+            placeholder="عدد الرصيدات المطلوبة"
+          />
+          {Number(topupCredits) > 0 && (
+            <p className="text-[11px] text-[#153D35] font-bold tabular-nums">
+              الإجمالي: {Math.round(Number(topupCredits) * creditPrice * 100) / 100} ₪
+            </p>
+          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={topupBusy || !Number(topupCredits)}
+              onClick={() => {
+                setTopupBusy(true);
+                void createAdCreditPayment(storeId, Math.floor(Number(topupCredits)))
+                  .then((res) => {
+                    if (res.checkoutUrl) {
+                      window.location.href = res.checkoutUrl;
+                    } else {
+                      showToast('سُجّل الطلب', 'success');
+                    }
+                  })
+                  .catch((err: Error) => showToast(err.message || 'تعذر بدء الدفع الأونلاين', 'danger'))
+                  .finally(() => setTopupBusy(false));
+              }}
+            >
+              {topupBusy ? 'جارِ التحويل...' : 'شحن أونلاين (Karam Pay)'}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const msg = `أرغب بشحن رصيد إعلاني لمتجري (${Number(topupCredits) || ''} رصيدة)`;
+                const phone = (platformSettings?.supportWhatsapp || '').replace(/\D/g, '');
+                if (phone) {
+                  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
+                } else {
+                  showToast('رقم واتساب الإدارة غير مضبوط', 'danger');
+                }
+              }}
+            >
+              شحن عبر واتساب
+            </Button>
+          </div>
+        </div>
         {(ledger ?? []).slice(0, 5).map((r) => (
           <div key={r.id} className="flex items-center justify-between text-[11px] text-[#78827D] border-t border-[#E4E7E2] pt-1.5">
             <span>{r.note || (r.kind === 'manual_credit' ? 'شحن رصيد' : 'تعديل')}</span>

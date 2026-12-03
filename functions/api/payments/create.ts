@@ -24,7 +24,7 @@ export const onRequestPost = async (ctx: PagesContext) => {
     return json({ ok: false, error: 'محاولات كثيرة. انتظر دقيقة ثم أعد المحاولة.' }, 429);
   }
   const body = await ctx.request.json().catch(() => ({})) as {
-    storeId?: string; service?: string; planId?: string; serviceId?: string; inviteCode?: string; billingPeriod?: string;
+    storeId?: string; service?: string; planId?: string; serviceId?: string; inviteCode?: string; billingPeriod?: string; credits?: number;
   };
   if (!body.storeId?.trim()) return json({ ok: false, error: 'معرف المتجر مطلوب.' }, 400);
   const isSubscription = body.service === 'subscription';
@@ -61,6 +61,51 @@ export const onRequestPost = async (ctx: PagesContext) => {
     amount = p.amount;
     description = `SOUQNA subscription ${body.planId}`;
     planForInvoice = body.planId;
+  } else if (body.service === 'ad_credit') {
+    // Ad credit top-up. Priced server-side from the admin-set platform
+    // setting; the client only chooses how many credits it wants.
+    // Ownership check: the caller must own the store being topped up.
+    const priv = await supabaseRest(ctx, 'rpc/get_store_private', { method: 'POST', body: {} }).catch(() => null);
+    const privRows = Array.isArray(priv?.data) ? (priv!.data as { store_id?: string; owner_id?: string }[]) : [];
+    const owned = privRows.find((r) => r.store_id === storeId);
+    if (!owned || owned.owner_id !== auth.userId) {
+      return json({ ok: false, error: 'لا تملك صلاحية شحن رصيد لهذا المتجر.' }, 403);
+    }
+    const credits = Math.floor(Number(body.credits));
+    if (!Number.isFinite(credits) || credits < 1 || credits > 10000) {
+      return json({ ok: false, error: 'عدد الرصيد المطلوب غير صالح (1 - 10000).' }, 400);
+    }
+    const settingsRes = await supabaseRest(ctx, 'platform_settings?id=eq.1&select=ad_credit_price', { method: 'GET' }).catch(() => null);
+    const priceRow = Array.isArray(settingsRes?.data) ? (settingsRes!.data as { ad_credit_price?: number }[])[0] : undefined;
+    const price = Number(priceRow?.ad_credit_price);
+    if (!Number.isFinite(price) || price <= 0) {
+      return json({ ok: false, error: 'سعر رصيد الإعلانات غير مضبوط بعد من الإدارة.' }, 503);
+    }
+    if (idemKey) {
+      const existing = await supabaseRest(ctx, `payments?idempotency_key=eq.${encodeURIComponent(idemKey)}&store_id=eq.${encodeURIComponent(storeId)}&status=in.(pending,processing)&select=id,status,checkout_url`, { method: 'GET' }).catch(() => null);
+      const row = Array.isArray(existing?.data) ? (existing!.data as { id: string; status: string; checkout_url?: string }[])[0] : undefined;
+      if (row?.id) {
+        return json({ ok: true, paymentId: row.id, status: row.status, checkoutUrl: row.checkout_url || null, idempotent: true });
+      }
+    }
+    paymentId = crypto.randomUUID();
+    amount = Math.round(credits * price * 100) / 100;
+    description = `SOUQNA ad credit x${credits}`;
+    // Server-to-server write: the client-write guard blocks ad_credit inserts
+    // from merchant tokens so pricing stays server-side only.
+    const insert = await supabaseRest(ctx, 'payments', {
+      method: 'POST',
+      prefer: 'return=minimal',
+      serviceRole: true,
+      body: {
+        id: paymentId, store_id: storeId, store_name: '', type: 'ad_credit', description,
+        amount, status: 'processing', currency: 'ILS', ad_credits: credits,
+        ...(idemKey ? { idempotency_key: idemKey } : {}),
+      },
+    }).catch(() => null);
+    if (!insert || !insert.ok) {
+      return json({ ok: false, error: 'تعذر تسجيل عملية شحن الرصيد.' }, 500);
+    }
   } else {
     amount = body.serviceId ? PLATFORM_PRICES[body.serviceId] : undefined;
     if (!amount) return json({ ok: false, error: 'الخدمة أو الخطة غير مؤهلة للدفع.' }, 400);

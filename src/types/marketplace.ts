@@ -412,6 +412,8 @@ export interface PlatformSettings {
   yearlyDiscountPercent: number;
   referralRewardPercent: number;
   referralMonthlyCap: number;
+  /** Admin-set price (ILS) per ad credit. */
+  adCreditPrice: number;
 }
 
 export type ProblemTypeKey =

@@ -37,6 +37,7 @@ export function InstallPrompt() {
   const [hidden, setHidden] = useState(dismissedRecently());
   const [typing, setTyping] = useState(false);
   const [ready, setReady] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
 
   // Never cover a form: wait a bit before showing, and hide while a field is focused.
   useEffect(() => {
@@ -45,10 +46,14 @@ export function InstallPrompt() {
       el instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
     const onIn = (e: FocusEvent) => isField(e.target) && setTyping(true);
     const onOut = () => setTyping(false);
+    const poll = window.setInterval(() => {
+      setModalOpen(!!document.querySelector('[role="dialog"]:not([aria-label="تثبيت تطبيق سوقنا"])'));
+    }, 1000);
     document.addEventListener('focusin', onIn);
     document.addEventListener('focusout', onOut);
     return () => {
       window.clearTimeout(t);
+      window.clearInterval(poll);
       document.removeEventListener('focusin', onIn);
       document.removeEventListener('focusout', onOut);
     };
@@ -67,7 +72,7 @@ export function InstallPrompt() {
 
   if (hidden || isStandalone()) return null;
   if (!deferred && !showIosHint) return null;
-  if (!ready || typing) return null;
+  if (!ready || typing || modalOpen) return null;
 
   const dismiss = () => {
     try {

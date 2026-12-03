@@ -162,6 +162,7 @@ export function AdminApp() {
     updateComplaintStatus,
     toggleUserStatus,
     adminActivatePlanPayment,
+    adminGrantStorePlan,
     updatePlatformSettings,
     resetDemoData,
     signOut,
@@ -759,6 +760,7 @@ export function AdminApp() {
               onReactivate={() => updateStoreStatus(detailStore.id, 'approved', 'إعادة تفعيل المتجر من الإدارة')}
               onToggleProductHidden={(p) => updateProduct(p.id, { archived: !p.archived })}
               onOpenReports={() => setAdminScreen('reports')}
+              onGrantPlan={(plan, months) => adminGrantStorePlan(detailStore.id, plan, months)}
             />
           );
         }

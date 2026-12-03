@@ -1285,6 +1285,9 @@ export function AdminApp() {
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-bold text-[#252A28]">{rep.targetName}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">
+                        {rep.targetType === 'review' ? 'مراجعة' : rep.targetType === 'store' ? 'متجر' : 'منتج'}
+                      </span>
                       <StatusBadge
                         tone={
                           rep.status === 'open'

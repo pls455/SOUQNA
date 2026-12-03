@@ -11,6 +11,7 @@ import {
   Flag,
   GitCompareArrows,
   Heart,
+  ImagePlus,
   Home,
   LayoutGrid,
   MapPin,
@@ -31,6 +32,7 @@ import {
   XCircle,
   ZoomIn,
 } from 'lucide-react';
+import { uploadMediaImage } from '../../services/cloudflareMedia';
 import { GAZA_REGIONS } from '../../data/seedData';
 import {
   signInSupabaseEmail,
@@ -106,6 +108,11 @@ export function BuyerApp() {
     toggleFollowStore,
     compareIds,
     toggleCompare,
+    reportReview,
+    notifications,
+    markNotificationRead,
+    notificationPrefs,
+    setNotificationPref,
     clearCompare,
     toggleFavorite,
     searchHistory,
@@ -308,7 +315,9 @@ export function BuyerApp() {
   const [reviewAuthor, setReviewAuthor] = useState(buyerAccount.signedIn ? buyerAccount.name : '');
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [reviewComment, setReviewComment] = useState('');
+  const [reviewImages, setReviewImages] = useState<string[]>([]);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [reportingReviewId, setReportingReviewId] = useState<string | null>(null);
 
   // Saved address form
   const [newAddrRegion, setNewAddrRegion] = useState<GazaRegion>('مدينة غزة');
@@ -1575,6 +1584,37 @@ export function BuyerApp() {
                       <span className="text-[#D5A64A] tabular-nums">★ {rev.rating}</span>
                     </div>
                     <p className="text-xs text-[#78827D]">{rev.comment}</p>
+                    {(rev.images ?? []).length > 0 && (
+                      <div className="flex gap-1.5 flex-wrap">
+                        {(rev.images ?? []).map((img) => (
+                          <img
+                            key={img}
+                            src={img}
+                            alt="صورة من المراجعة"
+                            className="w-14 h-14 rounded-lg object-cover border border-[#E4E7E2]"
+                            loading="lazy"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {rev.merchantReply && (
+                      <div className="rounded-xl bg-[#E6EFEA] border border-[#153D35]/15 p-2 space-y-0.5">
+                        <span className="block text-[10px] font-bold text-[#153D35]">رد المتجر</span>
+                        <p className="text-xs text-[#252A28]">{rev.merchantReply}</p>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      disabled={reportingReviewId === rev.id}
+                      onClick={() => {
+                        setReportingReviewId(rev.id);
+                        void reportReview(rev.id, `مراجعة على ${product.name}`, 'مراجعة مسيئة أو مخالفة')
+                          .finally(() => setReportingReviewId(null));
+                      }}
+                      className="text-[10px] text-[#B54747] hover:underline cursor-pointer"
+                    >
+                      إبلاغ عن المراجعة
+                    </button>
                   </div>
                 ))}
               </div>
@@ -1590,11 +1630,13 @@ export function BuyerApp() {
                   author: reviewAuthor.trim(),
                   rating: reviewRating,
                   comment: reviewComment.trim(),
+                  images: reviewImages,
                 })
                   .then((res) => {
                     if (res.ok) {
                       setReviewComment('');
                       setReviewRating(5);
+                      setReviewImages([]);
                     } else if (res.error === 'already_reviewed') {
                       showToast('لقد قيّمت هذا المنتج من قبل', 'info');
                     } else {
@@ -1638,6 +1680,46 @@ export function BuyerApp() {
                 placeholder="شارك تجربتك حول الجودة والتغليف..."
                 required
               />
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-bold text-[#252A28]">صور مع التقييم (اختياري، حتى 3)</span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {reviewImages.map((img) => (
+                    <div key={img} className="relative">
+                      <img src={img} alt="" className="w-14 h-14 rounded-lg object-cover border border-[#E4E7E2]" />
+                      <button
+                        type="button"
+                        aria-label="إزالة الصورة"
+                        onClick={() => setReviewImages((prev) => prev.filter((u) => u !== img))}
+                        className="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-[#B54747] text-white text-[10px] flex items-center justify-center cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {reviewImages.length < 3 && (
+                    <label className="w-14 h-14 rounded-lg border border-dashed border-[#C4CCC7] flex items-center justify-center text-[#78827D] cursor-pointer">
+                      <ImagePlus className="w-4 h-4" />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          void uploadMediaImage(file, 'proofs').then((res) => {
+                            if (res.ok && res.url) {
+                              setReviewImages((prev) => [...prev, res.url as string].slice(0, 3));
+                            } else {
+                              showToast(res.error || 'تعذر رفع الصورة', 'danger');
+                            }
+                          });
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
               <Button type="submit" variant="secondary" size="sm" className="w-full" disabled={reviewBusy}>
                 {reviewBusy ? 'جارِ الإرسال...' : 'إرسال التقييم'}
               </Button>
@@ -2935,8 +3017,61 @@ export function BuyerApp() {
         )}
 
         {accountTab === 'notifications' && (
-          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
-            لا توجد إشعارات بعد. ستصلك هنا تحديثات حالة طلباتك.
+          <div className="space-y-3">
+            {buyerAccount.signedIn && (
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2">
+                <h3 className="text-xs font-extrabold text-[#252A28]">تفضيلات الإشعارات</h3>
+                {(
+                  [
+                    ['orderUpdates', 'تحديثات الطلبات'],
+                    ['newProducts', 'منتجات جديدة من متاجر أتابعها'],
+                    ['offers', 'العروض والتخفيضات'],
+                    ['priceDrops', 'انخفاض أسعار المفضلة'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center justify-between gap-2 text-xs text-[#252A28] cursor-pointer">
+                    <span>{label}</span>
+                    <input
+                      type="checkbox"
+                      checked={notificationPrefs[key]}
+                      onChange={(e) => setNotificationPref(key, e.target.checked)}
+                      className="w-4 h-4 accent-[#153D35]"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+            {!buyerAccount.signedIn ? (
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+                سجّل الدخول لتصلك الإشعارات هنا.
+              </div>
+            ) : notifications.length === 0 ? (
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+                لا توجد إشعارات بعد. ستصلك هنا تحديثات حالة طلباتك والعروض.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {notifications.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => markNotificationRead(n.id)}
+                    className={`w-full text-right rounded-2xl border p-3 space-y-1 cursor-pointer ${
+                      n.readAt ? 'bg-white border-[#E4E7E2]' : 'bg-[#E6EFEA]/60 border-[#153D35]/25'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#252A28]">{n.title}</span>
+                      {!n.readAt && <span className="w-2 h-2 rounded-full bg-[#2F7D58] shrink-0" />}
+                    </div>
+                    {n.body && <p className="text-[11px] text-[#78827D]">{n.body}</p>}
+                    <span className="block text-[10px] text-[#A8B0AB] tabular-nums">
+                      {n.createdAt.slice(0, 10)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

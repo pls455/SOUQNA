@@ -20,6 +20,7 @@ export type MerchantScreenId =
   | 'products'
   | 'orders'
   | 'analytics'
+  | 'reviews'
   | 'coupons'
   | 'subscriptions'
   | 'staff'
@@ -124,7 +125,42 @@ export interface ProductReview {
   rating: number;
   comment: string;
   date: string;
+  images?: string[];
+  merchantReply?: string;
+  merchantReplyAt?: string;
 }
+
+export type NotificationType =
+  | 'order_created'
+  | 'order_status'
+  | 'payment'
+  | 'new_product'
+  | 'new_offer'
+  | 'price_drop'
+  | string;
+
+export interface AppNotification {
+  id: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationPrefs {
+  orderUpdates: boolean;
+  newProducts: boolean;
+  offers: boolean;
+  priceDrops: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  orderUpdates: true,
+  newProducts: true,
+  offers: true,
+  priceDrops: true,
+};
 
 export interface ProductVariant {
   id: string;
@@ -327,7 +363,7 @@ export interface PlatformUser {
 
 export interface ContentReport {
   id: string;
-  targetType: 'product' | 'store';
+  targetType: 'product' | 'store' | 'review';
   targetId: string;
   targetName: string;
   reason: string;

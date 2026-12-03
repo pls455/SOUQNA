@@ -1,4 +1,9 @@
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabaseClient';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  type AppNotification,
+  type NotificationPrefs,
+} from '../types/marketplace';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AuditLogEntry,
@@ -178,6 +183,9 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
           rating: Number(row.rating || 5),
           comment: String(row.comment || ''),
           date: String(row.created_at || '').slice(0, 10),
+          images: Array.isArray(row.images) ? row.images.map(String) : [],
+          merchantReply: row.merchant_reply ? String(row.merchant_reply) : undefined,
+          merchantReplyAt: row.merchant_reply_at ? String(row.merchant_reply_at) : undefined,
         });
         byProduct.set(String(row.product_id), list);
       }
@@ -808,7 +816,8 @@ export async function submitProductReviewToSupabase(
   rating: number,
   comment: string,
   author?: string,
-  customerPhone?: string
+  customerPhone?: string,
+  images?: string[]
 ): Promise<ProductReviewSubmitResult> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return { ok: false, error: 'offline' };
@@ -819,6 +828,7 @@ export async function submitProductReviewToSupabase(
     p_comment: comment,
     p_author: author ?? '',
     p_customer_phone: customerPhone ?? null,
+    p_images: images && images.length > 0 ? images : [],
   });
   if (error) return { ok: false, error: error.message };
   const payload = (data ?? {}) as { ok?: boolean; error?: string; rating?: number; review_count?: number };
@@ -880,7 +890,7 @@ export async function fetchSupabaseAdminData(): Promise<SupabaseAdminPayload | n
         }));
     const reports: ContentReport[] = (repRes.data || []).map((row) => ({
       id: String(row.id),
-      targetType: row.target_type === 'store' ? 'store' : 'product',
+      targetType: row.target_type === 'store' ? 'store' : row.target_type === 'review' ? 'review' : 'product',
       targetId: String(row.target_id),
       targetName: String(row.target_name || ''),
       reason: String(row.reason || ''),
@@ -1492,6 +1502,105 @@ export async function setAdminPermission(userId: string, key: string, value: boo
     p_user_id: userId,
     p_key: key,
     p_value: value,
+  });
+  return !error;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 7: review replies, review reports, notifications and preferences
+// ---------------------------------------------------------------------------
+
+/** Store member adds or updates the merchant reply on a review. */
+export async function replyToReviewInSupabase(reviewId: string, reply: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client
+    .from('product_reviews')
+    .update({ merchant_reply: reply })
+    .eq('id', reviewId);
+  return !error;
+}
+
+/** Anyone can report a review for admin moderation. */
+export async function reportReviewToSupabase(
+  reviewId: string,
+  targetName: string,
+  reason: string,
+  reporterLabel: string
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('content_reports').insert({
+    target_type: 'review',
+    target_id: reviewId,
+    target_name: targetName.slice(0, 120),
+    reason: reason.slice(0, 300),
+    reporter_label: reporterLabel.slice(0, 80),
+  });
+  return !error;
+}
+
+/** Fetch the signed-in user's in-app notifications (newest first). */
+export async function fetchMyNotificationsFromSupabase(): Promise<AppNotification[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client
+    .from('notifications')
+    .select('id,type,title,body,read_at,created_at')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error || !data) return null;
+  return data.map((row) => ({
+    id: String(row.id),
+    type: String(row.type),
+    title: String(row.title || ''),
+    body: String(row.body || ''),
+    readAt: row.read_at ? String(row.read_at) : null,
+    createdAt: String(row.created_at || ''),
+  }));
+}
+
+export async function markNotificationReadInSupabase(notificationId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client
+    .from('notifications')
+    .update({ read_at: new Date().toISOString() })
+    .eq('id', notificationId)
+    .is('read_at', null);
+  return !error;
+}
+
+export async function fetchMyNotificationPrefsFromSupabase(): Promise<NotificationPrefs | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client
+    .from('notification_preferences')
+    .select('*')
+    .maybeSingle();
+  if (error) return null;
+  if (!data) return { ...DEFAULT_NOTIFICATION_PREFS };
+  return {
+    orderUpdates: data.order_updates !== false,
+    newProducts: data.new_products !== false,
+    offers: data.offers !== false,
+    priceDrops: data.price_drops !== false,
+  };
+}
+
+export async function upsertMyNotificationPrefsInSupabase(prefs: NotificationPrefs): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { data: authData } = await client.auth.getUser();
+  const userId = authData?.user?.id;
+  if (!userId) return false;
+  const { error } = await client.from('notification_preferences').upsert({
+    user_id: userId,
+    order_updates: prefs.orderUpdates,
+    new_products: prefs.newProducts,
+    offers: prefs.offers,
+    price_drops: prefs.priceDrops,
+    updated_at: new Date().toISOString(),
   });
   return !error;
 }

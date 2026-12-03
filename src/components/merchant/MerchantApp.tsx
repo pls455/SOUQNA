@@ -26,6 +26,7 @@ import {
   Upload,
   Users,
   Ticket,
+  Star,
 } from 'lucide-react';
 import { GAZA_REGIONS } from '../../data/seedData';
 import { uploadMediaImage } from '../../services/cloudflareMedia';
@@ -47,6 +48,7 @@ import {
   yearlySaving,
   localDateString,
   validateStoreUsername,
+  formatRating,
 } from '../../utils/marketplace';
 import {
   Button,
@@ -84,12 +86,48 @@ const MOBILE_MAIN_TABS = [
 
 // Reachable from the "المزيد" menu so every desktop section also exists on mobile.
 const MOBILE_MORE_TABS = [
+  { id: 'reviews', label: 'المراجعات', icon: Star },
   { id: 'coupons', label: 'الكوبونات', icon: Ticket },
   { id: 'subscriptions', label: 'الباقات والاشتراك', icon: CreditCard },
   { id: 'staff', label: 'فريق العمل', icon: Users },
   { id: 'support', label: 'الإبلاغ عن مشكلة', icon: Flag },
   { id: 'settings', label: 'إعدادات المتجر', icon: Settings },
 ] as const;
+
+function ReviewReplyForm({ initial, onSave }: { initial: string; onSave: (text: string) => void }) {
+  const [text, setText] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="space-y-1.5">
+      {initial && !text && (
+        <div className="rounded-xl bg-[#E6EFEA] border border-[#153D35]/15 p-2">
+          <span className="block text-[10px] font-bold text-[#153D35]">ردك الحالي</span>
+          <p className="text-xs text-[#252A28]">{initial}</p>
+        </div>
+      )}
+      <div className="flex items-start gap-2">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={initial ? 'عدّل ردك...' : 'اكتب رداً يظهر تحت المراجعة...'}
+          rows={2}
+          className="flex-1 rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] p-2 text-xs text-[#252A28] focus:outline-none focus:border-[#153D35]"
+        />
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void Promise.resolve(onSave(text.trim())).finally(() => setBusy(false));
+          }}
+        >
+          {text.trim() ? (initial ? 'تحديث' : 'رد') : 'حذف الرد'}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 export function MerchantApp() {
   const {
@@ -126,6 +164,7 @@ export function MerchantApp() {
     coupons,
     saveStoreCoupon,
     deleteStoreCoupon,
+    replyToReview,
     showToast,
     signOut,
     authProfile,
@@ -2691,6 +2730,63 @@ export function MerchantApp() {
   };
 
   // 9. STORE SETTINGS
+  const renderReviews = () => {
+    const reviewed = storeProducts
+      .filter((p) => p.reviews.length > 0)
+      .sort((a, b) => b.reviewCount - a.reviewCount);
+    const total = reviewed.reduce((sum, p) => sum + p.reviews.length, 0);
+    return (
+      <div className="p-4 pb-24 space-y-4 max-w-3xl mx-auto w-full">
+        <h1 className="text-base font-extrabold text-[#252A28]">مراجعات منتجاتك ({total})</h1>
+        {total === 0 ? (
+          <EmptyState
+            title="لا توجد مراجعات بعد"
+            description="عندما يقيّم المشترون منتجاتك بعد اكتمال طلباتهم ستظهر مراجعاتهم هنا ويمكنك الرد عليها."
+          />
+        ) : (
+          reviewed.map((p) => (
+            <section key={p.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#252A28]">{p.name}</h2>
+                <span className="text-xs text-[#D5A64A] tabular-nums">
+                  ★ {formatRating(p.rating, p.reviewCount)} ({p.reviewCount})
+                </span>
+              </div>
+              <div className="space-y-3 divide-y divide-[#E4E7E2]">
+                {p.reviews.map((rev) => (
+                  <div key={rev.id} className="pt-3 first:pt-0 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#252A28]">{rev.author}</span>
+                      <span className="text-[#D5A64A] tabular-nums">★ {rev.rating}</span>
+                    </div>
+                    <p className="text-xs text-[#78827D]">{rev.comment}</p>
+                    {(rev.images ?? []).length > 0 && (
+                      <div className="flex gap-1.5 flex-wrap">
+                        {(rev.images ?? []).map((img) => (
+                          <img
+                            key={img}
+                            src={img}
+                            alt="صورة من المراجعة"
+                            className="w-14 h-14 rounded-lg object-cover border border-[#E4E7E2]"
+                            loading="lazy"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <ReviewReplyForm
+                      initial={rev.merchantReply ?? ''}
+                      onSave={(text) => void replyToReview(p.id, rev.id, text)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))
+        )}
+      </div>
+    );
+  };
+
   const renderCoupons = () => {
     if (!currentStore) return null;
     const myCoupons = coupons.filter((c) => c.storeId === currentStore.id);
@@ -3108,6 +3204,8 @@ export function MerchantApp() {
         return renderOrders();
       case 'analytics':
         return renderAnalytics();
+      case 'reviews':
+        return renderReviews();
       case 'coupons':
         return renderCoupons();
       case 'subscriptions':
@@ -3165,6 +3263,7 @@ export function MerchantApp() {
           { id: 'products', label: 'المنتجات' },
           { id: 'orders', label: 'الطلبات' },
           { id: 'analytics', label: 'الإحصائيات والرسوم البيانية' },
+          { id: 'reviews', label: 'المراجعات' },
           { id: 'coupons', label: 'الكوبونات والعروض' },
           { id: 'subscriptions', label: 'الباقات والاشتراك' },
           { id: 'staff', label: 'فريق العمل' },

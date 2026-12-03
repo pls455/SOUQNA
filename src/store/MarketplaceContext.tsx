@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  fetchMyNotificationPrefsFromSupabase,
+  fetchMyNotificationsFromSupabase,
+  markNotificationReadInSupabase,
+  replyToReviewInSupabase,
+  reportReviewToSupabase,
+  upsertMyNotificationPrefsInSupabase,
+} from '../services/supabaseRepository';
 import {
   getSupabaseClient,
   getSupabaseProfile,
@@ -54,6 +62,11 @@ import {
   addToWishlistInSupabase,
   removeFromWishlistInSupabase,
 } from '../services/supabaseRepository';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  type AppNotification,
+  type NotificationPrefs,
+} from '../types/marketplace';
 import type {
   AdminScreenId,
   AuditLogEntry,
@@ -224,8 +237,16 @@ interface MarketplaceContextValue {
   deleteProduct: (productId: string) => void;
   addProductReview: (
     productId: string,
-    review: { author: string; rating: number; comment: string }
+    review: { author: string; rating: number; comment: string; images?: string[] }
   ) => Promise<{ ok: boolean; error?: string }>;
+  replyToReview: (productId: string, reviewId: string, reply: string) => Promise<boolean>;
+  reportReview: (reviewId: string, targetName: string, reason: string) => Promise<boolean>;
+  notifications: AppNotification[];
+  unreadNotificationCount: number;
+  markNotificationRead: (notificationId: string) => void;
+  refreshNotifications: () => Promise<void>;
+  notificationPrefs: NotificationPrefs;
+  setNotificationPref: (key: keyof NotificationPrefs, value: boolean) => void;
   submitStoreRating: (
     orderId: string,
     rating: number,
@@ -310,6 +331,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     }
   });
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>({ ...DEFAULT_NOTIFICATION_PREFS });
   const [searchHistory, setSearchHistory] = useState<string[]>(initialSnap.searchHistory);
   const [cartsByStore, setCartsByStore] = useState<Record<string, CartItem[]>>(initialSnap.cartsByStore);
   const [buyerAccount, setBuyerAccount] = useState<BuyerAccountState>(initialSnap.buyerAccount);
@@ -1756,7 +1779,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // product, and each order+product can be reviewed once (enforced by RPC).
   const addProductReview = async (
     productId: string,
-    review: { author: string; rating: number; comment: string }
+    review: { author: string; rating: number; comment: string; images?: string[] }
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!review.comment.trim()) return { ok: false, error: 'empty_comment' };
     const eligible = orders.filter(
@@ -1770,7 +1793,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         review.rating,
         review.comment,
         review.author,
-        o.customerPhone
+        o.customerPhone,
+        review.images
       );
       if (res.ok) {
         setProducts((prev) =>
@@ -1787,6 +1811,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
                       rating: review.rating,
                       comment: review.comment.trim(),
                       date: new Date().toISOString().slice(0, 10),
+                      images: review.images ?? [],
                     },
                     ...p.reviews,
                   ],
@@ -1807,6 +1832,78 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       ok: false,
       error: sawAlreadyReviewed ? 'already_reviewed' : 'no_completed_order',
     };
+  };
+
+  const replyToReview = async (productId: string, reviewId: string, reply: string): Promise<boolean> => {
+    const ok = await replyToReviewInSupabase(reviewId, reply);
+    if (!ok) {
+      showToast('تعذر حفظ الرد — تأكد من الاتصال', 'danger');
+      return false;
+    }
+    const stamp = reply.trim() ? new Date().toISOString() : undefined;
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === productId
+          ? {
+              ...p,
+              reviews: p.reviews.map((r) =>
+                r.id === reviewId
+                  ? { ...r, merchantReply: reply.trim() || undefined, merchantReplyAt: stamp }
+                  : r
+              ),
+            }
+          : p
+      )
+    );
+    showToast(reply.trim() ? 'تم نشر ردك على المراجعة' : 'تم حذف الرد', 'success');
+    return true;
+  };
+
+  const reportReview = async (reviewId: string, targetName: string, reason: string): Promise<boolean> => {
+    const reporter = buyerAccount.signedIn ? buyerAccount.name || 'مشتري مسجل' : 'زائر';
+    const ok = await reportReviewToSupabase(reviewId, targetName, reason, reporter);
+    showToast(ok ? 'وصل بلاغك للإدارة، شكراً لك' : 'تعذر إرسال البلاغ — حاول لاحقاً', ok ? 'success' : 'danger');
+    return ok;
+  };
+
+  const refreshNotifications = useCallback(async () => {
+    if (!buyerAccount.signedIn) {
+      setNotifications([]);
+      return;
+    }
+    const rows = await fetchMyNotificationsFromSupabase();
+    if (rows) setNotifications(rows);
+  }, [buyerAccount.signedIn]);
+
+  useEffect(() => {
+    void refreshNotifications();
+  }, [refreshNotifications]);
+
+  const markNotificationRead = (notificationId: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === notificationId ? { ...n, readAt: new Date().toISOString() } : n))
+    );
+    void markNotificationReadInSupabase(notificationId);
+  };
+
+  useEffect(() => {
+    if (!buyerAccount.signedIn) {
+      setNotificationPrefs({ ...DEFAULT_NOTIFICATION_PREFS });
+      return;
+    }
+    void fetchMyNotificationPrefsFromSupabase().then((prefs) => {
+      if (prefs) setNotificationPrefs(prefs);
+    });
+  }, [buyerAccount.signedIn]);
+
+  const setNotificationPref = (key: keyof NotificationPrefs, value: boolean) => {
+    setNotificationPrefs((prev) => {
+      const next = { ...prev, [key]: value };
+      void upsertMyNotificationPrefsInSupabase(next).then((ok) => {
+        if (!ok) showToast('حُفظ محلياً فقط — تعذر حفظ التفضيلات في قاعدة البيانات', 'danger');
+      });
+      return next;
+    });
   };
 
   const updatePlan = async (planId: PlanTier, patch: Partial<SubscriptionPlan>) => {
@@ -1941,6 +2038,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         duplicateProduct,
         deleteProduct,
         addProductReview,
+        replyToReview,
+        reportReview,
+        notifications,
+        unreadNotificationCount: notifications.filter((n) => !n.readAt).length,
+        markNotificationRead,
+        refreshNotifications,
+        notificationPrefs,
+        setNotificationPref,
         submitStoreRating,
         ratedOrderIds,
         updateOrderStatus,

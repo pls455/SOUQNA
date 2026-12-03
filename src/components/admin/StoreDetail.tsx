@@ -42,6 +42,7 @@ interface StoreDetailProps {
 }
 
 const STATUS_LABEL: Record<Store['status'], string> = {
+  pending: 'قيد المراجعة',
   approved: 'نشط',
   suspended: 'محظور (موقوف)',
   archived: 'مؤرشف',
@@ -130,7 +131,7 @@ export function StoreDetail(props: StoreDetailProps) {
             <div className="flex gap-1.5 flex-wrap">
               <VerifiedBadge verified={store.verified} />
               <StatusBadge
-                tone={store.status === 'approved' ? 'success' : store.status === 'suspended' ? 'danger' : 'neutral'}
+                tone={store.status === 'approved' ? 'success' : store.status === 'suspended' ? 'danger' : store.status === 'pending' ? 'warning' : 'neutral'}
                 label={STATUS_LABEL[store.status]}
               />
             </div>
@@ -151,6 +152,8 @@ export function StoreDetail(props: StoreDetailProps) {
                   أرشفة
                 </Button>
               </>
+            ) : store.status === 'pending' ? (
+              <span className="text-[11px] text-[#7a5812] self-center">يُعتمد من «طلبات المتاجر»</span>
             ) : (
               <Button size="sm" variant="primary" onClick={props.onReactivate}>
                 {store.status === 'suspended' ? 'رفع الحظر وإعادة التفعيل' : 'إعادة تفعيل'}
@@ -168,6 +171,11 @@ export function StoreDetail(props: StoreDetailProps) {
               </a>
             )}
           </div>
+          {store.status === 'pending' && (
+            <p className="text-[11px] text-[#7a5812] bg-[#D5A64A]/15 rounded-xl p-2.5">
+              متجر قيد المراجعة: التاجر يدير متجره ويضيف منتجات، لكنه غير ظاهر للمشترين حتى الاعتماد.
+            </p>
+          )}
           {store.status === 'suspended' && (
             <p className="text-[11px] text-[#B54747] bg-[#B54747]/10 rounded-xl p-2.5">
               المتجر محظور: منتجاته مخفية عن المشترين ولا يستقبل طلبات جديدة.

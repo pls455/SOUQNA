@@ -52,7 +52,7 @@ export type GazaRegion =
 
 export type PlanTier = 'free' | 'pro' | 'business' | 'ultra';
 
-export type StoreStatus = 'approved' | 'suspended' | 'archived';
+export type StoreStatus = 'pending' | 'approved' | 'suspended' | 'archived';
 
 export type ApplicationStatus = 'pending' | 'approved' | 'rejected' | 'needs_info';
 

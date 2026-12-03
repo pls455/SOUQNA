@@ -737,7 +737,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
     setApplications((prev) => [created, ...prev]);
     setSelectedApplicationId(created.id);
-    void persistStoreApplicationToSupabase(created, applicantId ?? authProfile?.id ?? null);
+    // The database creates the merchant's pending store with the application.
+    // Reload so the merchant can enter their dashboard right away.
+    void persistStoreApplicationToSupabase(created, applicantId ?? authProfile?.id ?? null).then(async (ok) => {
+      if (!ok) return;
+      const remote = await fetchSupabaseMarketplaceData();
+      if (!remote) return;
+      setStores(remote.stores);
+      setProducts(remote.products);
+      setApplications(remote.applications);
+    });
     showToast('تم إرسال طلب إنشاء المتجر للمراجعة الإدارية', 'success');
     return created;
   };
@@ -768,6 +777,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       const existing = stores.find(
         (s) => s.username.toLowerCase() === targetApp.username.toLowerCase()
       );
+      if (existing && existing.status === 'pending') {
+        // The store was created pending when the merchant applied; approving
+        // the application publishes it (and applies the verified badge choice).
+        const verified = Boolean(options?.verifyStore);
+        const okUpdate = await updateStoreRowInSupabase(existing.id, { status: 'approved', verified });
+        if (isSupabaseConfigured && !okUpdate) {
+          showToast('تعذر اعتماد المتجر في قاعدة البيانات — حاول مرة أخرى', 'danger');
+          return;
+        }
+        setStores((prev) =>
+          prev.map((s) => (s.id === existing.id ? { ...s, status: 'approved', verified } : s))
+        );
+      }
       if (!existing) {
         const start = localDateString();
         const end = addPlanMonth(start);
@@ -816,6 +838,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       );
       showToast(`تم اعتماد متجر "${targetApp.storeName}" بنجاح`, 'success');
     } else if (decision === 'rejected') {
+      const pendingStore = stores.find(
+        (s) => s.username.toLowerCase() === targetApp.username.toLowerCase() && s.status === 'pending'
+      );
+      if (pendingStore) {
+        await updateStoreRowInSupabase(pendingStore.id, { status: 'archived' });
+        setStores((prev) => prev.map((s) => (s.id === pendingStore.id ? { ...s, status: 'archived' } : s)));
+      }
       pushAudit(
         'رفض طلب إنشاء متجر',
         `${targetApp.storeName} (@${targetApp.username})`,
@@ -840,6 +869,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     void updateStoreRowInSupabase(storeId, { status });
     if (target) {
       const actionMap: Record<StoreStatus, string> = {
+        pending: 'إعادة المتجر لقيد المراجعة',
         approved: 'إعادة تفعيل متجر',
         suspended: 'إيقاف متجر',
         archived: 'أرشفة متجر',

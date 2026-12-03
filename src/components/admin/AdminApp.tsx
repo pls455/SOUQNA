@@ -709,7 +709,7 @@ export function AdminApp() {
                     className="w-full"
                     onClick={() =>
                       reviewStoreApplication(app.id, 'needs_info', {
-                        reason: decisionNote || 'يرجى استكمال مستند إثبات النشاط.',
+                        reason: decisionNote || 'يرجى استكمال بيانات المتجر.',
                       })
                     }
                   >
@@ -720,7 +720,7 @@ export function AdminApp() {
                     className="w-full"
                     onClick={() =>
                       reviewStoreApplication(app.id, 'rejected', {
-                        reason: decisionNote || 'المستندات المرفقة غير كافية.',
+                        reason: decisionNote || 'البيانات المقدّمة غير كافية.',
                       })
                     }
                   >
@@ -859,6 +859,8 @@ export function AdminApp() {
                               ? 'success'
                               : st.status === 'suspended'
                               ? 'danger'
+                              : st.status === 'pending'
+                              ? 'warning'
                               : 'neutral'
                           }
                           label={
@@ -866,6 +868,8 @@ export function AdminApp() {
                               ? 'معتمد ونشط'
                               : st.status === 'suspended'
                               ? 'موقوف مؤقتاً'
+                              : st.status === 'pending'
+                              ? 'قيد المراجعة'
                               : 'مؤرشف'
                           }
                         />
@@ -912,6 +916,8 @@ export function AdminApp() {
                                 أرشفة
                               </Button>
                             </>
+                          ) : st.status === 'pending' ? (
+                            <span className="text-[11px] text-[#7a5812]">يُعتمد من «طلبات المتاجر»</span>
                           ) : (
                             <Button
                               size="sm"

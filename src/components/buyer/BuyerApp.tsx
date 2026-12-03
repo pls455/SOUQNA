@@ -1443,7 +1443,10 @@ export function BuyerApp() {
 
   // SCREEN 5: STOREFRONT
   const renderStorefront = () => {
-    const store = stores.find((s) => s.id === selectedStoreId) || stores[0];
+    // Only approved stores are public; a signed-in merchant's own pending store is not.
+    const store =
+      stores.find((s) => s.id === selectedStoreId && s.status === 'approved') ||
+      stores.find((s) => s.status === 'approved');
     if (!store) return null;
     const storeProducts = products.filter(
       (p) =>

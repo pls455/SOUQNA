@@ -59,6 +59,7 @@ import {
 } from '../ui/DesignSystemKit';
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
+import { MerchantStartCards } from './MerchantStartCards';
 import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
 import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
@@ -974,6 +975,14 @@ export function MerchantApp() {
             />
           )}
         </div>
+
+        <MerchantStartCards
+          store={currentStore}
+          productCount={storeProducts.length}
+          orders={storeOrders}
+          showToast={showToast}
+          canSeeAnalytics={!isStaffLogin || Boolean(myStaffRecord?.permissions.viewAnalytics)}
+        />
 
         {/* Plan usage & Quick Add */}
         <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">

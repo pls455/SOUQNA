@@ -2584,6 +2584,11 @@ export function BuyerApp() {
             لا توجد إشعارات بعد. ستصلك هنا تحديثات حالة طلباتك.
           </div>
         )}
+
+        <div className="flex items-center justify-center gap-4 pt-2 text-[11px] text-[#78827D]">
+          <a href="/terms" className="underline">شروط الاستخدام</a>
+          <a href="/privacy" className="underline">سياسة الخصوصية</a>
+        </div>
       </div>
     );
   };

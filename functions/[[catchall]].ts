@@ -1,4 +1,5 @@
 import { PagesContext } from './_shared';
+import { legalPage } from './_legal';
 
 type StoreRow = { name?: string; username?: string; description?: string; region?: string; cover_image_url?: string };
 
@@ -23,6 +24,14 @@ export const onRequestGet = async (ctx: PagesContext) => {
 
   const isFile = /\.[a-zA-Z0-9]{1,12}$/.test(path);
   if (isFile || path.startsWith('/api/')) return assets.fetch(ctx.request);
+
+  const legal = legalPage(path);
+  if (legal) {
+    return new Response(legal, {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+    });
+  }
 
   // Pages canonicalizes /index.html to / with a 308, so fetch the root.
   const shellRes = await assets.fetch(new Request(new URL('/', url.origin).toString(), ctx.request));

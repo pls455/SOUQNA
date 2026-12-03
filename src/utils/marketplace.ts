@@ -12,7 +12,7 @@ export const PLAN_LIMITS: Record<
   PlanTier,
   { maxProducts: number; maxImagesPerProduct: number; featuredHoursMonthly: number; allowsStaff: boolean; label: string }
 > = {
-  free: { maxProducts: 15, maxImagesPerProduct: 1, featuredHoursMonthly: 0, allowsStaff: false, label: 'المجانية (Free)' },
+  free: { maxProducts: 50, maxImagesPerProduct: 1, featuredHoursMonthly: 0, allowsStaff: false, label: 'المجانية (Free)' },
   pro: { maxProducts: 25, maxImagesPerProduct: 2, featuredHoursMonthly: 0, allowsStaff: false, label: 'الاحترافية (Pro)' },
   business: { maxProducts: 75, maxImagesPerProduct: 4, featuredHoursMonthly: 24, allowsStaff: true, label: 'الأعمال (Business)' },
   ultra: { maxProducts: 1000000, maxImagesPerProduct: 5, featuredHoursMonthly: 96, allowsStaff: true, label: 'الأعمال الفائقة (Ultra Business)' },

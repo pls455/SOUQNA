@@ -143,7 +143,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       name: String(row.name),
       subtitle: String(row.subtitle || ''),
       monthlyPrice: Number(row.monthly_price || 0),
-      maxProducts: Number(row.max_products || 15),
+      maxProducts: Number(row.max_products || 50),
       featuredHoursMonthly: Number(row.featured_hours_monthly || 0),
       features: Array.isArray(row.features) ? row.features.map(String) : [],
     }));

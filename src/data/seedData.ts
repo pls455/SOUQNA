@@ -50,9 +50,9 @@ export const INITIAL_PLANS: SubscriptionPlan[] = [
     name: 'المجانية (Free)',
     subtitle: 'للبداية والتجربة',
     monthlyPrice: 0,
-    maxProducts: 15,
+    maxProducts: 50,
     featuredHoursMonthly: 0,
-    features: ['حتى 15 منتجاً نشطاً', 'صورة واحدة لكل منتج', 'صفحة متجر مستقلة ورابط Username', 'إدارة المنتجات والطلبات وإحصائيات أساسية'],
+    features: ['حتى 50 منتجاً نشطاً', 'صورة واحدة لكل منتج', 'صفحة متجر مستقلة ورابط Username', 'إدارة المنتجات والطلبات وإحصائيات أساسية'],
   },
   {
     id: 'pro',

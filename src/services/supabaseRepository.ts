@@ -259,13 +259,47 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
   }
 }
 
+export interface PersistOrderResult {
+  ok: boolean;
+  /** Order number already taken: the caller retries with a new number. */
+  duplicate: boolean;
+  /** Short database reason, e.g. out_of_stock, product_unavailable, quantity_invalid, rate_limited. */
+  reason?: string;
+  /** Product name for out_of_stock / product_unavailable. */
+  productName?: string;
+}
+
+/** Arabic message for an order the database refused. */
+export function orderFailureMessage(result: Pick<PersistOrderResult, 'reason' | 'productName'>): string {
+  const name = result.productName ? `"${result.productName}"` : 'أحد المنتجات';
+  switch (result.reason) {
+    case 'out_of_stock':
+      return `${name} نفدت الكمية أو لم تعد كافية. عدّل الكمية في السلة وحاول مرة أخرى.`;
+    case 'product_unavailable':
+      return `${name} غير متاح حالياً. احذفه من السلة وأكمل الطلب.`;
+    case 'quantity_invalid':
+      return 'الكمية غير صحيحة. الحد الأقصى 99 للمنتج الواحد.';
+    case 'rate_limited':
+      return 'أرسلت طلبات كثيرة بهذا الرقم. حاول بعد قليل.';
+    case 'store_unavailable':
+      return 'المتجر غير متاح حالياً.';
+    default:
+      return 'تعذر إرسال طلبك ولم يتم تسجيله. حاول مرة أخرى أو اطلب عبر واتساب.';
+  }
+}
+
+/**
+ * Saves an order. `requestId` is stable across retries of the same checkout, so a request that
+ * reached the server but whose answer was lost (weak network) can never create a second order.
+ */
 export async function persistOrderToSupabase(
   order: Order,
-  buyerId?: string | null
-): Promise<{ ok: boolean; duplicate: boolean }> {
+  buyerId?: string | null,
+  requestId?: string
+): Promise<PersistOrderResult> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return { ok: false, duplicate: false };
-  const { error } = await client.from('orders').insert({
+  const row = {
     order_number: order.orderNumber,
     store_id: order.storeId,
     store_name: order.storeName,
@@ -283,8 +317,27 @@ export async function persistOrderToSupabase(
     total: order.total,
     status: order.status,
     timeline: order.timeline,
-  });
-  return { ok: !error, duplicate: error?.code === '23505' };
+    client_request_id: requestId ?? null,
+  };
+  let error: { code?: string; message?: string; details?: string } | null = null;
+  // Network failures (no database code) are retried a couple of times with the same request id.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const res = await client.from('orders').insert(row);
+    error = res.error;
+    if (!error) return { ok: true, duplicate: false };
+    if (error.code) break;
+    await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+  }
+  if (!error) return { ok: true, duplicate: false };
+  const text = `${error.message || ''} ${error.details || ''}`;
+  if (error.code === '23505') {
+    // Same request id: the first attempt already saved this order.
+    if (text.includes('client_request_id')) return { ok: true, duplicate: false };
+    return { ok: false, duplicate: true };
+  }
+  const known = ['out_of_stock', 'product_unavailable', 'quantity_invalid', 'rate_limited', 'store_unavailable', 'items_invalid', 'unknown_product'];
+  const reason = known.find((k) => (error?.message || '').includes(k));
+  return { ok: false, duplicate: false, reason, productName: reason === 'out_of_stock' || reason === 'product_unavailable' ? error.details || undefined : undefined };
 }
 
 export async function persistStoreApplicationToSupabase(

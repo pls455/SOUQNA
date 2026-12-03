@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface ImageCropperProps {
   file: File;
@@ -18,8 +18,17 @@ const OUTPUT_LONG_SIDE = 1600;
  * The frame shows exactly what customers will see, so images are not stretched or cut badly.
  */
 export function ImageCropper({ file, aspect, title, onConfirm, onSkip, onCancel }: ImageCropperProps) {
-  const url = useMemo(() => URL.createObjectURL(file), [file]);
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    let alive = true;
+    const reader = new FileReader();
+    reader.onload = () => alive && setUrl(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => alive && setFailed(true);
+    reader.readAsDataURL(file);
+    return () => {
+      alive = false;
+    };
+  }, [file]);
 
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [failed, setFailed] = useState(false);
@@ -31,6 +40,7 @@ export function ImageCropper({ file, aspect, title, onConfirm, onSkip, onCancel 
   const vh = vw / aspect;
 
   useEffect(() => {
+    if (!url) return;
     const el = new Image();
     el.onload = () => setImg(el);
     el.onerror = () => setFailed(true);

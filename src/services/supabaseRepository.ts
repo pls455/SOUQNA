@@ -1350,3 +1350,90 @@ export async function deleteCouponFromSupabase(couponId: string): Promise<boolea
   const { error } = await client.from('coupons').delete().eq('id', couponId);
   return !error;
 }
+
+// ---- Admin platform reports & team permissions (Phase 5) ----
+
+export interface PlatformAnalytics {
+  orders: number;
+  revenue: number;
+  avgOrder: number;
+  daily: { date: string; orders: number; revenue: number }[];
+  byStore: { storeId: string; storeName: string; orders: number; revenue: number; units: number }[];
+  byCategory: { categoryId: string | null; categoryName: string; units: number; revenue: number }[];
+  coupons: { redemptions: number; discounts: number };
+  referrals: { total: number; available: number; used: number; blocked: number };
+  lowStock: { productId: string; name: string; storeName: string; stock: number; threshold: number }[];
+}
+
+export async function fetchPlatformAnalytics(
+  from: string,
+  to: string,
+  storeId?: string | null,
+  categoryId?: string | null
+): Promise<PlatformAnalytics | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.rpc('get_platform_analytics', {
+    p_from: from,
+    p_to: to,
+    p_store_id: storeId ?? null,
+    p_category_id: categoryId ?? null,
+  });
+  if (error || !data) return null;
+  return {
+    orders: Number(data.orders || 0),
+    revenue: Number(data.revenue || 0),
+    avgOrder: Number(data.avgOrder || 0),
+    daily: (data.daily || []).map((d: Record<string, unknown>) => ({
+      date: String(d.date),
+      orders: Number(d.orders || 0),
+      revenue: Number(d.revenue || 0),
+    })),
+    byStore: (data.byStore || []) as PlatformAnalytics['byStore'],
+    byCategory: (data.byCategory || []) as PlatformAnalytics['byCategory'],
+    coupons: {
+      redemptions: Number(data.coupons?.redemptions || 0),
+      discounts: Number(data.coupons?.discounts || 0),
+    },
+    referrals: {
+      total: Number(data.referrals?.total || 0),
+      available: Number(data.referrals?.available || 0),
+      used: Number(data.referrals?.used || 0),
+      blocked: Number(data.referrals?.blocked || 0),
+    },
+    lowStock: (data.lowStock || []) as PlatformAnalytics['lowStock'],
+  };
+}
+
+export interface AdminTeamMember {
+  userId: string;
+  fullName: string;
+  email: string;
+  role: string;
+  permissions: Record<string, boolean>;
+}
+
+export async function fetchAdminTeam(): Promise<AdminTeamMember[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.rpc('admin_list_team');
+  if (error) return null;
+  return (data || []).map((row: Record<string, unknown>) => ({
+    userId: String(row.user_id),
+    fullName: String(row.full_name || ''),
+    email: String(row.email || ''),
+    role: String(row.role || ''),
+    permissions: (row.permissions || {}) as Record<string, boolean>,
+  }));
+}
+
+export async function setAdminPermission(userId: string, key: string, value: boolean): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.rpc('admin_set_permission', {
+    p_user_id: userId,
+    p_key: key,
+    p_value: value,
+  });
+  return !error;
+}

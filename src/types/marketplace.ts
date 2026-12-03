@@ -35,6 +35,7 @@ export type AdminScreenId =
   | 'users'
   | 'products'
   | 'reports'
+  | 'platform-reports'
   | 'orders-complaints'
   | 'categories'
   | 'plans'

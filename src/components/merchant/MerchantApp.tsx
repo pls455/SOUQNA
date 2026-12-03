@@ -206,8 +206,6 @@ export function MerchantApp() {
   const [appPhone, setAppPhone] = useState('');
   const [appRegion, setAppRegion] = useState<GazaRegion>('مدينة غزة');
   const [appDescription, setAppDescription] = useState('');
-  const [appProofName, setAppProofName] = useState('');
-  const [appProofUrl, setAppProofUrl] = useState('');
   const [appPassword, setAppPassword] = useState('');
   const [appPasswordConfirm, setAppPasswordConfirm] = useState('');
   const [appRegisterLoading, setAppRegisterLoading] = useState(false);
@@ -490,14 +488,16 @@ export function MerchantApp() {
         whatsapp: appPhone.trim().startsWith('970') ? appPhone.trim() : `970${appPhone.trim().replace(/^0/, '')}`,
         region: appRegion,
         description: appDescription.trim() || 'متجر محلي مسجل عبر تطبيق التاجر.',
-        proofDocumentName: appProofName || 'بدون مستند مرفق',
-        proofDocumentUrl: appProofUrl || undefined,
+        proofDocumentName: 'بدون مستند مرفق',
+        proofDocumentUrl: undefined,
         logoUrl: appLogoPreview || undefined,
         coverUrl: appCoverPreview || undefined,
-        proofSummary: 'مستند إثبات النشاط التجاري المرفوع من التاجر.',
+        proofSummary: 'لا يُطلب مستند إثبات من التاجر.',
       }, applicantUserId);
       setLatestSubmittedAppId(created.id);
-      setMerchantScreen('review-status');
+      // The merchant goes straight to their dashboard (pending store); until the
+      // store row loads, the review-status screen is shown as a fallback.
+      setMerchantScreen('dashboard');
     };
 
     return (
@@ -509,7 +509,7 @@ export function MerchantApp() {
             </TextMaskReveal>
           </h1>
           <p className="text-xs text-white/80">
-            سجّل متجرك، ارفع إثبات النشاط، وأدر منتجاتك وطلباتك بسهولة من الهاتف.
+            سجّل متجرك وأدر منتجاتك وطلباتك بسهولة من الهاتف. لا حاجة لأي مستندات.
           </p>
         </HeroReveal>
 
@@ -733,36 +733,6 @@ export function MerchantApp() {
               </label>
             </div>
 
-            <div className="space-y-1.5">
-              <TextInput
-                label="إثبات وجود المشروع (اسم المستند المرفق)"
-                value={appProofName}
-                onChange={(e) => setAppProofName(e.target.value)}
-                hint="مثال: صورة المتجر أو رخصة الحرفة أو صفحة النشاط"
-              />
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] text-[11px] font-bold text-[#153D35] cursor-pointer hover:bg-[#E6EFEA]">
-                <Upload className="w-3.5 h-3.5" />
-                <span>{appProofUrl ? 'تم رفع المستند — تغيير' : 'إرفاق ملف إثبات من الجهاز (صورة)'}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    void handleImageFileSelect(e.target.files?.[0], 'proofs', (url, fileName) => {
-                      setAppProofUrl(url);
-                      setAppProofName(fileName);
-                      showToast(`تم إرفاق المستند: ${fileName}`, 'info');
-                    });
-                  }}
-                />
-              </label>
-              {appProofUrl && (
-                <a href={appProofUrl} target="_blank" rel="noreferrer" className="block text-[11px] font-bold text-[#2F7D58] underline">
-                  معاينة المستند المرفوع
-                </a>
-              )}
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <TextInput
                 label="كلمة المرور لحساب التاجر"
@@ -868,7 +838,7 @@ export function MerchantApp() {
               <div className="bg-[#153D35]/5 border border-[#153D35]/20 rounded-xl p-3.5 text-xs text-[#252A28] space-y-1">
                 <div className="font-bold text-[#153D35]">طلبك قيد المراجعة من فريق إدارة سوقنا</div>
                 <p className="text-[#78827D]">
-                  سيتم التحقق من إثبات المشروع (@{selectedApp.username}) والرد خلال 24 ساعة.
+                  سنراجع بيانات متجرك (@{selectedApp.username}) ونرد عليك قريباً. متجرك غير ظاهر للزبائن حتى الموافقة.
                 </p>
               </div>
             )}
@@ -905,7 +875,6 @@ export function MerchantApp() {
             <div className="pt-2 border-t border-[#E4E7E2] text-xs space-y-1 text-[#78827D]">
               <div>المالك: {selectedApp.ownerName}</div>
               <div>المنطقة: {selectedApp.region}</div>
-              <div>المستند المرفق: {selectedApp.proofDocumentName}</div>
             </div>
           </div>
         )}
@@ -2346,6 +2315,18 @@ export function MerchantApp() {
       </div>
 
       <div className="flex-1">
+        {currentStore && currentStore.status === 'pending' && merchantScreen !== 'payment-return' && (
+          <div className="mx-4 mt-3 rounded-2xl border border-[#D5A64A]/50 bg-[#D5A64A]/15 p-3 text-xs text-[#252A28] space-y-0.5" data-testid="pending-store-banner">
+            <div className="font-extrabold text-[#7a5812]">متجرك قيد المراجعة</div>
+            <p>لم تتم الموافقة على متجرك بعد، ولن يظهر في سوقنا للزبائن قبل الموافقة. يمكنك من الآن إضافة منتجاتك وإدارة كل شيء ضمن حدود الباقة المجانية.</p>
+          </div>
+        )}
+        {currentStore && currentStore.status === 'archived' && ownStore && merchantScreen !== 'payment-return' && (
+          <div className="mx-4 mt-3 rounded-2xl border border-[#B54747]/30 bg-[#B54747]/10 p-3 text-xs text-[#B54747]">
+            <div className="font-extrabold">متجرك غير مفعّل حالياً</div>
+            <p>لا يظهر متجرك للزبائن. تواصل مع إدارة سوقنا لمعرفة السبب.</p>
+          </div>
+        )}
         <PageTransition screenKey={merchantScreen}>{renderScreen()}</PageTransition>
       </div>
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  activeSalePrice,
   calculateStoreCartTotals,
+  effectiveProductPrice,
   filterAndSortProducts,
   normalizeArabic,
 } from '../marketplace';
@@ -113,5 +115,62 @@ describe('calculateStoreCartTotals (order flow)', () => {
     const t = calculateStoreCartTotals(items, store(), 'رفح' as never);
     expect(t.deliveryFee).toBeNull();
     expect(t.total).toBe(120);
+  });
+});
+
+describe('scheduled sale offers (Phase 3)', () => {
+  const base = { price: 100 };
+  const now = new Date('2026-12-03T12:00:00Z');
+
+  it('applies the sale price inside the window', () => {
+    const p = { ...base, salePrice: 80, saleStartsAt: '2026-12-01T00:00:00Z', saleEndsAt: '2026-12-10T00:00:00Z' };
+    expect(activeSalePrice(p, now)).toBe(80);
+    expect(effectiveProductPrice(p, now)).toBe(80);
+  });
+
+  it('ignores a sale that has not started or already ended', () => {
+    const future = { ...base, salePrice: 50, saleStartsAt: '2026-12-05T00:00:00Z' };
+    const past = { ...base, salePrice: 50, saleEndsAt: '2026-12-01T00:00:00Z' };
+    expect(activeSalePrice(future, now)).toBeUndefined();
+    expect(activeSalePrice(past, now)).toBeUndefined();
+    expect(effectiveProductPrice(future, now)).toBe(100);
+    expect(effectiveProductPrice(past, now)).toBe(100);
+  });
+
+  it('an open-ended sale (no dates) is active immediately', () => {
+    expect(activeSalePrice({ ...base, salePrice: 70 }, now)).toBe(70);
+  });
+
+  it('falls back to the base price without a sale', () => {
+    const plain = { ...base, salePrice: undefined };
+    expect(activeSalePrice(plain, now)).toBeUndefined();
+    expect(effectiveProductPrice(plain, now)).toBe(100);
+  });
+
+  it('grants free delivery at the threshold and not below it', () => {
+    const s = store({ deliveryFees: { 'مدينة غزة': 10 }, freeDeliveryAbove: 100 });
+    const over = calculateStoreCartTotals(
+      [{ productId: 'p1', storeId: 's1', name: 'أ', price: 100, image: '', quantity: 1 }],
+      s,
+      'مدينة غزة'
+    );
+    expect(over.deliveryFee).toBe(0);
+    expect(over.total).toBe(100);
+    const under = calculateStoreCartTotals(
+      [{ productId: 'p1', storeId: 's1', name: 'أ', price: 90, image: '', quantity: 1 }],
+      s,
+      'مدينة غزة'
+    );
+    expect(under.deliveryFee).toBe(10);
+  });
+
+  it('never turns an unset region fee into free delivery', () => {
+    const s = store({ deliveryFees: {}, freeDeliveryAbove: 100 });
+    const t = calculateStoreCartTotals(
+      [{ productId: 'p1', storeId: 's1', name: 'أ', price: 150, image: '', quantity: 1 }],
+      s,
+      'مدينة غزة'
+    );
+    expect(t.deliveryFee).toBeNull();
   });
 });

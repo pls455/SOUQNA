@@ -20,6 +20,7 @@ export type MerchantScreenId =
   | 'products'
   | 'orders'
   | 'analytics'
+  | 'coupons'
   | 'subscriptions'
   | 'staff'
   | 'settings'
@@ -104,6 +105,10 @@ export interface Store {
   /** Lower plan (or free) scheduled to start when the running period ends. */
   nextPlan?: PlanTier;
   deliveryFees: Partial<Record<GazaRegion, number | null>>;
+  /** Minimum order subtotal the store accepts; undefined = no minimum. */
+  minOrderAmount?: number | null;
+  /** Free delivery at/above this pre-discount subtotal; undefined = never free. */
+  freeDeliveryAbove?: number | null;
   policies: string;
   orderNotificationsEnabled: boolean;
   views: number;
@@ -137,6 +142,10 @@ export interface Product {
   description: string;
   price: number;
   compareAtPrice?: number;
+  /** Scheduled sale: while inside the window this is the selling price. */
+  salePrice?: number | null;
+  saleStartsAt?: string | null;
+  saleEndsAt?: string | null;
   images: string[];
   sizes: string[];
   colors: string[];
@@ -192,6 +201,9 @@ export interface Order {
   isGuest: boolean;
   items: CartItem[];
   subtotal: number;
+  /** Order-level saving (coupon or scheduled offer; never both). */
+  discountAmount?: number;
+  couponCode?: string;
   deliveryFee: number | null;
   total: number;
   status: OrderStatus;
@@ -279,9 +291,19 @@ export interface Coupon {
   id: string;
   code: string;
   discountPercent: number;
+  /** 'percent' uses discountPercent; 'fixed' uses discountValue. */
+  discountType?: 'percent' | 'fixed';
+  discountValue?: number;
   scope: string;
+  /** Owning store (store-funded coupons); platform coupons have none. */
+  storeId?: string;
+  /** Scope 'product' -> product id; 'category' -> category id. */
+  targetId?: string;
   usageCount: number;
   maxUsage: number;
+  maxPerUser?: number;
+  minOrderAmount?: number;
+  startsAt?: string;
   active: boolean;
   expiresAt: string;
 }

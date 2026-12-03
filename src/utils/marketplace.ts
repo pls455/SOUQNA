@@ -181,13 +181,18 @@ export interface StoreCartTotals {
 
 export function calculateStoreCartTotals(
   items: CartItem[],
-  store: Pick<Store, 'deliveryFees'> | undefined,
+  store: Pick<Store, 'deliveryFees' | 'freeDeliveryAbove'> | undefined,
   region: GazaRegion
 ): StoreCartTotals {
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const feeValue = store?.deliveryFees?.[region];
-  const deliveryFee = typeof feeValue === 'number' ? feeValue : null;
+  let deliveryFee = typeof feeValue === 'number' ? feeValue : null;
+  // Mirrors the database rule: free delivery is judged on the pre-discount
+  // subtotal and only applies when the store set a fee for the region.
+  if (deliveryFee !== null && store?.freeDeliveryAbove != null && subtotal >= store.freeDeliveryAbove) {
+    deliveryFee = 0;
+  }
   const total = subtotal + (deliveryFee ?? 0);
 
   return {
@@ -625,4 +630,25 @@ export function isLowStock(product: Pick<Product, 'variants' | 'stock' | 'lowSto
     return product.stock <= effectiveLowStockThreshold(product);
   }
   return product.variants.some((v) => v.stock <= effectiveLowStockThreshold(product, v));
+}
+
+// ---- Scheduled sale offers (Phase 3) ----
+
+/** The live sale price when now is inside the window, else undefined. */
+export function activeSalePrice(
+  product: Pick<Product, 'salePrice' | 'saleStartsAt' | 'saleEndsAt'>,
+  now: Date = new Date()
+): number | undefined {
+  if (product.salePrice == null || product.salePrice < 0) return undefined;
+  if (product.saleStartsAt && now < new Date(product.saleStartsAt)) return undefined;
+  if (product.saleEndsAt && now > new Date(product.saleEndsAt)) return undefined;
+  return product.salePrice;
+}
+
+/** Selling price of a plain product today (sale-aware). Variant overrides win over this. */
+export function effectiveProductPrice(
+  product: Pick<Product, 'price' | 'salePrice' | 'saleStartsAt' | 'saleEndsAt'>,
+  now: Date = new Date()
+): number {
+  return activeSalePrice(product, now) ?? product.price;
 }

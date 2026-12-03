@@ -3,6 +3,7 @@ import type {
   AuditLogEntry,
   Category,
   ContentReport,
+  Coupon,
   ProblemReport,
   Order,
   OrderComplaint,
@@ -21,7 +22,7 @@ import { addPlanMonth, localDateString, nowStamp } from '../utils/marketplace';
 
 // Public store columns only. Never add owner_id, owner_name or email here.
 const PUBLIC_STORE_COLUMNS =
-  'id,name,username,phone,whatsapp,region,description,cover_image_url,logo_text,verified,featured,status,rating,review_count,plan,plan_start_date,plan_end_date,delivery_fees,policies,views,created_at,featured_since,featured_hours_used,featured_usage_month,billing_period,next_plan,referred_by_store_id,working_hours,order_notifications_enabled';
+  'id,name,username,phone,whatsapp,region,description,cover_image_url,logo_text,verified,featured,status,rating,review_count,plan,plan_start_date,plan_end_date,delivery_fees,min_order_amount,free_delivery_above,policies,views,created_at,featured_since,featured_hours_used,featured_usage_month,billing_period,next_plan,referred_by_store_id,working_hours,order_notifications_enabled';
 
 export interface SupabaseBootstrapPayload {
   categories: Category[];
@@ -105,6 +106,8 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       billingPeriod: row.billing_period === 'yearly' ? 'yearly' : 'monthly',
       nextPlan: row.next_plan ? (row.next_plan as Store['plan']) : undefined,
       deliveryFees: (row.delivery_fees as Store['deliveryFees']) || {},
+      minOrderAmount: row.min_order_amount != null ? Number(row.min_order_amount) : undefined,
+      freeDeliveryAbove: row.free_delivery_above != null ? Number(row.free_delivery_above) : undefined,
       policies: String(row.policies || ''),
       orderNotificationsEnabled: row.order_notifications_enabled !== false,
       views: Number(row.views || 0),
@@ -119,6 +122,9 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       description: String(row.description || ''),
       price: Number(row.price || 0),
       compareAtPrice: row.compare_at_price != null ? Number(row.compare_at_price) : undefined,
+      salePrice: row.sale_price != null ? Number(row.sale_price) : undefined,
+      saleStartsAt: row.sale_starts_at ? String(row.sale_starts_at) : undefined,
+      saleEndsAt: row.sale_ends_at ? String(row.sale_ends_at) : undefined,
       images: Array.isArray(row.images) ? row.images.map(String) : [],
       sizes: Array.isArray(row.sizes) ? row.sizes.map(String) : [],
       colors: Array.isArray(row.colors) ? row.colors.map(String) : [],
@@ -273,6 +279,8 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       isGuest: Boolean(row.is_guest),
       items: Array.isArray(row.items) ? (row.items as Order['items']) : [],
       subtotal: Number(row.subtotal || 0),
+      discountAmount: Number(row.discount_amount || 0),
+      couponCode: row.coupon_code ? String(row.coupon_code) : undefined,
       deliveryFee: row.delivery_fee != null ? Number(row.delivery_fee) : null,
       total: Number(row.total || 0),
       status: row.status,
@@ -311,6 +319,12 @@ export function orderFailureMessage(result: Pick<PersistOrderResult, 'reason' | 
       return 'أرسلت طلبات كثيرة بهذا الرقم. حاول بعد قليل.';
     case 'store_unavailable':
       return 'المتجر غير متاح حالياً.';
+    case 'below_min_order':
+      return `طلبك أقل من الحد الأدنى لهذا المتجر${result.productName ? ` (${result.productName} ₪)` : ''}. أضف منتجات وأعد المحاولة.`;
+    case 'invalid_coupon':
+      return 'كود الكوبون غير صحيح.';
+    case 'coupon_not_valid':
+      return 'الكوبون غير مؤهل لهذا الطلب (انتهى، تجاوز حد الاستخدام، أو لا يشمل هذه المنتجات).';
     case 'variant_required':
       return `${name} يحتاج اختيار اللون/المقاس. حدّث الصفحة واختر الخيار قبل الطلب.`;
     case 'unknown_variant':
@@ -341,6 +355,7 @@ export async function persistOrderToSupabase(
     address: order.address,
     notes: order.notes ?? null,
     channel: order.channel,
+    coupon_code: order.couponCode ?? null,
     is_guest: order.isGuest,
     buyer_id: buyerId ?? null,
     items: order.items,
@@ -367,9 +382,9 @@ export async function persistOrderToSupabase(
     if (text.includes('client_request_id')) return { ok: true, duplicate: false };
     return { ok: false, duplicate: true };
   }
-  const known = ['out_of_stock', 'product_unavailable', 'quantity_invalid', 'rate_limited', 'store_unavailable', 'items_invalid', 'unknown_product', 'variant_required', 'unknown_variant'];
+  const known = ['out_of_stock', 'product_unavailable', 'quantity_invalid', 'rate_limited', 'store_unavailable', 'items_invalid', 'unknown_product', 'variant_required', 'unknown_variant', 'below_min_order', 'invalid_coupon', 'coupon_not_valid'];
   const reason = known.find((k) => (error?.message || '').includes(k));
-  return { ok: false, duplicate: false, reason, productName: reason === 'out_of_stock' || reason === 'product_unavailable' ? error.details || undefined : undefined };
+  return { ok: false, duplicate: false, reason, productName: ['out_of_stock', 'product_unavailable', 'below_min_order'].includes(reason ?? '') ? error.details || undefined : undefined };
 }
 
 export async function persistStoreApplicationToSupabase(
@@ -560,6 +575,8 @@ export async function updateStoreSettingsInSupabase(
   if (patch.workingHours !== undefined) row.working_hours = patch.workingHours;
   if (patch.policies !== undefined) row.policies = patch.policies;
   if (patch.deliveryFees !== undefined) row.delivery_fees = patch.deliveryFees;
+  if (patch.minOrderAmount !== undefined) row.min_order_amount = patch.minOrderAmount ?? null;
+  if (patch.freeDeliveryAbove !== undefined) row.free_delivery_above = patch.freeDeliveryAbove ?? null;
   if (patch.orderNotificationsEnabled !== undefined) row.order_notifications_enabled = patch.orderNotificationsEnabled;
   const { error } = await client.from('stores').update(row).eq('id', storeId);
   return { ok: !error, duplicateUsername: error?.code === '23505' };
@@ -587,6 +604,9 @@ export async function insertProductToSupabase(product: Product): Promise<string 
     description: product.description,
     price: product.price,
     compare_at_price: product.compareAtPrice ?? null,
+    sale_price: product.salePrice ?? null,
+    sale_starts_at: product.saleStartsAt ?? null,
+    sale_ends_at: product.saleEndsAt ?? null,
     images: product.images,
     sizes: product.sizes,
     colors: product.colors,
@@ -684,6 +704,9 @@ export async function updateProductInSupabase(
   if (patch.description !== undefined) row.description = patch.description;
   if (patch.price !== undefined) row.price = patch.price;
   if (patch.compareAtPrice !== undefined) row.compare_at_price = patch.compareAtPrice ?? null;
+  if (patch.salePrice !== undefined) row.sale_price = patch.salePrice ?? null;
+  if (patch.saleStartsAt !== undefined) row.sale_starts_at = patch.saleStartsAt ?? null;
+  if (patch.saleEndsAt !== undefined) row.sale_ends_at = patch.saleEndsAt ?? null;
   if (patch.images !== undefined) row.images = patch.images;
   if (patch.sizes !== undefined) row.sizes = patch.sizes;
   if (patch.colors !== undefined) row.colors = patch.colors;
@@ -1112,4 +1135,152 @@ export async function fetchStoreDailyAnalytics(storeId: string, days = 7): Promi
     visits: Number(r.visits || 0),
     productViews: Number(r.product_views || 0),
   }));
+}
+
+// ---- Coupons (Phase 3) ----
+
+export interface ValidateCouponResult {
+  ok: boolean;
+  reason?: string;
+  code?: string;
+  /** The saving the order will actually apply (stronger of coupon vs sale offers). */
+  discountAmount?: number;
+  couponDiscount?: number;
+  offerSaving?: number;
+  subtotal?: number;
+}
+
+/** Checkout preview: validates a code against live DB prices without saving anything. */
+export async function validateCouponInSupabase(
+  code: string,
+  storeId: string,
+  items: { productId: string; variantId?: string; quantity: number }[],
+  buyerId?: string | null,
+  phone?: string | null
+): Promise<ValidateCouponResult> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false, reason: 'offline' };
+  const { data, error } = await client.rpc('validate_coupon', {
+    p_code: code,
+    p_store_id: storeId,
+    p_items: items,
+    p_buyer_id: buyerId ?? null,
+    p_phone: phone ?? null,
+  });
+  if (error) return { ok: false, reason: 'offline' };
+  return {
+    ok: Boolean(data?.ok),
+    reason: data?.reason,
+    code: data?.code,
+    discountAmount: data?.discount_amount != null ? Number(data.discount_amount) : undefined,
+    couponDiscount: data?.coupon_discount != null ? Number(data.coupon_discount) : undefined,
+    offerSaving: data?.offer_saving != null ? Number(data.offer_saving) : undefined,
+    subtotal: data?.subtotal != null ? Number(data.subtotal) : undefined,
+  };
+}
+
+export function couponRejectionMessage(reason?: string): string {
+  switch (reason) {
+    case 'invalid_code': return 'كود الكوبون غير صحيح.';
+    case 'inactive': return 'هذا الكوبون متوقف حالياً.';
+    case 'expired': return 'انتهت صلاحية هذا الكوبون.';
+    case 'not_started': return 'هذا الكوبون لم يبدأ بعد.';
+    case 'store_mismatch': return 'هذا الكوبون لا يعمل على متجر آخر.';
+    case 'min_order': return 'قيمة طلبك أقل من الحد الأدنى لهذا الكوبون.';
+    case 'usage_limit': return 'انتهت مرات استخدام هذا الكوبون.';
+    case 'user_limit': return 'استخدمت هذا الكوبون من قبل.';
+    case 'scope_mismatch': return 'هذا الكوبون لا يشمل منتجات سلتك.';
+    default: return 'تعذر التحقق من الكوبون الآن. حاول مرة أخرى.';
+  }
+}
+
+function mapCouponRow(row: Record<string, unknown>): Coupon {
+  return {
+    id: String(row.id),
+    code: String(row.code),
+    discountPercent: Number(row.discount_percent || 0),
+    discountType: row.discount_type === 'fixed' ? 'fixed' : 'percent',
+    discountValue: row.discount_value != null ? Number(row.discount_value) : undefined,
+    scope: String(row.scope || 'store'),
+    storeId: row.store_id ? String(row.store_id) : undefined,
+    targetId: row.target_id ? String(row.target_id) : undefined,
+    usageCount: Number(row.usage_count || 0),
+    maxUsage: Number(row.max_usage || 0),
+    maxPerUser: row.max_per_user != null ? Number(row.max_per_user) : undefined,
+    minOrderAmount: row.min_order_amount != null ? Number(row.min_order_amount) : undefined,
+    startsAt: row.starts_at ? String(row.starts_at) : undefined,
+    active: Boolean(row.active),
+    expiresAt: String(row.expires_at || ''),
+  };
+}
+
+export async function fetchStoreCouponsFromSupabase(storeId: string): Promise<Coupon[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client
+    .from('coupons')
+    .select('*')
+    .eq('store_id', storeId)
+    .order('created_at', { ascending: false });
+  if (error) return null;
+  return (data || []).map((row) => mapCouponRow(row as Record<string, unknown>));
+}
+
+export async function fetchAllCouponsFromSupabase(): Promise<Coupon[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.from('coupons').select('*').order('created_at', { ascending: false });
+  if (error) return null;
+  return (data || []).map((row) => mapCouponRow(row as Record<string, unknown>));
+}
+
+export async function insertCouponToSupabase(coupon: Omit<Coupon, 'id' | 'usageCount'>): Promise<string | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const id = crypto.randomUUID();
+  const { error } = await client.from('coupons').insert({
+    id,
+    code: coupon.code.trim().toUpperCase(),
+    discount_type: coupon.discountType ?? 'percent',
+    discount_percent: coupon.discountType === 'fixed' ? 1 : Math.round(coupon.discountPercent),
+    discount_value: coupon.discountType === 'fixed' ? coupon.discountValue ?? null : null,
+    scope: coupon.scope,
+    store_id: coupon.storeId ?? null,
+    target_id: coupon.targetId ?? null,
+    max_usage: coupon.maxUsage > 0 ? coupon.maxUsage : null,
+    max_per_user: coupon.maxPerUser ?? null,
+    min_order_amount: coupon.minOrderAmount ?? null,
+    starts_at: coupon.startsAt || null,
+    active: coupon.active,
+    expires_at: coupon.expiresAt || null,
+  });
+  return error ? null : id;
+}
+
+export async function updateCouponInSupabase(couponId: string, patch: Partial<Coupon>): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const row: Record<string, unknown> = {};
+  if (patch.code !== undefined) row.code = patch.code.trim().toUpperCase();
+  if (patch.scope !== undefined) row.scope = patch.scope;
+  if (patch.targetId !== undefined) row.target_id = patch.targetId ?? null;
+  if (patch.discountType !== undefined) row.discount_type = patch.discountType;
+  if (patch.active !== undefined) row.active = patch.active;
+  if (patch.maxUsage !== undefined) row.max_usage = patch.maxUsage > 0 ? patch.maxUsage : null;
+  if (patch.maxPerUser !== undefined) row.max_per_user = patch.maxPerUser ?? null;
+  if (patch.minOrderAmount !== undefined) row.min_order_amount = patch.minOrderAmount ?? null;
+  if (patch.startsAt !== undefined) row.starts_at = patch.startsAt || null;
+  if (patch.expiresAt !== undefined) row.expires_at = patch.expiresAt;
+  if (patch.discountPercent !== undefined) row.discount_percent = Math.round(patch.discountPercent);
+  if (patch.discountValue !== undefined) row.discount_value = patch.discountValue ?? null;
+  if (Object.keys(row).length === 0) return true;
+  const { error } = await client.from('coupons').update(row).eq('id', couponId);
+  return !error;
+}
+
+export async function deleteCouponFromSupabase(couponId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('coupons').delete().eq('id', couponId);
+  return !error;
 }

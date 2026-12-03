@@ -43,6 +43,10 @@ import {
   persistPlanToSupabase,
   persistStoreApplicationToSupabase,
   recordVisitInSupabase,
+  deleteCouponFromSupabase,
+  fetchAllCouponsFromSupabase,
+  insertCouponToSupabase,
+  updateCouponInSupabase,
 } from '../services/supabaseRepository';
 import type {
   AdminScreenId,
@@ -188,6 +192,8 @@ interface MarketplaceContextValue {
     deliveryFee: number | null;
     subtotal: number;
     total: number;
+    /** Validated at checkout; the database re-validates and prices it. */
+    couponCode?: string;
   }) => Order;
 
   submitStoreApplication: (app: Omit<StoreApplication, 'id' | 'status' | 'submittedAt'>, applicantId?: string | null) => StoreApplication;
@@ -239,6 +245,12 @@ interface MarketplaceContextValue {
   moveCategory: (catId: string, direction: 'up' | 'down') => void;
   toggleCouponActive: (couponId: string) => void;
   addCoupon: (code: string, discountPercent: number, scope: string) => void;
+  saveStoreCoupon: (
+    storeId: string,
+    coupon: Omit<Coupon, 'id' | 'usageCount' | 'storeId'> & { id?: string }
+  ) => Promise<boolean>;
+  deleteStoreCoupon: (couponId: string) => Promise<boolean>;
+  refreshCoupons: () => Promise<void>;
   resolveReport: (reportId: string, status: 'resolved' | 'dismissed') => void;
   replyProblemReport: (reportId: string, replyText: string) => void;
   resolveProblemReport: (reportId: string, status: ProblemReport['status'], adminNote?: string) => void;
@@ -361,6 +373,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         const unsynced = prev.filter((o) => !remoteNumbers.has(o.orderNumber));
         return [...remote.orders, ...unsynced];
       });
+      void refreshCoupons();
     });
     return () => {
       active = false;
@@ -378,6 +391,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       setProblemReports(admin.problemReports);
       setComplaints(admin.complaints);
       setAuditLogs(admin.auditLogs);
+      void refreshCoupons();
     });
     return () => {
       active = false;
@@ -724,6 +738,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       address: payload.address,
       notes: payload.notes,
       channel: payload.channel,
+      couponCode: payload.couponCode,
       isGuest: !authProfile,
       items,
       subtotal: payload.subtotal,
@@ -1454,28 +1469,64 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   };
 
   const toggleCouponActive = (couponId: string) => {
+    const target = coupons.find((c) => c.id === couponId);
     setCoupons((prev) =>
       prev.map((c) => (c.id === couponId ? { ...c, active: !c.active } : c))
     );
+    if (target) {
+      void updateCouponInSupabase(couponId, { active: !target.active });
+    }
   };
 
   const addCoupon = (code: string, discountPercent: number, scope: string) => {
     if (!code.trim()) return;
-    setCoupons((prev) => [
-      {
-        id: `cpn-${Date.now()}`,
-        code: code.trim().toUpperCase(),
-        discountPercent,
-        scope,
-        usageCount: 0,
-        maxUsage: 50,
-        active: true,
-        expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-      },
-      ...prev,
-    ]);
-    pushAudit('إنشاء كوبون', code.trim().toUpperCase(), `خصم ${discountPercent}%`, 'info');
-    showToast('تم إنشاء الكوبون بنجاح', 'success');
+    const draft: Omit<Coupon, 'id' | 'usageCount'> = {
+      code: code.trim().toUpperCase(),
+      discountPercent,
+      scope,
+      maxUsage: 50,
+      active: true,
+      expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    };
+    void (async () => {
+      const id = await insertCouponToSupabase(draft);
+      if (!id) {
+        showToast('تعذر حفظ الكوبون في قاعدة البيانات', 'danger');
+        return;
+      }
+      setCoupons((prev) => [{ ...draft, id, usageCount: 0 }, ...prev]);
+      pushAudit('إنشاء كوبون', draft.code, `خصم ${discountPercent}%`, 'info');
+      showToast('تم إنشاء الكوبون بنجاح', 'success');
+    })();
+  };
+
+  const saveStoreCoupon = async (
+    storeId: string,
+    coupon: Omit<Coupon, 'id' | 'usageCount' | 'storeId'> & { id?: string }
+  ): Promise<boolean> => {
+    const full: Omit<Coupon, 'id' | 'usageCount'> = { ...coupon, storeId };
+    if (coupon.id) {
+      const ok = await updateCouponInSupabase(coupon.id, full);
+      if (ok) {
+        setCoupons((prev) => prev.map((c) => (c.id === coupon.id ? { ...c, ...full, id: coupon.id! } : c)));
+      }
+      return ok;
+    }
+    const id = await insertCouponToSupabase(full);
+    if (!id) return false;
+    setCoupons((prev) => [{ ...full, id, usageCount: 0 }, ...prev]);
+    return true;
+  };
+
+  const deleteStoreCoupon = async (couponId: string): Promise<boolean> => {
+    const ok = await deleteCouponFromSupabase(couponId);
+    if (ok) setCoupons((prev) => prev.filter((c) => c.id !== couponId));
+    return ok;
+  };
+
+  const refreshCoupons = async (): Promise<void> => {
+    const fresh = await fetchAllCouponsFromSupabase();
+    if (fresh) setCoupons(fresh);
   };
 
   const resolveReport = (reportId: string, status: 'resolved' | 'dismissed') => {
@@ -1809,6 +1860,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         moveCategory,
         toggleCouponActive,
         addCoupon,
+        saveStoreCoupon,
+        deleteStoreCoupon,
+        refreshCoupons,
         resolveReport,
         replyProblemReport,
         resolveProblemReport,

@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Product, Store } from '../../types/marketplace';
-import { formatRating } from '../../utils/marketplace';
+import { activeSalePrice, formatRating } from '../../utils/marketplace';
 import { thumbUrlFor } from '../../services/cloudflareMedia';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
 
@@ -390,11 +390,21 @@ export function ProductCard({
         <div className="space-y-2 pt-2 border-t border-[#E4E7E2]/60">
           <div className="flex items-baseline gap-1.5 tabular-nums whitespace-nowrap overflow-hidden">
             <span className="text-sm font-extrabold text-[#153D35] whitespace-nowrap">
-              {product.price} ₪
+              {activeSalePrice(product) ?? product.price} ₪
             </span>
-            {product.compareAtPrice && (
+            {activeSalePrice(product) != null && (
+              <span className="text-[11px] text-[#78827D] line-through whitespace-nowrap">
+                {product.price} ₪
+              </span>
+            )}
+            {product.compareAtPrice && activeSalePrice(product) == null && (
               <span className="text-[11px] text-[#78827D] line-through whitespace-nowrap">
                 {product.compareAtPrice} ₪
+              </span>
+            )}
+            {activeSalePrice(product) != null && (
+              <span className="text-[10px] font-bold text-white bg-[#B54747] rounded-full px-1.5 py-0.5 whitespace-nowrap">
+                عرض
               </span>
             )}
           </div>

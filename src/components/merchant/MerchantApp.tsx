@@ -25,12 +25,13 @@ import {
   Trash2,
   Upload,
   Users,
+  Ticket,
 } from 'lucide-react';
 import { GAZA_REGIONS } from '../../data/seedData';
 import { uploadMediaImage } from '../../services/cloudflareMedia';
 import { ImageCropper } from '../ui/ImageCropper';
 import { useMarketplace } from '../../store/MarketplaceContext';
-import type { GazaRegion, OrderStatus, PlanTier, Product, ProductVariant } from '../../types/marketplace';
+import type { Coupon, GazaRegion, OrderStatus, PlanTier, Product, ProductVariant } from '../../types/marketplace';
 import { buildStoreAnalyticsSeries } from '../../utils/analytics';
 import {
   displayStock,
@@ -82,6 +83,7 @@ const MOBILE_MAIN_TABS = [
 
 // Reachable from the "المزيد" menu so every desktop section also exists on mobile.
 const MOBILE_MORE_TABS = [
+  { id: 'coupons', label: 'الكوبونات', icon: Ticket },
   { id: 'subscriptions', label: 'الباقات والاشتراك', icon: CreditCard },
   { id: 'staff', label: 'فريق العمل', icon: Users },
   { id: 'support', label: 'الإبلاغ عن مشكلة', icon: Flag },
@@ -120,6 +122,9 @@ export function MerchantApp() {
     removeStaff,
     updateStoreSettings,
     toggleStoreFeatured,
+    coupons,
+    saveStoreCoupon,
+    deleteStoreCoupon,
     showToast,
     signOut,
     authProfile,
@@ -146,7 +151,7 @@ export function MerchantApp() {
     ownerOnly: !isStaffLogin,
   };
   const canOpenScreen = (id: string) => {
-    if (id === 'products') return can.products;
+    if (id === 'products' || id === 'coupons') return can.products;
     if (id === 'orders') return can.orders;
     if (id === 'analytics') return can.analytics;
     if (id === 'subscriptions' || id === 'staff' || id === 'settings') return can.ownerOnly;
@@ -286,6 +291,9 @@ export function MerchantApp() {
     variants: [] as ProductVariant[],
     colorImages: {} as Record<string, string[]>,
     lowStockThreshold: '',
+    salePrice: '',
+    saleStartsAt: '',
+    saleEndsAt: '',
   });
   const emptyProdForm = {
     name: '',
@@ -301,6 +309,9 @@ export function MerchantApp() {
     variants: [] as ProductVariant[],
     colorImages: {} as Record<string, string[]>,
     lowStockThreshold: '',
+    salePrice: '',
+    saleStartsAt: '',
+    saleEndsAt: '',
   };
   // Bulk tools (Phase 2)
   const [bulkAddOpen, setBulkAddOpen] = useState(false);
@@ -341,6 +352,12 @@ export function MerchantApp() {
     String(currentStore?.deliveryFees?.['مدينة غزة'] ?? 10)
   );
   const [settingsNotif, setSettingsNotif] = useState(currentStore?.orderNotificationsEnabled ?? true);
+  const [settingsMinOrder, setSettingsMinOrder] = useState(
+    currentStore?.minOrderAmount != null ? String(currentStore.minOrderAmount) : ''
+  );
+  const [settingsFreeAbove, setSettingsFreeAbove] = useState(
+    currentStore?.freeDeliveryAbove != null ? String(currentStore.freeDeliveryAbove) : ''
+  );
   // The store loads after the first render, so the form must be refilled when it arrives.
   useEffect(() => {
     if (!currentStore) return;
@@ -351,8 +368,28 @@ export function MerchantApp() {
     setSettingsPolicies(currentStore.policies || '');
     setSettingsDeliveryGaza(String(currentStore.deliveryFees?.['مدينة غزة'] ?? 10));
     setSettingsNotif(currentStore.orderNotificationsEnabled ?? true);
+    setSettingsMinOrder(currentStore.minOrderAmount != null ? String(currentStore.minOrderAmount) : '');
+    setSettingsFreeAbove(currentStore.freeDeliveryAbove != null ? String(currentStore.freeDeliveryAbove) : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStore?.id]);
+
+  // Coupons (Phase 3): store-funded discount codes managed by the merchant.
+  const emptyCouponForm = {
+    code: '',
+    discountType: 'percent' as 'percent' | 'fixed',
+    discountPercent: '10',
+    discountValue: '',
+    scope: 'store' as 'store' | 'product' | 'category',
+    targetId: '',
+    minOrderAmount: '',
+    maxUsage: '',
+    maxPerUser: '',
+    startsAt: '',
+    expiresAt: '',
+  };
+  const [couponForm, setCouponForm] = useState(emptyCouponForm);
+  const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
+  const [couponSaving, setCouponSaving] = useState(false);
 
   const usernameValidation = useMemo(
     () => validateStoreUsername(appUsername, stores),
@@ -1145,6 +1182,9 @@ export function MerchantApp() {
           Object.entries(p.colorImages ?? {}).map(([c, imgs]) => [c, [...imgs]])
         ),
         lowStockThreshold: p.lowStockThreshold != null ? String(p.lowStockThreshold) : '',
+        salePrice: p.salePrice != null ? String(p.salePrice) : '',
+        saleStartsAt: p.saleStartsAt ?? '',
+        saleEndsAt: p.saleEndsAt ?? '',
       });
       setProductModalOpen(true);
     };
@@ -2502,6 +2542,260 @@ export function MerchantApp() {
   };
 
   // 9. STORE SETTINGS
+  const renderCoupons = () => {
+    if (!currentStore) return null;
+    const myCoupons = coupons.filter((c) => c.storeId === currentStore.id);
+    const storeProducts = products.filter((p) => p.storeId === currentStore.id && !p.archived);
+
+    const startEdit = (c: Coupon) => {
+      setEditingCouponId(c.id);
+      setCouponForm({
+        code: c.code,
+        discountType: c.discountType ?? 'percent',
+        discountPercent: String(c.discountPercent),
+        discountValue: c.discountValue != null ? String(c.discountValue) : '',
+        scope: c.scope === 'product' || c.scope === 'category' ? c.scope : 'store',
+        targetId: c.targetId ?? '',
+        minOrderAmount: c.minOrderAmount != null ? String(c.minOrderAmount) : '',
+        maxUsage: c.maxUsage ? String(c.maxUsage) : '',
+        maxPerUser: c.maxPerUser != null ? String(c.maxPerUser) : '',
+        startsAt: c.startsAt ?? '',
+        expiresAt: c.expiresAt ?? '',
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const submit = async () => {
+      if (!couponForm.code.trim()) {
+        showToast('أدخل كود الكوبون', 'danger');
+        return;
+      }
+      if (couponForm.discountType === 'percent' && !(Number(couponForm.discountPercent) > 0 && Number(couponForm.discountPercent) <= 100)) {
+        showToast('نسبة الخصم يجب أن تكون بين 1 و 100', 'danger');
+        return;
+      }
+      if (couponForm.discountType === 'fixed' && !(Number(couponForm.discountValue) > 0)) {
+        showToast('أدخل قيمة خصم صحيحة بالشيكل', 'danger');
+        return;
+      }
+      if ((couponForm.scope === 'product' || couponForm.scope === 'category') && !couponForm.targetId) {
+        showToast('اختر المنتج أو التصنيف الذي يشمله الكوبون', 'danger');
+        return;
+      }
+      setCouponSaving(true);
+      const ok = await saveStoreCoupon(currentStore.id, {
+        ...(editingCouponId ? { id: editingCouponId } : {}),
+        code: couponForm.code.trim().toUpperCase(),
+        discountType: couponForm.discountType,
+        discountPercent: Number(couponForm.discountPercent) || 0,
+        discountValue: couponForm.discountType === 'fixed' ? Number(couponForm.discountValue) : undefined,
+        scope: couponForm.scope,
+        targetId: couponForm.scope === 'store' ? undefined : couponForm.targetId || undefined,
+        minOrderAmount: couponForm.minOrderAmount ? Number(couponForm.minOrderAmount) : undefined,
+        maxUsage: couponForm.maxUsage ? Number(couponForm.maxUsage) : 0,
+        maxPerUser: couponForm.maxPerUser ? Number(couponForm.maxPerUser) : undefined,
+        startsAt: couponForm.startsAt || undefined,
+        expiresAt: couponForm.expiresAt || '',
+        active: true,
+      });
+      setCouponSaving(false);
+      if (ok) {
+        showToast(editingCouponId ? 'تم تحديث الكوبون' : 'تم إنشاء الكوبون', 'success');
+        setCouponForm(emptyCouponForm);
+        setEditingCouponId(null);
+      } else {
+        showToast('تعذر حفظ الكوبون، حاول مرة أخرى', 'danger');
+      }
+    };
+
+    return (
+      <div className="p-4 space-y-4 pb-24">
+        <div>
+          <h1 className="text-base font-extrabold text-[#252A28]">الكوبونات والعروض</h1>
+          <p className="text-xs text-[#78827D]">كوبوناتك ممولة من متجرك: الخصم يُخصم من إجمالي طلب الزبون لديك فقط.</p>
+        </div>
+
+        <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
+          <h2 className="text-xs font-bold text-[#153D35]">{editingCouponId ? 'تعديل كوبون' : 'كوبون جديد'}</h2>
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput
+              label="الكود"
+              dir="ltr"
+              value={couponForm.code}
+              onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value })}
+              placeholder="SALE10"
+            />
+            <SelectInput
+              label="نوع الخصم"
+              value={couponForm.discountType}
+              onChange={(e) => setCouponForm({ ...couponForm, discountType: e.target.value as 'percent' | 'fixed' })}
+            >
+              <option value="percent">نسبة مئوية %</option>
+              <option value="fixed">مبلغ ثابت ₪</option>
+            </SelectInput>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {couponForm.discountType === 'percent' ? (
+              <TextInput
+                label="النسبة (%)"
+                type="number"
+                value={couponForm.discountPercent}
+                onChange={(e) => setCouponForm({ ...couponForm, discountPercent: e.target.value })}
+              />
+            ) : (
+              <TextInput
+                label="قيمة الخصم (₪)"
+                type="number"
+                value={couponForm.discountValue}
+                onChange={(e) => setCouponForm({ ...couponForm, discountValue: e.target.value })}
+              />
+            )}
+            <SelectInput
+              label="يشمل"
+              value={couponForm.scope}
+              onChange={(e) => setCouponForm({ ...couponForm, scope: e.target.value as 'store' | 'product' | 'category', targetId: '' })}
+            >
+              <option value="store">كل منتجات المتجر</option>
+              <option value="product">منتج محدد</option>
+              <option value="category">تصنيف محدد</option>
+            </SelectInput>
+          </div>
+          {couponForm.scope === 'product' && (
+            <SelectInput
+              label="المنتج"
+              value={couponForm.targetId}
+              onChange={(e) => setCouponForm({ ...couponForm, targetId: e.target.value })}
+            >
+              <option value="">اختر منتجاً</option>
+              {storeProducts.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </SelectInput>
+          )}
+          {couponForm.scope === 'category' && (
+            <SelectInput
+              label="التصنيف"
+              value={couponForm.targetId}
+              onChange={(e) => setCouponForm({ ...couponForm, targetId: e.target.value })}
+            >
+              <option value="">اختر تصنيفاً</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </SelectInput>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput
+              label="أقل قيمة طلب (₪، اختياري)"
+              type="number"
+              value={couponForm.minOrderAmount}
+              onChange={(e) => setCouponForm({ ...couponForm, minOrderAmount: e.target.value })}
+            />
+            <TextInput
+              label="عدد الاستخدامات الكلي (فارغ = بلا حد)"
+              type="number"
+              value={couponForm.maxUsage}
+              onChange={(e) => setCouponForm({ ...couponForm, maxUsage: e.target.value })}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput
+              label="الحد لكل زبون (اختياري)"
+              type="number"
+              value={couponForm.maxPerUser}
+              onChange={(e) => setCouponForm({ ...couponForm, maxPerUser: e.target.value })}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <TextInput
+                label="يبدأ"
+                type="date"
+                value={couponForm.startsAt}
+                onChange={(e) => setCouponForm({ ...couponForm, startsAt: e.target.value })}
+              />
+              <TextInput
+                label="ينتهي"
+                type="date"
+                value={couponForm.expiresAt}
+                onChange={(e) => setCouponForm({ ...couponForm, expiresAt: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="primary" className="flex-1" disabled={couponSaving} onClick={() => void submit()}>
+              {couponSaving ? 'جارٍ الحفظ...' : editingCouponId ? 'حفظ التعديلات' : 'إنشاء الكوبون'}
+            </Button>
+            {editingCouponId && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setEditingCouponId(null);
+                  setCouponForm(emptyCouponForm);
+                }}
+              >
+                إلغاء
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          {myCoupons.length === 0 && (
+            <EmptyState title="لا توجد كوبونات بعد" description="أنشئ أول كوبون خصم لزبائنك من الأعلى." />
+          )}
+          {myCoupons.map((c) => (
+            <div key={c.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-extrabold text-sm text-[#153D35] tabular-nums" dir="ltr">{c.code}</span>
+                  <StatusBadge tone={c.active ? 'success' : 'danger'} label={c.active ? 'فعّال' : 'موقوف'} />
+                </div>
+                <span className="text-xs font-bold text-[#B54747]">
+                  {c.discountType === 'fixed' ? `خصم ${c.discountValue} ₪` : `خصم ${c.discountPercent}%`}
+                </span>
+              </div>
+              <div className="text-[11px] text-[#78827D] space-y-0.5">
+                <p>
+                  {c.scope === 'product' ? 'منتج محدد' : c.scope === 'category' ? 'تصنيف محدد' : 'كل منتجات المتجر'}
+                  {c.minOrderAmount != null ? ` • أقل طلب ${c.minOrderAmount} ₪` : ''}
+                  {c.maxUsage ? ` • الاستخدامات ${c.usageCount}/${c.maxUsage}` : ` • استخدم ${c.usageCount} مرة`}
+                  {c.maxPerUser != null ? ` • ${c.maxPerUser} لكل زبون` : ''}
+                </p>
+                <p>
+                  {c.startsAt ? `من ${c.startsAt}` : 'من الآن'}
+                  {c.expiresAt ? ` حتى ${c.expiresAt}` : ' بلا تاريخ انتهاء'}
+                </p>
+              </div>
+              <div className="flex gap-2 pt-1">
+                <Button variant="outline" size="sm" onClick={() => startEdit(c)}>تعديل</Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void saveStoreCoupon(currentStore.id, { ...c, active: !c.active })}
+                >
+                  {c.active ? 'إيقاف' : 'تفعيل'}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-[#B54747]"
+                  onClick={() => {
+                    if (window.confirm(`حذف الكوبون ${c.code}؟`)) {
+                      void deleteStoreCoupon(c.id).then((ok) => {
+                        if (!ok) showToast('تعذر حذف الكوبون', 'danger');
+                      });
+                    }
+                  }}
+                >
+                  حذف
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   const renderSettings = () => {
     if (!currentStore) return null;
     const checkUsername = validateStoreUsername(settingsUsername, stores, currentStore.id);
@@ -2538,6 +2832,22 @@ export function MerchantApp() {
             value={settingsDeliveryGaza}
             onChange={(e) => setSettingsDeliveryGaza(e.target.value)}
           />
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput
+              label="الحد الأدنى للطلب (₪، اختياري)"
+              type="number"
+              value={settingsMinOrder}
+              onChange={(e) => setSettingsMinOrder(e.target.value)}
+              placeholder="بدون حد"
+            />
+            <TextInput
+              label="توصيل مجاني فوق (₪، اختياري)"
+              type="number"
+              value={settingsFreeAbove}
+              onChange={(e) => setSettingsFreeAbove(e.target.value)}
+              placeholder="غير مفعّل"
+            />
+          </div>
           <TextInput
             label="سياسات المتجر والاستبدال"
             value={settingsPolicies}
@@ -2567,6 +2877,8 @@ export function MerchantApp() {
                   ...currentStore.deliveryFees,
                   'مدينة غزة': Number(settingsDeliveryGaza) || 0,
                 },
+                minOrderAmount: settingsMinOrder ? Number(settingsMinOrder) : null,
+                freeDeliveryAbove: settingsFreeAbove ? Number(settingsFreeAbove) : null,
               })
             }
           >
@@ -2647,6 +2959,8 @@ export function MerchantApp() {
         return renderOrders();
       case 'analytics':
         return renderAnalytics();
+      case 'coupons':
+        return renderCoupons();
       case 'subscriptions':
         return renderSubscriptions();
       case 'staff':
@@ -2702,6 +3016,7 @@ export function MerchantApp() {
           { id: 'products', label: 'المنتجات' },
           { id: 'orders', label: 'الطلبات' },
           { id: 'analytics', label: 'الإحصائيات والرسوم البيانية' },
+          { id: 'coupons', label: 'الكوبونات والعروض' },
           { id: 'subscriptions', label: 'الباقات والاشتراك' },
           { id: 'staff', label: 'فريق العمل' },
           { id: 'support', label: 'الإبلاغ عن مشكلة' },
@@ -2785,6 +3100,9 @@ export function MerchantApp() {
               lowStockThreshold: prodForm.lowStockThreshold
                 ? Number(prodForm.lowStockThreshold)
                 : undefined,
+              salePrice: prodForm.salePrice ? Number(prodForm.salePrice) : null,
+              saleStartsAt: prodForm.saleStartsAt || null,
+              saleEndsAt: prodForm.saleEndsAt || null,
             };
             if (editingProductId) {
               updateProduct(editingProductId, payload);
@@ -2833,6 +3151,30 @@ export function MerchantApp() {
               value={prodForm.stock}
               onChange={(e) => setProdForm({ ...prodForm, stock: e.target.value })}
             />
+          </div>
+          <div className="rounded-xl border border-[#E4E7E2] p-3 space-y-2">
+            <p className="text-xs font-bold text-[#153D35]">عرض خاص بسعر مخفّض (اختياري)</p>
+            <div className="grid grid-cols-3 gap-2">
+              <TextInput
+                label="سعر العرض (₪)"
+                type="number"
+                value={prodForm.salePrice}
+                onChange={(e) => setProdForm({ ...prodForm, salePrice: e.target.value })}
+              />
+              <TextInput
+                label="يبدأ"
+                type="date"
+                value={prodForm.saleStartsAt}
+                onChange={(e) => setProdForm({ ...prodForm, saleStartsAt: e.target.value })}
+              />
+              <TextInput
+                label="ينتهي"
+                type="date"
+                value={prodForm.saleEndsAt}
+                onChange={(e) => setProdForm({ ...prodForm, saleEndsAt: e.target.value })}
+              />
+            </div>
+            <p className="text-[11px] text-[#78827D]">بدون تاريخ البدء يبدأ العرض فوراً، وبدون تاريخ الانتهاء يستمر حتى تزيله.</p>
           </div>
           <TextInput
             label="الأحجام (مفصولة بفاصلة)"

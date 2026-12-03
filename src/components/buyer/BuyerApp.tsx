@@ -40,11 +40,14 @@ import {
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import type { CartItem, GazaRegion, OrderStatus, Product } from '../../types/marketplace';
+import { couponRejectionMessage, validateCouponInSupabase } from '../../services/supabaseRepository';
 import {
+  activeSalePrice,
   buildWhatsAppOrderMessage,
   buildWhatsAppProductMessage,
   calculateStoreCartTotals,
   displayStock,
+  effectiveProductPrice,
   effectiveVariantPrice,
   filterAndSortProducts,
   findVariant,
@@ -244,6 +247,10 @@ export function BuyerApp() {
   });
   const [guestNotes, setGuestNotes] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [couponInput, setCouponInput] = useState('');
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [couponApplied, setCouponApplied] = useState<{ code: string; discountAmount: number } | null>(null);
 
   // Remember guest delivery details on this device so returning guests
   // don't retype them for every order.
@@ -257,6 +264,12 @@ export function BuyerApp() {
       // storage blocked — non-fatal
     }
   }, [guestName, guestPhone, guestRegion, guestAddress]);
+
+  useEffect(() => {
+    setCouponInput('');
+    setCouponApplied(null);
+    setCouponError(null);
+  }, [buyerScreen, checkoutStoreId]);
   const [orderFailedBanner, setOrderFailedBanner] = useState(false);
 
   // Order tracking lookup
@@ -1062,7 +1075,8 @@ export function BuyerApp() {
       selectedSize && sizeOptions.includes(selectedSize) ? selectedSize : sizeOptions[0] || '';
     const chosenVariant = hasVariants ? findVariant(product, chosenColor, chosenSize) : undefined;
     const galleryImages = imagesForColor(product, chosenColor);
-    const shownPrice = chosenVariant ? effectiveVariantPrice(product, chosenVariant) : product.price;
+    const salePrice = activeSalePrice(product);
+    const shownPrice = chosenVariant ? effectiveVariantPrice(product, chosenVariant) : effectiveProductPrice(product);
     const shownStock = hasVariants
       ? displayStock(product, chosenColor, chosenSize)
       : product.stock;
@@ -1200,10 +1214,16 @@ export function BuyerApp() {
               <TextMaskReveal trigger="mount">{product.name}</TextMaskReveal>
             </h1>
 
-            <div className="flex items-baseline gap-2.5 tabular-nums">
+            <div className="flex items-center gap-2.5 tabular-nums flex-wrap">
               <span className="text-2xl font-extrabold text-[#153D35]">{shownPrice} ₪</span>
+              {salePrice != null && !chosenVariant && (
+                <span className="text-sm text-[#78827D] line-through">{product.price} ₪</span>
+              )}
               {product.compareAtPrice && (
                 <span className="text-sm text-[#78827D] line-through">{product.compareAtPrice} ₪</span>
+              )}
+              {salePrice != null && !chosenVariant && (
+                <span className="text-[11px] font-bold text-white bg-[#B54747] rounded-full px-2 py-0.5">عرض خاص</span>
               )}
             </div>
 
@@ -1789,7 +1809,7 @@ export function BuyerApp() {
                     <div className="flex justify-between">
                       <span className="text-[#78827D]">رسوم التوصيل ({activeRegionForCalc})</span>
                       <span className="font-semibold tabular-nums">
-                        {totals.deliveryFee !== null ? `${totals.deliveryFee} ₪` : 'تُحدد من المتجر'}
+                        {totals.deliveryFee !== null ? (totals.deliveryFee === 0 ? 'مجاني' : `${totals.deliveryFee} ₪`) : 'تُحدد من المتجر'}
                       </span>
                     </div>
                     <div className="flex justify-between pt-1.5 border-t border-[#E4E7E2] text-sm font-extrabold text-[#153D35]">
@@ -1849,7 +1869,8 @@ export function BuyerApp() {
         channel,
         deliveryFee: totals.deliveryFee,
         subtotal: totals.subtotal,
-        total: totals.total,
+        total: totals.total - (couponApplied?.discountAmount ?? 0),
+        couponCode: couponApplied?.code,
       });
 
       if (channel === 'whatsapp' && store) {
@@ -1976,7 +1997,7 @@ export function BuyerApp() {
           <h2 className="text-xs font-bold text-[#153D35]">ملخص الطلب — {store?.name}</h2>
           <div className="space-y-2 text-xs">
             {items.map((i) => (
-              <div key={i.productId} className="flex justify-between gap-2">
+              <div key={`${i.productId}-${i.variantId ?? ''}`} className="flex justify-between gap-2">
                 <span className="text-[#252A28]">
                   {i.name} × {i.quantity}
                 </span>
@@ -1984,16 +2005,77 @@ export function BuyerApp() {
               </div>
             ))}
           </div>
+
+          {/* Coupon */}
+          <div className="pt-2 border-t border-[#E4E7E2] space-y-1.5">
+            <label className="text-xs font-bold text-[#252A28]">كوبون خصم (اختياري)</label>
+            <div className="flex gap-1.5">
+              <input
+                className="flex-1 h-10 rounded-xl border border-[#E4E7E2] px-3 text-xs tabular-nums"
+                placeholder="أدخل الكود"
+                dir="ltr"
+                value={couponInput}
+                onChange={(e) => {
+                  setCouponInput(e.target.value);
+                  setCouponApplied(null);
+                  setCouponError(null);
+                }}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={couponBusy || !couponInput.trim()}
+                onClick={async () => {
+                  setCouponBusy(true);
+                  setCouponError(null);
+                  const result = await validateCouponInSupabase(
+                    couponInput.trim(),
+                    checkoutStoreId,
+                    items.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity })),
+                    authProfile?.id ?? null,
+                    normalizePalestinePhone(guestPhone) ?? null
+                  );
+                  setCouponBusy(false);
+                  if (result.ok && result.discountAmount != null && result.code) {
+                    setCouponApplied({ code: result.code, discountAmount: result.discountAmount });
+                  } else {
+                    setCouponError(couponRejectionMessage(result.reason));
+                  }
+                }}
+              >
+                {couponBusy ? '...' : 'تطبيق'}
+              </Button>
+            </div>
+            {couponError && <p className="text-[11px] font-bold text-[#B54747]">{couponError}</p>}
+            {couponApplied && (
+              <p className="text-[11px] font-bold text-[#2F7D58]">
+                تم تطبيق {couponApplied.code}: خصم {couponApplied.discountAmount} ₪
+              </p>
+            )}
+          </div>
+
           <div className="pt-2 border-t border-[#E4E7E2] space-y-1 text-xs">
+            <div className="flex justify-between">
+              <span className="text-[#78827D]">المجموع الفرعي</span>
+              <span className="tabular-nums">{totals.subtotal} ₪</span>
+            </div>
+            {couponApplied && (
+              <div className="flex justify-between text-[#2F7D58]">
+                <span>الخصم ({couponApplied.code})</span>
+                <span className="tabular-nums">-{couponApplied.discountAmount} ₪</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-[#78827D]">رسوم التوصيل ({guestRegion})</span>
               <span className="tabular-nums">
-                {totals.deliveryFee !== null ? `${totals.deliveryFee} ₪` : 'تُحدد بالتنسيق مع المتجر'}
+                {totals.deliveryFee !== null ? (totals.deliveryFee === 0 ? 'مجاني' : `${totals.deliveryFee} ₪`) : 'تُحدد بالتنسيق مع المتجر'}
               </span>
             </div>
             <div className="flex justify-between text-sm font-extrabold text-[#153D35]">
               <span>الإجمالي التقديري</span>
-              <span className="tabular-nums">{totals.total} ₪</span>
+              <span className="tabular-nums">
+                {totals.total - (couponApplied?.discountAmount ?? 0)} ₪
+              </span>
             </div>
           </div>
           <div className="bg-[#E6EFEA]/70 rounded-xl p-2.5 text-[11px] text-[#153D35]">

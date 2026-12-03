@@ -19,6 +19,10 @@ import type {
 } from '../types/marketplace';
 import { addPlanMonth, localDateString, nowStamp } from '../utils/marketplace';
 
+// Public store columns only. Never add owner_id, owner_name or email here.
+const PUBLIC_STORE_COLUMNS =
+  'id,name,username,phone,whatsapp,region,description,cover_image_url,logo_text,verified,featured,status,rating,review_count,plan,plan_start_date,plan_end_date,delivery_fees,policies,views,created_at,featured_since,featured_hours_used,featured_usage_month,billing_period,next_plan,referred_by_store_id,working_hours,order_notifications_enabled';
+
 export interface SupabaseBootstrapPayload {
   categories: Category[];
   stores: Store[];
@@ -39,9 +43,9 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
   if (!isSupabaseConfigured || !client) return null;
 
   try {
-    const [catRes, storeRes, prodRes, planRes, settingsRes, appRes, payRes, ordRes, revRes] = await Promise.all([
+    const [catRes, storeRes, prodRes, planRes, settingsRes, appRes, payRes, ordRes, revRes, privRes] = await Promise.all([
       client.from('categories').select('*').order('sort_order', { ascending: true }),
-      client.from('stores').select('*').order('created_at', { ascending: false }),
+      client.from('stores').select(PUBLIC_STORE_COLUMNS).order('created_at', { ascending: false }),
       client.from('products').select('*').eq('archived', false).order('created_at', { ascending: false }),
       client.from('subscription_plans').select('*'),
       client.from('platform_settings').select('*').eq('id', 1).maybeSingle(),
@@ -49,7 +53,14 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       client.from('payments').select('*').order('created_at', { ascending: false }).limit(100),
       client.from('orders').select('*').order('created_at', { ascending: false }).limit(200),
       client.from('product_reviews').select('*').order('created_at', { ascending: false }).limit(500),
+      // Owner id/name/email are not public: the database returns them only to the owner and admins.
+      client.rpc('get_store_private'),
     ]);
+
+    const privateByStore = new Map<string, { owner_id: string | null; owner_name: string | null; email: string | null }>();
+    for (const r of (privRes.data as { store_id: string; owner_id: string | null; owner_name: string | null; email: string | null }[] | null) || []) {
+      privateByStore.set(String(r.store_id), r);
+    }
 
     if (catRes.error || storeRes.error || prodRes.error) {
       return null;
@@ -67,11 +78,11 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
 
     const stores: Store[] = (storeRes.data || []).map((row) => ({
       id: String(row.id),
-      ownerId: row.owner_id ? String(row.owner_id) : undefined,
+      ownerId: privateByStore.get(String(row.id))?.owner_id || undefined,
       name: String(row.name),
       username: String(row.username),
-      ownerName: String(row.owner_name),
-      email: String(row.email),
+      ownerName: String(privateByStore.get(String(row.id))?.owner_name || ''),
+      email: String(privateByStore.get(String(row.id))?.email || ''),
       phone: String(row.phone),
       whatsapp: String(row.whatsapp),
       region: row.region,
@@ -893,3 +904,44 @@ export async function updateProblemReportInSupabase(
   return !error;
 }
 
+
+// ---- Simple analytics -------------------------------------------------------
+
+const seenThisSession = new Set<string>();
+
+/** Counts one visit/view per item per browser session. Fire and forget. */
+export function recordVisitInSupabase(kind: 'store' | 'product', id: string): void {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return;
+  const key = `${kind}:${id}`;
+  if (seenThisSession.has(key)) return;
+  seenThisSession.add(key);
+  const fn = kind === 'store' ? 'record_store_visit' : 'record_product_view';
+  const args = kind === 'store' ? { p_store_id: id } : { p_product_id: id };
+  void Promise.resolve(client.rpc(fn, args)).catch(() => {});
+}
+
+export interface DailyAnalyticsRow {
+  date: string;
+  visits: number;
+  productViews: number;
+}
+
+/** Last N days of visits and product views for one store (RLS: its members and admins only). */
+export async function fetchStoreDailyAnalytics(storeId: string, days = 7): Promise<DailyAnalyticsRow[]> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return [];
+  const since = new Date(Date.now() - (days - 1) * 86400000).toISOString().slice(0, 10);
+  const { data, error } = await client
+    .from('store_analytics_daily')
+    .select('metric_date, visits, product_views')
+    .eq('store_id', storeId)
+    .gte('metric_date', since)
+    .order('metric_date', { ascending: true });
+  if (error || !data) return [];
+  return data.map((r) => ({
+    date: String(r.metric_date),
+    visits: Number(r.visits || 0),
+    productViews: Number(r.product_views || 0),
+  }));
+}

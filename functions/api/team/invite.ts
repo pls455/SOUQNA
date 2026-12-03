@@ -48,11 +48,13 @@ export const onRequestPost = async (ctx: PagesContext) => {
     viewAnalytics: body.permissions?.viewAnalytics === true,
   };
 
-  // Ownership + plan, read with the caller's own token (RLS applies).
-  const store = await supabaseRest(
-    ctx,
-    `stores?id=eq.${storeId}&owner_id=eq.${auth.userId}&select=id,plan`
-  );
+  // Ownership (database function, caller's own token) + plan (public column).
+  const owns = await supabaseRest(ctx, 'rpc/is_store_owner', {
+    method: 'POST',
+    body: { target_store_id: storeId },
+  });
+  if (owns?.data !== true) return json({ ok: false, error: 'هذا المتجر ليس متجرك.' }, 403);
+  const store = await supabaseRest(ctx, `stores?id=eq.${storeId}&select=id,plan`);
   const row = Array.isArray(store?.data) ? (store!.data[0] as { plan?: string } | undefined) : undefined;
   if (!row) return json({ ok: false, error: 'هذا المتجر ليس متجرك.' }, 403);
   if (row.plan !== 'business' && row.plan !== 'ultra') {

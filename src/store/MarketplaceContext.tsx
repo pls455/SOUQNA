@@ -40,6 +40,7 @@ import {
   persistPlatformSettingsToSupabase,
   persistPlanToSupabase,
   persistStoreApplicationToSupabase,
+  recordVisitInSupabase,
 } from '../services/supabaseRepository';
 import type {
   AdminScreenId,
@@ -556,6 +557,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const openProduct = (productId: string) => {
     setSelectedProductId(productId);
+    recordVisitInSupabase('product', productId);
     setProducts((prev) =>
       prev.map((p) => (p.id === productId ? { ...p, views: p.views + 1 } : p))
     );
@@ -564,6 +566,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const openStore = (storeId: string) => {
     setSelectedStoreId(storeId);
+    recordVisitInSupabase('store', storeId);
     setStores((prev) =>
       prev.map((s) => (s.id === storeId ? { ...s, views: s.views + 1 } : s))
     );

@@ -33,6 +33,7 @@ import {
   updateStoreApplicationStatusInSupabase,
   updateStoreRowInSupabase,
   persistOrderToSupabase,
+  orderFailureMessage,
   updateStoreSettingsInSupabase,
   submitStoreRatingToSupabase,
   submitProductReviewToSupabase,
@@ -603,7 +604,22 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const clearSearchHistory = () => setSearchHistory([]);
 
+  // Display-side guard only: the database refuses orders above the real stock.
+  const stockLimitFor = (storeId: string, productId: string, extra: number): number | null => {
+    const product = products.find((p) => p.id === productId);
+    if (!product) return null;
+    const inCart = (cartsByStore[storeId] ?? [])
+      .filter((i) => i.productId === productId)
+      .reduce((sum, i) => sum + i.quantity, 0);
+    return inCart + extra > product.stock ? Math.max(0, product.stock - inCart) : null;
+  };
+
   const addToCart = (item: CartItem) => {
+    const room = stockLimitFor(item.storeId, item.productId, item.quantity);
+    if (room !== null) {
+      showToast(room > 0 ? `المتوفر ${room} قطعة فقط من هذا المنتج` : 'وصلت للكمية المتوفرة من هذا المنتج', 'info');
+      return;
+    }
     setCartsByStore((prev) => addToStoreCart(prev, item));
     setCartFeedbackCount((c) => c + 1);
     showToast(`تمت إضافة "${item.name}" إلى سلة المتجر`, 'success');
@@ -616,6 +632,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     selectedSize?: string,
     selectedColor?: string
   ) => {
+    if (delta > 0 && stockLimitFor(storeId, productId, delta) !== null) {
+      showToast('وصلت للكمية المتوفرة من هذا المنتج', 'info');
+      return;
+    }
     setCartsByStore((prev) =>
       updateStoreCartQuantity(prev, storeId, productId, delta, selectedSize, selectedColor)
     );
@@ -727,9 +747,22 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     setOrders((prev) => [newOrder, ...prev]);
     void (async () => {
       let current = newOrder;
+      let failure: { reason?: string; productName?: string } = {};
+      // One request id for every retry of this checkout, so it can never be saved twice.
+      const requestId = crypto.randomUUID();
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        const result = await persistOrderToSupabase(current, authProfile?.id ?? null);
-        if (result.ok) return;
+        const result = await persistOrderToSupabase(current, authProfile?.id ?? null, requestId);
+        if (result.ok) {
+          // Keep the on-screen stock in step with the database deduction.
+          setProducts((prev) =>
+            prev.map((p) => {
+              const sold = items.filter((i) => i.productId === p.id).reduce((n, i) => n + i.quantity, 0);
+              return sold ? { ...p, stock: Math.max(0, p.stock - sold) } : p;
+            })
+          );
+          return;
+        }
+        failure = result;
         if (!result.duplicate) break;
         const previous = current;
         current = { ...current, orderNumber: generateOrderNumber() };
@@ -740,7 +773,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       setOrders((prev) => prev.filter((o) => o.id !== newOrder.id));
       setCartsByStore((prev) => ({ ...prev, [payload.storeId]: items }));
       setBuyerScreen('checkout');
-      showToast('تعذر إرسال طلبك ولم يتم تسجيله. حاول مرة أخرى أو اطلب عبر واتساب.', 'danger');
+      showToast(orderFailureMessage(failure), 'danger');
     })();
     setCartsByStore((prev) => {
       const { [payload.storeId]: _, ...rest } = prev;

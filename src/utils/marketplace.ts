@@ -517,3 +517,11 @@ export const PROBLEM_REPORT_STATUS_LABELS: Record<import('../types/marketplace')
   answered: 'تم الرد',
   resolved: 'تم الحل',
 };
+
+export function generateOrderNumber(random: () => number = Math.random): string {
+  return `#SG-${Math.floor(100000 + random() * 900000)}`;
+}
+
+export function planProductsFeature(maxProducts: number): string {
+  return maxProducts >= 1000000 ? 'منتجات غير محدودة' : `حتى ${maxProducts} منتجاً`;
+}

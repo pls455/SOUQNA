@@ -38,6 +38,7 @@ interface StoreDetailProps {
   onReactivate: () => void;
   onToggleProductHidden: (product: Product) => void;
   onOpenReports: () => void;
+  plans?: { id: string; maxProducts: number }[];
   onGrantPlan: (plan: PlanTier, months: number) => Promise<boolean>;
 }
 
@@ -73,6 +74,7 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 
 export function StoreDetail(props: StoreDetailProps) {
   const { store, products, orders, reports, problemReports, complaints, payments, auditLogs } = props;
+  const plans = props.plans ?? [];
 
   const storeProducts = products.filter((p) => p.storeId === store.id);
   const productIds = new Set(storeProducts.map((p) => p.id));
@@ -92,13 +94,13 @@ export function StoreDetail(props: StoreDetailProps) {
   const storePayments = payments.filter((p) => p.storeId === store.id);
   const tag = `@${store.username}`;
   const storeAudit = auditLogs.filter((a) => a.target.includes(tag)).slice(0, 8);
-  const plan = PLAN_LIMITS[store.plan];
+  const plan = { ...PLAN_LIMITS[store.plan], maxProducts: plans.find((p) => p.id === store.plan)?.maxProducts ?? PLAN_LIMITS[store.plan].maxProducts };
   const typeLabel = (k: string) => PROBLEM_TYPE_OPTIONS.find((o) => o.id === k)?.label || k;
   const [grantPlan, setGrantPlan] = useState<PlanTier>(store.plan === 'free' ? 'pro' : store.plan);
   const [grantMonths, setGrantMonths] = useState(1);
   const [granting, setGranting] = useState(false);
   const grantEnd = grantPlan === 'free' ? '' : addPlanMonths(localDateString(), grantMonths);
-  const grantLimit = PLAN_LIMITS[grantPlan].maxProducts;
+  const grantLimit = plans.find((p) => p.id === grantPlan)?.maxProducts ?? PLAN_LIMITS[grantPlan].maxProducts;
   const overLimit = storeProducts.filter((p) => !p.archived).length > grantLimit;
   const isFree = store.plan === 'free';
   const wa = (store.whatsapp || store.phone || '').replace(/\D/g, '');

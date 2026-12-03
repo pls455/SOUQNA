@@ -740,6 +740,7 @@ export function AdminApp() {
           return (
             <StoreDetail
               store={detailStore}
+              plans={plans}
               products={products}
               orders={orders}
               reports={reports}

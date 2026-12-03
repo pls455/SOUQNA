@@ -134,7 +134,7 @@ export async function previewSubscriptionPayment(
 
 let karamPayEnabledCache: boolean | null = null;
 
-/** Server-reported flag: Karam Pay is fully configured and accepting payments. */
+/** Server-reported flag: PayUnit is fully configured and accepting payments. */
 export async function isKaramPayEnabled(): Promise<boolean> {
   if (karamPayEnabledCache !== null) return karamPayEnabledCache;
   try {
@@ -204,7 +204,7 @@ export async function schedulePlanChange(storeId: string, planId: string | null)
 }
 
 /**
- * Ad credit top-up via Karam Pay. The server prices it from the admin-set
+ * Ad credit top-up via PayUnit. The server prices it from the admin-set
  * platform setting and returns the hosted checkout URL. Fails with a clear
  * error while the gateway stays disabled.
  */

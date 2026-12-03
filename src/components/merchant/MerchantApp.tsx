@@ -221,7 +221,7 @@ function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Pr
                   .finally(() => setTopupBusy(false));
               }}
             >
-              {topupBusy ? 'جارِ التحويل...' : 'شحن أونلاين (Karam Pay)'}
+              {topupBusy ? 'جارِ التحويل...' : 'شحن أونلاين (PayUnit)'}
             </Button>
             <Button
               variant="outline"
@@ -691,7 +691,7 @@ export function MerchantApp() {
     };
   }, [appUsername, usernameValidation.valid, usernameValidation.normalized]);
 
-  // Plan payment panel state (WhatsApp manual flow; Karam Pay when enabled)
+  // Plan payment panel state (WhatsApp manual flow; PayUnit when enabled)
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'yearly'>('monthly');
   const [payingPlanId, setPayingPlanId] = useState<PlanTier | null>(null);
   const [payRequestLoading, setPayRequestLoading] = useState(false);
@@ -2434,7 +2434,7 @@ export function MerchantApp() {
           })}
         </div>
 
-        {/* Plan payment panel: WhatsApp manual activation (Karam Pay later) */}
+        {/* Plan payment panel: WhatsApp manual activation (PayUnit later) */}
         {payingPlanId && (
           <div className="bg-white border border-[#D5A64A]/60 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -2534,17 +2534,17 @@ export function MerchantApp() {
                         );
                         if (res.checkoutUrl) window.location.href = res.checkoutUrl;
                       } catch (err) {
-                        showToast(err instanceof Error ? err.message : 'تعذر بدء الدفع عبر Karam Pay', 'danger');
+                        showToast(err instanceof Error ? err.message : 'تعذر بدء الدفع عبر PayUnit', 'danger');
                       } finally {
                         setKaramPayLoading(false);
                       }
                     }}
                   >
-                    {karamPayLoading ? 'جارٍ تحويلك لصفحة الدفع...' : 'الدفع الفوري عبر Karam Pay'}
+                    {karamPayLoading ? 'جارٍ تحويلك لصفحة الدفع...' : 'الدفع الفوري عبر PayUnit'}
                   </Button>
                 ) : (
                   <Button variant="outline" className="w-full" disabled>
-                    الدفع عبر Karam Pay (قريباً)
+                    الدفع عبر PayUnit (قريباً)
                   </Button>
                 )}
               </>
@@ -3344,7 +3344,7 @@ export function MerchantApp() {
     );
   };
 
-  // Payment return screen: Karam Pay sends the merchant back to
+  // Payment return screen: PayUnit sends the merchant back to
   // /seller/payment/pending|failed?payment_id=... and this polls the platform API.
   const renderPaymentReturn = () => {
     return <PaymentReturnPanel onGoSubscriptions={() => setMerchantScreen('subscriptions')} />;
@@ -4113,7 +4113,7 @@ function PaymentReturnPanel({ onGoSubscriptions }: { onGoSubscriptions: () => vo
             ? 'لم تكتمل عملية الدفع. يمكنك المحاولة مرة أخرى من صفحة الاشتراكات.'
             : status === 'error'
             ? message || 'حدث خطأ غير متوقع أثناء التحقق.'
-            : 'نتحقق من نتيجة الدفع مع بوابة Karam Pay، انتظر لحظات ولا تغلق الصفحة.'}
+            : 'نتحقق من نتيجة الدفع مع بوابة PayUnit، انتظر لحظات ولا تغلق الصفحة.'}
         </p>
         {status !== 'loading' && status !== 'processing' && (
           <Button variant="primary" className="w-full" onClick={onGoSubscriptions}>

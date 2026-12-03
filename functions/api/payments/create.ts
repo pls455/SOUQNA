@@ -5,7 +5,7 @@ function payunitBase(ctx: PagesContext) {
 }
 
 /**
- * Karam Pay (Payunit) subscription payment.
+ * PayUnit (Payunit) subscription payment.
  * Creates the payments row first (so the webhook can always resolve it),
  * then a Payunit invoice with external_ref = our payment id and
  * Idempotency-Key = our payment id, and returns the hosted checkout URL.
@@ -14,10 +14,10 @@ function payunitBase(ctx: PagesContext) {
  */
 export const onRequestPost = async (ctx: PagesContext) => {
   if (!envFlag(ctx.env.KARAM_PAY_ENABLED)) {
-    return json({ ok: false, error: 'بوابة Karam Pay غير مفعلة بعد.' }, 503);
+    return json({ ok: false, error: 'بوابة PayUnit غير مفعلة بعد.' }, 503);
   }
   const apiKey = ctx.env.KARAM_PAY_API_KEY?.trim();
-  if (!apiKey) return json({ ok: false, error: 'مفتاح Karam Pay غير مضبوط على الخادم.' }, 503);
+  if (!apiKey) return json({ ok: false, error: 'مفتاح PayUnit غير مضبوط على الخادم.' }, 503);
   const auth = await verifySupabaseBearer(ctx);
   if (!auth.ok) return json({ ok: false, error: 'يجب تسجيل الدخول بحساب التاجر لبدء الدفع.' }, 401);
   if (!(await checkRateLimit(ctx, `pay:${auth.userId}`, 10, 60))) {
@@ -168,7 +168,7 @@ export const onRequestPost = async (ctx: PagesContext) => {
       await supabaseRest(ctx, `payments?id=eq.${encodeURIComponent(paymentId)}`, {
         method: 'PATCH', prefer: 'return=minimal', body: { status: 'failed' },
       }).catch(() => null);
-      return json({ ok: false, error: message || 'لم يرجع Karam Pay رابط الدفع المطلوب.' }, 502);
+      return json({ ok: false, error: message || 'لم يرجع PayUnit رابط الدفع المطلوب.' }, 502);
     }
     await supabaseRest(ctx, `payments?id=eq.${encodeURIComponent(paymentId)}`, {
       method: 'PATCH',
@@ -177,6 +177,6 @@ export const onRequestPost = async (ctx: PagesContext) => {
     }).catch(() => null);
     return json({ ok: true, paymentId, status: 'processing', checkoutUrl: data.checkout_url });
   } catch {
-    return json({ ok: false, error: 'تعذر الاتصال ببوابة Karam Pay.' }, 502);
+    return json({ ok: false, error: 'تعذر الاتصال ببوابة PayUnit.' }, 502);
   }
 };

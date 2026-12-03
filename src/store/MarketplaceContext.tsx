@@ -1266,7 +1266,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         ...prev,
       ]);
       if (payment.checkoutUrl) {
-        showToast('سيتم تحويلك إلى Karam Pay لإكمال الدفع', 'info');
+        showToast('سيتم تحويلك إلى PayUnit لإكمال الدفع', 'info');
         window.location.assign(payment.checkoutUrl);
       }
     } catch (error) {

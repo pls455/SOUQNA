@@ -5,6 +5,8 @@ import {
   countProductsInCategory,
   formatMaxProducts,
   formatRating,
+  generateOrderNumber,
+  planProductsFeature,
   paginate,
   PROBLEM_REPORT_STATUS_LABELS,
   PROBLEM_TYPE_OPTIONS,
@@ -427,4 +429,16 @@ test('problem report types are unique and include other', () => {
   assert.ok(ids.length >= 5);
   assert.ok(PROBLEM_TYPE_OPTIONS.every((t) => t.label.trim().length > 0));
   assert.deepEqual(Object.keys(PROBLEM_REPORT_STATUS_LABELS).sort(), ['answered', 'in_progress', 'new', 'resolved']);
+});
+
+test('generateOrderNumber gives a 6-digit #SG number and differs between calls', () => {
+  assert.match(generateOrderNumber(() => 0), /^#SG-100000$/);
+  assert.match(generateOrderNumber(() => 0.999999), /^#SG-\d{6}$/);
+  const set = new Set(Array.from({ length: 50 }, () => generateOrderNumber()));
+  assert.ok(set.size > 45);
+});
+
+test('planProductsFeature is built from the number', () => {
+  assert.equal(planProductsFeature(50), 'حتى 50 منتجاً');
+  assert.equal(planProductsFeature(1000000), 'منتجات غير محدودة');
 });

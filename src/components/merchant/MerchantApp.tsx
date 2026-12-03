@@ -288,6 +288,18 @@ export function MerchantApp() {
     String(currentStore?.deliveryFees?.['مدينة غزة'] ?? 10)
   );
   const [settingsNotif, setSettingsNotif] = useState(currentStore?.orderNotificationsEnabled ?? true);
+  // The store loads after the first render, so the form must be refilled when it arrives.
+  useEffect(() => {
+    if (!currentStore) return;
+    setSettingsName(currentStore.name);
+    setSettingsUsername(currentStore.username);
+    setSettingsPhone(currentStore.phone);
+    setSettingsHours(currentStore.workingHours || '');
+    setSettingsPolicies(currentStore.policies || '');
+    setSettingsDeliveryGaza(String(currentStore.deliveryFees?.['مدينة غزة'] ?? 10));
+    setSettingsNotif(currentStore.orderNotificationsEnabled ?? true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStore?.id]);
 
   const usernameValidation = useMemo(
     () => validateStoreUsername(appUsername, stores),

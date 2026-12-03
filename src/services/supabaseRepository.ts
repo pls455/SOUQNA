@@ -92,7 +92,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       nextPlan: row.next_plan ? (row.next_plan as Store['plan']) : undefined,
       deliveryFees: (row.delivery_fees as Store['deliveryFees']) || {},
       policies: String(row.policies || ''),
-      orderNotificationsEnabled: Boolean(row.order_notifications_enabled),
+      orderNotificationsEnabled: row.order_notifications_enabled !== false,
       views: Number(row.views || 0),
       createdAt: String(row.created_at || ''),
     }));
@@ -248,9 +248,12 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
   }
 }
 
-export async function persistOrderToSupabase(order: Order, buyerId?: string | null): Promise<boolean> {
+export async function persistOrderToSupabase(
+  order: Order,
+  buyerId?: string | null
+): Promise<{ ok: boolean; duplicate: boolean }> {
   const client = getSupabaseClient();
-  if (!isSupabaseConfigured || !client) return false;
+  if (!isSupabaseConfigured || !client) return { ok: false, duplicate: false };
   const { error } = await client.from('orders').insert({
     order_number: order.orderNumber,
     store_id: order.storeId,
@@ -270,7 +273,7 @@ export async function persistOrderToSupabase(order: Order, buyerId?: string | nu
     status: order.status,
     timeline: order.timeline,
   });
-  return !error;
+  return { ok: !error, duplicate: error?.code === '23505' };
 }
 
 export async function persistStoreApplicationToSupabase(
@@ -442,6 +445,28 @@ export async function insertStoreFromApplicationToSupabase(
     views: 0,
   });
   return error ? null : id;
+}
+
+export async function updateStoreSettingsInSupabase(
+  storeId: string,
+  patch: Partial<Store>
+): Promise<{ ok: boolean; duplicateUsername: boolean }> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false, duplicateUsername: false };
+  const row: Record<string, unknown> = {};
+  if (patch.name !== undefined) row.name = patch.name;
+  if (patch.username !== undefined) row.username = patch.username;
+  if (patch.phone !== undefined) {
+    row.phone = patch.phone;
+    const digits = patch.phone.replace(/\D/g, '');
+    row.whatsapp = digits.startsWith('970') ? digits : `970${digits.replace(/^0/, '')}`;
+  }
+  if (patch.workingHours !== undefined) row.working_hours = patch.workingHours;
+  if (patch.policies !== undefined) row.policies = patch.policies;
+  if (patch.deliveryFees !== undefined) row.delivery_fees = patch.deliveryFees;
+  if (patch.orderNotificationsEnabled !== undefined) row.order_notifications_enabled = patch.orderNotificationsEnabled;
+  const { error } = await client.from('stores').update(row).eq('id', storeId);
+  return { ok: !error, duplicateUsername: error?.code === '23505' };
 }
 
 export async function updateStoreRowInSupabase(

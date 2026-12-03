@@ -33,6 +33,7 @@ import {
   updateStoreApplicationStatusInSupabase,
   updateStoreRowInSupabase,
   persistOrderToSupabase,
+  updateStoreSettingsInSupabase,
   submitStoreRatingToSupabase,
   submitProductReviewToSupabase,
   updateOrderStatusInSupabase,
@@ -77,6 +78,8 @@ import {
   nowStamp,
   removeFromStoreCart,
   updateStoreCartQuantity,
+  generateOrderNumber,
+  planProductsFeature,
 } from '../utils/marketplace';
 import { createPlatformPayment, requestManualPlanPayment, schedulePlanChange as schedulePlanChangeRpc } from '../services/paymentService';
 
@@ -683,10 +686,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const placeOrder: MarketplaceContextValue['placeOrder'] = (payload) => {
     const store = stores.find((s) => s.id === payload.storeId);
     const items = cartsByStore[payload.storeId] ?? [];
-    const seq = 1048 + orders.length;
+    // Random number (not derived from the orders this device can see, which made
+    // different guests generate the same number). A rare clash is retried below.
+    const newNumber = generateOrderNumber();
     const newOrder: Order = {
-      id: `ord-${seq}`,
-      orderNumber: `#SG-${seq}`,
+      id: `ord-${crypto.randomUUID()}`,
+      orderNumber: newNumber,
       storeId: payload.storeId,
       storeName: store?.name ?? 'متجر',
       customerName: payload.customerName,
@@ -717,7 +722,23 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     };
 
     setOrders((prev) => [newOrder, ...prev]);
-    void persistOrderToSupabase(newOrder, authProfile?.id ?? null);
+    void (async () => {
+      let current = newOrder;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const result = await persistOrderToSupabase(current, authProfile?.id ?? null);
+        if (result.ok) return;
+        if (!result.duplicate) break;
+        const previous = current;
+        current = { ...current, orderNumber: generateOrderNumber() };
+        setOrders((prev) => prev.map((o) => (o.id === previous.id ? current : o)));
+      }
+      if (!isSupabaseConfigured) return;
+      // Never leave the customer believing an unsaved order went through.
+      setOrders((prev) => prev.filter((o) => o.id !== newOrder.id));
+      setCartsByStore((prev) => ({ ...prev, [payload.storeId]: items }));
+      setBuyerScreen('checkout');
+      showToast('تعذر إرسال طلبك ولم يتم تسجيله. حاول مرة أخرى أو اطلب عبر واتساب.', 'danger');
+    })();
     setCartsByStore((prev) => {
       const { [payload.storeId]: _, ...rest } = prev;
       return rest;
@@ -900,8 +921,18 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   };
 
   const updateStoreSettings = (storeId: string, patch: Partial<Store>) => {
-    setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, ...patch } : s)));
-    showToast('تم حفظ إعدادات المتجر', 'success');
+    void (async () => {
+      const result = await updateStoreSettingsInSupabase(storeId, patch);
+      if (isSupabaseConfigured && !result.ok) {
+        showToast(
+          result.duplicateUsername ? 'اسم المستخدم مستخدم من متجر آخر، اختر اسماً مختلفاً' : 'تعذر حفظ الإعدادات، حاول مرة أخرى',
+          'danger'
+        );
+        return;
+      }
+      setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, ...patch } : s)));
+      showToast('تم حفظ إعدادات المتجر', 'success');
+    })();
   };
 
   const addProduct: MarketplaceContextValue['addProduct'] = (product) => {
@@ -1565,6 +1596,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     const next = plans.find((p) => p.id === planId);
     if (!next) return;
     const merged = { ...next, ...patch };
+    if (patch.maxProducts !== undefined && patch.maxProducts !== next.maxProducts && merged.features.length > 0) {
+      merged.features = [planProductsFeature(patch.maxProducts), ...merged.features.slice(1)];
+    }
     setPlans((prev) => prev.map((pl) => (pl.id === planId ? merged : pl)));
     const persisted = await persistPlanToSupabase(merged);
     if (isSupabaseConfigured && !persisted) {

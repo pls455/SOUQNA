@@ -920,7 +920,7 @@ export function MerchantApp() {
     const totalSales = storeOrders
       .filter((o) => o.status !== 'rejected' && o.status !== 'cancelled')
       .reduce((s, o) => s + o.total, 0);
-    const planMeta = PLAN_LIMITS[currentStore.plan];
+    const planMeta = { ...PLAN_LIMITS[currentStore.plan], maxProducts: planLimits.maxProducts };
 
     return (
       <div className="p-4 space-y-4 pb-24">

@@ -47,6 +47,12 @@ import {
   fetchAllCouponsFromSupabase,
   insertCouponToSupabase,
   updateCouponInSupabase,
+  fetchMyStoreFollows,
+  followStoreInSupabase,
+  unfollowStoreInSupabase,
+  fetchMyWishlist,
+  addToWishlistInSupabase,
+  removeFromWishlistInSupabase,
 } from '../services/supabaseRepository';
 import type {
   AdminScreenId,
@@ -123,6 +129,11 @@ interface MarketplaceContextValue {
   openOrderTracking: (orderId: string) => void;
   favorites: string[];
   toggleFavorite: (productId: string) => void;
+  followedStoreIds: string[];
+  toggleFollowStore: (storeId: string) => void;
+  compareIds: string[];
+  toggleCompare: (productId: string) => void;
+  clearCompare: () => void;
   searchHistory: string[];
   addSearchHistory: (term: string) => void;
   clearSearchHistory: () => void;
@@ -291,6 +302,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [initialSnap] = useState(() => localMarketplaceRepository.load());
 
   const [favorites, setFavorites] = useState<string[]>(initialSnap.favorites);
+  const [followedStoreIds, setFollowedStoreIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('souqna_follows') || '[]') as string[];
+    } catch {
+      return [];
+    }
+  });
+  const [compareIds, setCompareIds] = useState<string[]>([]);
   const [searchHistory, setSearchHistory] = useState<string[]>(initialSnap.searchHistory);
   const [cartsByStore, setCartsByStore] = useState<Record<string, CartItem[]>>(initialSnap.cartsByStore);
   const [buyerAccount, setBuyerAccount] = useState<BuyerAccountState>(initialSnap.buyerAccount);
@@ -379,6 +398,39 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       active = false;
     };
   }, [authProfile?.id, authLoading]);
+
+  // Followed stores + wishlist sync with the account (guests stay browser-local).
+  useEffect(() => {
+    if (!authProfile?.id || !isSupabaseConfigured) return;
+    let active = true;
+    void (async () => {
+      const [remoteFollows, remoteWishlist] = await Promise.all([fetchMyStoreFollows(), fetchMyWishlist()]);
+      if (!active) return;
+      if (remoteFollows) {
+        setFollowedStoreIds((prev) => Array.from(new Set([...remoteFollows, ...prev])));
+      }
+      if (remoteWishlist) {
+        setFavorites((prev) => {
+          const localOnly = prev.filter((id) => !remoteWishlist.includes(id));
+          // Carry guest favorites into the account.
+          localOnly.forEach((id) => void addToWishlistInSupabase(id));
+          return Array.from(new Set([...remoteWishlist, ...prev]));
+        });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authProfile?.id]);
+
+  // Persist guest follows locally.
+  useEffect(() => {
+    try {
+      localStorage.setItem('souqna_follows', JSON.stringify(followedStoreIds));
+    } catch {
+      /* storage full or blocked */
+    }
+  }, [followedStoreIds]);
 
   // Admin-only data (users, reports, complaints, audit log) comes from the database.
   useEffect(() => {
@@ -574,6 +626,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const openProduct = (productId: string) => {
     setSelectedProductId(productId);
     recordVisitInSupabase('product', productId);
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem('souqna_recently_viewed');
+        const ids: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+        const next = [productId, ...ids.filter((id) => id !== productId)].slice(0, 12);
+        window.localStorage.setItem('souqna_recently_viewed', JSON.stringify(next));
+      } catch {
+        /* ignore storage errors */
+      }
+    }
     setProducts((prev) =>
       prev.map((p) => (p.id === productId ? { ...p, views: p.views + 1 } : p))
     );
@@ -604,12 +666,47 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   };
 
   const toggleFavorite = (productId: string) => {
+    const wasFavorite = favorites.includes(productId);
+    if (authProfile?.id) {
+      void (wasFavorite ? removeFromWishlistInSupabase(productId) : addToWishlistInSupabase(productId));
+    }
     setFavorites((prev) => {
       const exists = prev.includes(productId);
       showToast(exists ? 'تمت الإزالة من المفضلة' : 'تمت الإضافة إلى المفضلة', 'info');
       return exists ? prev.filter((id) => id !== productId) : [...prev, productId];
     });
   };
+
+  const toggleFollowStore = (storeId: string) => {
+    const wasFollowing = followedStoreIds.includes(storeId);
+    setFollowedStoreIds((prev) =>
+      wasFollowing ? prev.filter((id) => id !== storeId) : [...prev, storeId]
+    );
+    setStores((prev) =>
+      prev.map((st) =>
+        st.id === storeId
+          ? { ...st, followersCount: Math.max(0, (st.followersCount ?? 0) + (wasFollowing ? -1 : 1)) }
+          : st
+      )
+    );
+    showToast(wasFollowing ? 'ألغيت متابعة المتجر' : 'أصبحت تتابع هذا المتجر', 'info');
+    if (authProfile?.id) {
+      void (wasFollowing ? unfollowStoreInSupabase(storeId) : followStoreInSupabase(storeId));
+    }
+  };
+
+  const toggleCompare = (productId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(productId)) return prev.filter((id) => id !== productId);
+      if (prev.length >= 3) {
+        showToast('يمكن مقارنة 3 منتجات كحد أقصى', 'info');
+        return prev;
+      }
+      return [...prev, productId];
+    });
+  };
+
+  const clearCompare = () => setCompareIds([]);
 
   const addSearchHistory = (term: string) => {
     const clean = term.trim();
@@ -1786,6 +1883,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         openOrderTracking,
         favorites,
         toggleFavorite,
+        followedStoreIds,
+        toggleFollowStore,
+        compareIds,
+        toggleCompare,
+        clearCompare,
         searchHistory,
         addSearchHistory,
         clearSearchHistory,

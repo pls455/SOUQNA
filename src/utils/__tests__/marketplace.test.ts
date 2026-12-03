@@ -174,3 +174,56 @@ describe('scheduled sale offers (Phase 3)', () => {
     expect(t.deliveryFee).toBeNull();
   });
 });
+
+describe('discovery filters and best_selling sort (Phase 6)', () => {
+  const stores = [store()];
+  const products = [
+    product({ id: 'p1', colors: ['أحمر'], sizes: ['M'], stock: 3, rating: 4.5, soldCount: 40 }),
+    product({ id: 'p2', colors: ['أزرق'], sizes: ['L'], stock: 0, rating: 3.5, soldCount: 5 }),
+    product({
+      id: 'p3',
+      colors: [],
+      sizes: [],
+      stock: 0,
+      rating: 4.9,
+      soldCount: 20,
+      variants: [{ id: 'v1', color: 'أسود', size: 'XL', stock: 2, price: 60 }],
+    }),
+  ] as Product[];
+
+  it('filters by color from product colors or variant colors', () => {
+    expect(filterAndSortProducts(products, stores, { colors: ['أحمر'] }).map((p) => p.id)).toEqual(['p1']);
+    expect(filterAndSortProducts(products, stores, { colors: ['أسود'] }).map((p) => p.id)).toEqual(['p3']);
+  });
+
+  it('filters by size from product sizes or variant sizes', () => {
+    expect(filterAndSortProducts(products, stores, { sizes: ['XL'] }).map((p) => p.id)).toEqual(['p3']);
+    expect(filterAndSortProducts(products, stores, { sizes: ['M'] }).map((p) => p.id)).toEqual(['p1']);
+  });
+
+  it('inStockOnly keeps products with own or variant stock', () => {
+    const res = filterAndSortProducts(products, stores, { inStockOnly: true });
+    expect(res.map((p) => p.id).sort()).toEqual(['p1', 'p3']);
+  });
+
+  it('minRating filters below the threshold', () => {
+    expect(filterAndSortProducts(products, stores, { minRating: 4 }).map((p) => p.id).sort()).toEqual([
+      'p1',
+      'p3',
+    ]);
+  });
+
+  it('sorts by best_selling using soldCount descending', () => {
+    const res = filterAndSortProducts(products, stores, { sortBy: 'best_selling' });
+    expect(res.map((p) => p.id)).toEqual(['p1', 'p3', 'p2']);
+  });
+
+  it('combines multiple criteria', () => {
+    const res = filterAndSortProducts(products, stores, {
+      inStockOnly: true,
+      minRating: 4.5,
+      sortBy: 'best_selling',
+    });
+    expect(res.map((p) => p.id)).toEqual(['p1', 'p3']);
+  });
+});

@@ -1,4 +1,5 @@
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabaseClient';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AuditLogEntry,
   Category,
@@ -22,7 +23,7 @@ import { addPlanMonth, localDateString, nowStamp } from '../utils/marketplace';
 
 // Public store columns only. Never add owner_id, owner_name or email here.
 const PUBLIC_STORE_COLUMNS =
-  'id,name,username,phone,whatsapp,region,description,cover_image_url,logo_text,verified,featured,status,rating,review_count,plan,plan_start_date,plan_end_date,delivery_fees,min_order_amount,free_delivery_above,policies,views,created_at,featured_since,featured_hours_used,featured_usage_month,billing_period,next_plan,referred_by_store_id,working_hours,order_notifications_enabled';
+  'id,name,username,phone,whatsapp,region,description,cover_image_url,logo_text,verified,featured,status,rating,review_count,followers_count,plan,plan_start_date,plan_end_date,delivery_fees,min_order_amount,free_delivery_above,policies,views,created_at,featured_since,featured_hours_used,featured_usage_month,billing_period,next_plan,referred_by_store_id,working_hours,order_notifications_enabled';
 
 export interface SupabaseBootstrapPayload {
   categories: Category[];
@@ -99,6 +100,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       status: row.status,
       rating: Number(row.rating || 5),
       reviewCount: Number(row.review_count || 0),
+      followersCount: Number(row.followers_count || 0),
       workingHours: String(row.working_hours || ''),
       plan: row.plan,
       planStartDate: String(row.plan_start_date || ''),
@@ -141,6 +143,7 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
       views: Number(row.views || 0),
       rating: Number(row.rating || 5),
       reviewCount: Number(row.review_count || 0),
+      soldCount: Number(row.sold_count || 0),
       createdAt: String(row.created_at || ''),
       reviews: [],
     }));
@@ -1290,6 +1293,61 @@ export async function fetchStoreCouponsFromSupabase(storeId: string): Promise<Co
     .order('created_at', { ascending: false });
   if (error) return null;
   return (data || []).map((row) => mapCouponRow(row as Record<string, unknown>));
+}
+
+// ---- Store follows & account wishlist (Phase 6) ----
+
+export async function fetchMyStoreFollows(): Promise<string[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.from('store_follows').select('store_id');
+  if (error) return null;
+  return (data || []).map((row) => String(row.store_id));
+}
+
+async function currentUserId(client: SupabaseClient): Promise<string | null> {
+  const { data } = await client.auth.getUser();
+  return data.user?.id ?? null;
+}
+
+export async function followStoreInSupabase(storeId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const uid = await currentUserId(client);
+  if (!uid) return false;
+  const { error } = await client.from('store_follows').insert({ buyer_id: uid, store_id: storeId });
+  return !error;
+}
+
+export async function unfollowStoreInSupabase(storeId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('store_follows').delete().eq('store_id', storeId);
+  return !error;
+}
+
+export async function fetchMyWishlist(): Promise<string[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.from('wishlist_items').select('product_id');
+  if (error) return null;
+  return (data || []).map((row) => String(row.product_id));
+}
+
+export async function addToWishlistInSupabase(productId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const uid = await currentUserId(client);
+  if (!uid) return false;
+  const { error } = await client.from('wishlist_items').insert({ buyer_id: uid, product_id: productId });
+  return !error;
+}
+
+export async function removeFromWishlistInSupabase(productId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('wishlist_items').delete().eq('product_id', productId);
+  return !error;
 }
 
 export async function fetchAllCouponsFromSupabase(): Promise<Coupon[] | null> {

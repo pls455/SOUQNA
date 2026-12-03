@@ -286,7 +286,7 @@ export function normalizeArabic(text: string): string {
     .replace(/\u0626/g, '\u064A'); // hamza-on-yaa -> yaa
 }
 
-export type ProductSortOption = 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'views';
+export type ProductSortOption = 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'views' | 'best_selling';
 
 export interface ProductFilterCriteria {
   query?: string;
@@ -296,6 +296,12 @@ export interface ProductFilterCriteria {
   minPrice?: number;
   maxPrice?: number;
   sortBy?: ProductSortOption;
+  /** Any of these colors (product colors or variant colors). */
+  colors?: string[];
+  /** Any of these sizes. */
+  sizes?: string[];
+  inStockOnly?: boolean;
+  minRating?: number;
 }
 
 export function filterAndSortProducts(
@@ -330,6 +336,21 @@ export function filterAndSortProducts(
       const hay = normalizeArabic(`${product.name} ${product.description} ${store.name}`);
       if (!hay.includes(normalizedQuery)) return false;
     }
+    if (criteria.colors?.length) {
+      const productColors = new Set([...(product.colors ?? []), ...(product.variants ?? []).map((v) => v.color)]);
+      if (!criteria.colors.some((c) => productColors.has(c))) return false;
+    }
+    if (criteria.sizes?.length) {
+      const productSizes = new Set([...(product.sizes ?? []), ...(product.variants ?? []).map((v) => v.size)]);
+      if (!criteria.sizes.some((sz) => productSizes.has(sz))) return false;
+    }
+    if (criteria.inStockOnly) {
+      const inStock = product.stock > 0 || (product.variants ?? []).some((v) => v.stock > 0);
+      if (!inStock) return false;
+    }
+    if (typeof criteria.minRating === 'number' && product.rating < criteria.minRating) {
+      return false;
+    }
     return true;
   });
 
@@ -344,6 +365,8 @@ export function filterAndSortProducts(
         return b.rating - a.rating;
       case 'views':
         return b.views - a.views;
+      case 'best_selling':
+        return (b.soldCount ?? 0) - (a.soldCount ?? 0);
       case 'newest':
       default:
         return b.createdAt.localeCompare(a.createdAt);

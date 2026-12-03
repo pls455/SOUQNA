@@ -97,6 +97,8 @@ export interface Store {
   status: StoreStatus;
   rating: number;
   reviewCount: number;
+  /** Follower count (trigger-maintained from store_follows). */
+  followersCount?: number;
   workingHours: string;
   plan: PlanTier;
   planStartDate: string;
@@ -163,6 +165,8 @@ export interface Product {
   views: number;
   rating: number;
   reviewCount: number;
+  /** Units sold from completed orders (trigger-maintained). */
+  soldCount?: number;
   createdAt: string;
   reviews: ProductReview[];
 }

@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   Clock,
   Flag,
+  GitCompareArrows,
   Heart,
   Home,
   LayoutGrid,
@@ -101,6 +102,11 @@ export function BuyerApp() {
     activeOrderId,
     openOrderTracking,
     favorites,
+    followedStoreIds,
+    toggleFollowStore,
+    compareIds,
+    toggleCompare,
+    clearCompare,
     toggleFavorite,
     searchHistory,
     addSearchHistory,
@@ -134,6 +140,10 @@ export function BuyerApp() {
   const [sortBy, setSortBy] = useState<ProductSortOption>('newest');
   const [filterStoreId, setFilterStoreId] = useState<string>('all');
   const [minPrice, setMinPrice] = useState<string>('');
+  const [filterColor, setFilterColor] = useState('');
+  const [filterSize, setFilterSize] = useState('');
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [minRating, setMinRating] = useState(0);
   const [maxPrice, setMaxPrice] = useState<string>('');
   const [searchTab, setSearchTab] = useState<'products' | 'stores'>('products');
   const [searchCategoryId, setSearchCategoryId] = useState<string>('all');
@@ -247,6 +257,7 @@ export function BuyerApp() {
   });
   const [guestNotes, setGuestNotes] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [couponInput, setCouponInput] = useState('');
   const [couponBusy, setCouponBusy] = useState(false);
   const [couponError, setCouponError] = useState<string | null>(null);
@@ -291,7 +302,7 @@ export function BuyerApp() {
   }>({ open: false, storeName: '', phone: '', message: '' });
 
   // Account tab
-  const [accountTab, setAccountTab] = useState<'orders' | 'favorites' | 'addresses' | 'notifications'>('orders');
+  const [accountTab, setAccountTab] = useState<'orders' | 'favorites' | 'followed' | 'addresses' | 'notifications'>('orders');
 
   // Product review draft
   const [reviewAuthor, setReviewAuthor] = useState(buyerAccount.signedIn ? buyerAccount.name : '');
@@ -304,6 +315,22 @@ export function BuyerApp() {
   const [newAddrText, setNewAddrText] = useState('');
 
   const storeMap = useMemo(() => new Map(stores.map((s) => [s.id, s])), [stores]);
+  const availableColors = useMemo(() => {
+    const set = new Set<string>();
+    for (const pr of products) {
+      pr.colors?.forEach((c) => set.add(c));
+      pr.variants?.forEach((v) => v.color && set.add(v.color));
+    }
+    return Array.from(set).slice(0, 30);
+  }, [products]);
+  const availableSizes = useMemo(() => {
+    const set = new Set<string>();
+    for (const pr of products) {
+      pr.sizes?.forEach((sz) => set.add(sz));
+      pr.variants?.forEach((v) => v.size && set.add(v.size));
+    }
+    return Array.from(set).slice(0, 30);
+  }, [products]);
 
   const approvedStores = useMemo(
     () =>
@@ -338,6 +365,28 @@ export function BuyerApp() {
     const mostViewed = [...visibleProducts].sort((a, b) => b.views - a.views).slice(0, 4);
     const featuredStores = approvedStores.filter((s) => s.featured);
     const topRatedStores = [...approvedStores].filter((s) => s.reviewCount > 0).sort((a, b) => b.rating - a.rating).slice(0, 3);
+    const regionStoreIds = new Set(
+      approvedStores
+        .filter((st) => selectedRegion === 'الكل' || st.region === selectedRegion)
+        .map((st) => st.id)
+    );
+    const bestSellersInRegion = visibleProducts
+      .filter((pr) => regionStoreIds.has(pr.storeId) && (pr.soldCount ?? 0) > 0)
+      .sort((a, b) => (b.soldCount ?? 0) - (a.soldCount ?? 0))
+      .slice(0, 4);
+    let recentlyViewed: typeof visibleProducts = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem('souqna_recently_viewed');
+        const ids: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+        recentlyViewed = ids
+          .map((id) => visibleProducts.find((pr) => pr.id === id))
+          .filter((pr): pr is NonNullable<typeof pr> => Boolean(pr))
+          .slice(0, 4);
+      } catch {
+        recentlyViewed = [];
+      }
+    }
 
     return (
       <div className="space-y-8 pb-20 md:pb-12">
@@ -597,6 +646,62 @@ export function BuyerApp() {
         </ScrollReveal>
         )}
 
+        {/* Best sellers in selected region (real sold_count data) */}
+        {!dataLoading && bestSellersInRegion.length > 0 && (
+        <ScrollReveal delay={0.04}>
+          <section className="px-4 space-y-2.5">
+            <h2 className="text-sm md:text-base font-bold text-[#252A28]">
+              <TextMaskReveal>
+                {selectedRegion === 'الكل' ? 'الأكثر مبيعاً' : `الأكثر مبيعاً في ${selectedRegion}`}
+              </TextMaskReveal>
+            </h2>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {bestSellersInRegion.map((p) => {
+                const st = storeMap.get(p.storeId);
+                return (
+                  <ProductCard
+                    key={`bs-${p.id}`}
+                    product={p}
+                    store={st}
+                    isFavorite={favorites.includes(p.id)}
+                    onToggleFavorite={() => toggleFavorite(p.id)}
+                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenStore={() => st && openStore(st.id)}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        </ScrollReveal>
+        )}
+
+        {/* Recently viewed (local history) */}
+        {!dataLoading && recentlyViewed.length > 0 && (
+        <ScrollReveal delay={0.04}>
+          <section className="px-4 space-y-2.5">
+            <h2 className="text-sm md:text-base font-bold text-[#252A28]">
+              <TextMaskReveal>شاهدت مؤخراً</TextMaskReveal>
+            </h2>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {recentlyViewed.map((p) => {
+                const st = storeMap.get(p.storeId);
+                return (
+                  <ProductCard
+                    key={`rv-${p.id}`}
+                    product={p}
+                    store={st}
+                    isFavorite={favorites.includes(p.id)}
+                    onToggleFavorite={() => toggleFavorite(p.id)}
+                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenStore={() => st && openStore(st.id)}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        </ScrollReveal>
+        )}
+
         {/* Top Rated Stores */}
         {!dataLoading && topRatedStores.length > 0 && (
         <ScrollReveal delay={0.04}>
@@ -626,6 +731,10 @@ export function BuyerApp() {
       minPrice: minPrice ? Number(minPrice) : undefined,
       maxPrice: maxPrice ? Number(maxPrice) : undefined,
       sortBy,
+      colors: filterColor ? [filterColor] : undefined,
+      sizes: filterSize ? [filterSize] : undefined,
+      inStockOnly,
+      minRating: minRating > 0 ? minRating : undefined,
     });
 
     return (
@@ -728,6 +837,47 @@ export function BuyerApp() {
                 onChange={(e) => setMaxPrice(e.target.value)}
                 placeholder="500"
               />
+              <SelectInput
+                label="اللون"
+                value={filterColor}
+                onChange={(e) => setFilterColor(e.target.value)}
+              >
+                <option value="">كل الألوان</option>
+                {availableColors.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </SelectInput>
+              <SelectInput
+                label="المقاس"
+                value={filterSize}
+                onChange={(e) => setFilterSize(e.target.value)}
+              >
+                <option value="">كل المقاسات</option>
+                {availableSizes.map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}
+                  </option>
+                ))}
+              </SelectInput>
+              <SelectInput
+                label="التقييم"
+                value={String(minRating)}
+                onChange={(e) => setMinRating(Number(e.target.value))}
+              >
+                <option value="0">أي تقييم</option>
+                <option value="4">4 نجوم فأكثر</option>
+                <option value="3">3 نجوم فأكثر</option>
+              </SelectInput>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#252A28] bg-white border border-[#E4E7E2] rounded-xl px-3 h-[52px] cursor-pointer self-end">
+                <input
+                  type="checkbox"
+                  checked={inStockOnly}
+                  onChange={(e) => setInStockOnly(e.target.checked)}
+                />
+                المتوفر فقط
+              </label>
             </div>
             <SelectInput
               label="ترتيب حسب"
@@ -738,6 +888,7 @@ export function BuyerApp() {
               <option value="price_asc">السعر: من الأقل للأعلى</option>
               <option value="price_desc">السعر: من الأعلى للأقل</option>
               <option value="rating">الأعلى تقييماً</option>
+              <option value="best_selling">الأكثر مبيعاً</option>
               <option value="views">الأكثر مشاهدة</option>
             </SelectInput>
           </div>
@@ -754,6 +905,10 @@ export function BuyerApp() {
               setFilterStoreId('all');
               setMinPrice('');
               setMaxPrice('');
+              setFilterColor('');
+              setFilterSize('');
+              setInStockOnly(false);
+              setMinRating(0);
             }}
           />
         ) : (
@@ -797,6 +952,10 @@ export function BuyerApp() {
       minPrice: minPrice ? Number(minPrice) : undefined,
       maxPrice: maxPrice ? Number(maxPrice) : undefined,
       sortBy,
+      colors: filterColor ? [filterColor] : undefined,
+      sizes: filterSize ? [filterSize] : undefined,
+      inStockOnly,
+      minRating: minRating > 0 ? minRating : undefined,
     });
 
     const matchedStores = approvedStores.filter(
@@ -953,6 +1112,47 @@ export function BuyerApp() {
                 onChange={(e) => setMaxPrice(e.target.value)}
                 placeholder="500"
               />
+              <SelectInput
+                label="اللون"
+                value={filterColor}
+                onChange={(e) => setFilterColor(e.target.value)}
+              >
+                <option value="">كل الألوان</option>
+                {availableColors.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </SelectInput>
+              <SelectInput
+                label="المقاس"
+                value={filterSize}
+                onChange={(e) => setFilterSize(e.target.value)}
+              >
+                <option value="">كل المقاسات</option>
+                {availableSizes.map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}
+                  </option>
+                ))}
+              </SelectInput>
+              <SelectInput
+                label="التقييم"
+                value={String(minRating)}
+                onChange={(e) => setMinRating(Number(e.target.value))}
+              >
+                <option value="0">أي تقييم</option>
+                <option value="4">4 نجوم فأكثر</option>
+                <option value="3">3 نجوم فأكثر</option>
+              </SelectInput>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#252A28] bg-white border border-[#E4E7E2] rounded-xl px-3 h-[52px] cursor-pointer self-end">
+                <input
+                  type="checkbox"
+                  checked={inStockOnly}
+                  onChange={(e) => setInStockOnly(e.target.checked)}
+                />
+                المتوفر فقط
+              </label>
             </div>
             <SelectInput
               label="ترتيب حسب"
@@ -963,6 +1163,7 @@ export function BuyerApp() {
               <option value="price_asc">السعر: من الأقل للأعلى</option>
               <option value="price_desc">السعر: من الأعلى للأقل</option>
               <option value="rating">الأعلى تقييماً</option>
+              <option value="best_selling">الأكثر مبيعاً</option>
               <option value="views">الأكثر مشاهدة</option>
             </SelectInput>
             <button
@@ -973,6 +1174,10 @@ export function BuyerApp() {
                 setMaxPrice('');
                 setSortBy('newest');
                 setSelectedRegion('الكل');
+                setFilterColor('');
+                setFilterSize('');
+                setInStockOnly(false);
+                setMinRating(0);
               }}
               className="w-full min-h-[38px] rounded-xl border border-[#E4E7E2] text-xs font-bold text-[#78827D] cursor-pointer"
             >
@@ -1151,6 +1356,16 @@ export function BuyerApp() {
               className={`w-4 h-4 ${
                 favorites.includes(product.id) ? 'fill-[#B54747] text-[#B54747]' : 'text-[#252A28]'
               }`}
+            />
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleCompare(product.id)}
+            aria-label="إضافة للمقارنة"
+            className="w-10 h-10 rounded-xl bg-white border border-[#E4E7E2] flex items-center justify-center cursor-pointer"
+          >
+            <GitCompareArrows
+              className={`w-4 h-4 ${compareIds.includes(product.id) ? 'text-[#2F7D58]' : 'text-[#252A28]'}`}
             />
           </button>
           </div>
@@ -1552,7 +1767,19 @@ export function BuyerApp() {
                   </div>
                 </div>
               </div>
-              <VerifiedBadge verified={store.verified} />
+              <div className="flex flex-col items-end gap-1.5">
+                <VerifiedBadge verified={store.verified} />
+                <Button
+                  variant={followedStoreIds.includes(store.id) ? 'outline' : 'primary'}
+                  size="sm"
+                  onClick={() => toggleFollowStore(store.id)}
+                >
+                  {followedStoreIds.includes(store.id) ? 'أتابعه ✓' : 'متابعة'}
+                </Button>
+                {(store.followersCount ?? 0) > 0 && (
+                  <span className="text-[11px] text-[#78827D] tabular-nums">{store.followersCount} متابع</span>
+                )}
+              </div>
             </div>
 
             {!store.verified && (
@@ -2545,10 +2772,11 @@ export function BuyerApp() {
         )}
 
         {/* Account tabs */}
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
+        <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
           {[
             { id: 'orders', label: 'الطلبات' },
             { id: 'favorites', label: 'المفضلة' },
+            { id: 'followed', label: 'أتابعها' },
             { id: 'addresses', label: 'العناوين' },
             { id: 'notifications', label: 'الإشعارات' },
           ].map((t) => (
@@ -2617,6 +2845,25 @@ export function BuyerApp() {
                   onOpenProduct={() => openProduct(p.id)}
                 />
               ))}
+            </div>
+          ))}
+
+        {accountTab === 'followed' &&
+          (followedStoreIds.length === 0 ? (
+            <EmptyState
+              title="لا تتابع أي متجر بعد"
+              description="تابع المتاجر التي تعجبك ليصلك جديد منتجاتها وعروضها."
+              actionLabel="استكشاف المتاجر"
+              onAction={() => setBuyerScreen('home')}
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {followedStoreIds
+                .map((id) => stores.find((st) => st.id === id))
+                .filter((st): st is NonNullable<typeof st> => Boolean(st))
+                .map((store) => (
+                  <StoreCard key={`fol-${store.id}`} store={store} onOpenStore={() => openStore(store.id)} />
+                ))}
             </div>
           ))}
 
@@ -2761,6 +3008,85 @@ export function BuyerApp() {
       <div className="flex-1 pb-20 md:pb-0">
         <PageTransition screenKey={buyerScreen}>{renderScreenBody()}</PageTransition>
       </div>
+
+      {/* Compare tray (Phase 6) */}
+      {compareIds.length > 0 && (
+        <div className="fixed bottom-20 md:bottom-4 inset-x-0 z-40 px-4 flex justify-center pointer-events-none">
+          <div className="pointer-events-auto bg-[#153D35] text-white rounded-2xl shadow-lg flex items-center gap-3 px-4 py-2.5">
+            <span className="text-xs font-bold tabular-nums">المقارنة ({compareIds.length}/3)</span>
+            <Button variant="secondary" size="sm" disabled={compareIds.length < 2} onClick={() => setCompareOpen(true)}>
+              قارن الآن
+            </Button>
+            <button
+              type="button"
+              onClick={clearCompare}
+              className="text-[11px] text-white/70 hover:text-white cursor-pointer"
+            >
+              مسح
+            </button>
+          </div>
+        </div>
+      )}
+
+      <ModalDialog open={compareOpen} title="مقارنة المنتجات" onClose={() => setCompareOpen(false)}>
+        {(() => {
+          const compared = compareIds
+            .map((id) => products.find((pr) => pr.id === id))
+            .filter((pr): pr is NonNullable<typeof pr> => Boolean(pr));
+          const rows: { label: string; value: (pr: (typeof compared)[number]) => React.ReactNode }[] = [
+            { label: 'السعر', value: (pr) => `${effectiveProductPrice(pr)} ₪` },
+            { label: 'المتجر', value: (pr) => storeMap.get(pr.storeId)?.name ?? '—' },
+            { label: 'التقييم', value: (pr) => pr.reviewCount > 0 ? `${formatRating(pr.rating, pr.reviewCount)} (${pr.reviewCount})` : 'لا تقييمات' },
+            { label: 'المبيعات', value: (pr) => `${pr.soldCount ?? 0} قطعة` },
+            { label: 'التوفر', value: (pr) => (pr.stock > 0 || (pr.variants ?? []).some((v) => v.stock > 0) ? 'متوفر' : 'غير متوفر') },
+            { label: 'الألوان', value: (pr) => (pr.colors ?? []).join('، ') || '—' },
+            { label: 'المقاسات', value: (pr) => (pr.sizes ?? []).join('، ') || '—' },
+          ];
+          return (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr>
+                    <th className="text-right p-2 text-[#78827D] font-bold">البند</th>
+                    {compared.map((pr) => (
+                      <th key={pr.id} className="text-right p-2 min-w-[120px]">
+                        <div className="font-bold text-[#252A28]">{pr.name}</div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.label} className="border-t border-[#E4E7E2]">
+                      <td className="p-2 text-[#78827D] font-semibold">{row.label}</td>
+                      {compared.map((pr) => (
+                        <td key={pr.id} className="p-2 text-[#252A28]">{row.value(pr)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                  <tr className="border-t border-[#E4E7E2]">
+                    <td className="p-2" />
+                    {compared.map((pr) => (
+                      <td key={pr.id} className="p-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setCompareOpen(false);
+                            openProduct(pr.id);
+                          }}
+                        >
+                          عرض
+                        </Button>
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
+      </ModalDialog>
 
       {/* Mobile Bottom Navigation (fixed so it never floats mid-page) */}
       <nav

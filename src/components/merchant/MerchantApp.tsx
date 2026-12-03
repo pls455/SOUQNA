@@ -38,6 +38,7 @@ import {
   isUnlimitedProducts,
   ORDER_STATUS_META,
   PLAN_LIMITS,
+  whatsappDigits,
   yearlyPrice,
   yearlySaving,
   localDateString,
@@ -1031,7 +1032,7 @@ export function MerchantApp() {
         </div>
 
         {/* Alerts */}
-        {can.orders && (
+        {can.orders && storeOrders.some((o) => o.status === 'new') && (
         <div className="bg-[#E6EFEA] border border-[#2F7D58]/20 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs text-[#153D35]">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
@@ -1338,6 +1339,22 @@ export function MerchantApp() {
                     <div className="pt-3 border-t border-[#E4E7E2] space-y-3 text-xs">
                       <div className="bg-[#F6F4EE] rounded-xl p-3 space-y-1">
                         <div>العنوان: {ord.address}</div>
+                        <div className="flex flex-wrap gap-2 pt-1.5">
+                          <a
+                            href={`tel:${ord.customerPhone.replace(/[^\d+]/g, '')}`}
+                            className="px-3 py-2 rounded-xl bg-[#153D35] text-white font-bold"
+                          >
+                            اتصال بالزبون
+                          </a>
+                          <a
+                            href={`https://wa.me/${whatsappDigits(ord.customerPhone)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3 py-2 rounded-xl bg-[#E6EFEA] text-[#153D35] font-bold border border-[#2F7D58]/30"
+                          >
+                            واتساب الزبون
+                          </a>
+                        </div>
                         {ord.notes && <div>ملاحظة المشتري: {ord.notes}</div>}
                         <div className="font-bold text-[#153D35] tabular-nums pt-1">
                           الإجمالي: {ord.total} ₪ ({ord.channel === 'whatsapp' ? 'واتساب' : 'المنصة'})
@@ -2495,6 +2512,11 @@ export function MerchantApp() {
             <div className="text-xs font-bold text-[#252A28]">
               صور المنتج ({prodForm.images.length}/{planLimits.maxImagesPerProduct} حسب باقتك)
             </div>
+            {prodForm.images.length === 0 && (
+              <p className="text-[11px] text-[#9A6B12] bg-[#FBF3E0] rounded-lg p-2">
+                أضف صورة واحدة على الأقل. المنتج بدون صورة يظهر للزبائن كمربع فارغ وتقل مبيعاته.
+              </p>
+            )}
             {prodForm.images.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {prodForm.images.map((url, idx) => (

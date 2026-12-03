@@ -525,3 +525,24 @@ export function generateOrderNumber(random: () => number = Math.random): string 
 export function planProductsFeature(maxProducts: number): string {
   return maxProducts >= 1000000 ? 'منتجات غير محدودة' : `حتى ${maxProducts} منتجاً`;
 }
+
+/**
+ * Palestinian mobile numbers only (059 / 056, 10 digits). Accepts spaces, dashes,
+ * +970 / 00970 / 970 prefixes. Returns the local form 05xxxxxxxx, or null when invalid.
+ */
+export function normalizePalestinePhone(input: string): string | null {
+  let d = input.replace(/[\s\-().]/g, '');
+  // Arabic-Indic digits
+  d = d.replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660));
+  d = d.replace(/^\+/, '').replace(/^00/, '');
+  if (d.startsWith('970')) d = '0' + d.slice(3);
+  else if (/^5[69]\d{7}$/.test(d)) d = '0' + d;
+  return /^05[69]\d{7}$/.test(d) ? d : null;
+}
+
+/** International form for wa.me links, e.g. 970599123456. */
+export function whatsappDigits(phone: string): string {
+  const local = normalizePalestinePhone(phone);
+  if (local) return '970' + local.slice(1);
+  return phone.replace(/\D/g, '');
+}

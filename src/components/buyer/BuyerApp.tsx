@@ -47,6 +47,7 @@ import {
   filterAndSortProducts,
   formatRating,
   normalizeArabic,
+  normalizePalestinePhone,
   ORDER_STATUS_META,
   type ProductSortOption,
 } from '../../utils/marketplace';
@@ -1793,9 +1794,20 @@ export function BuyerApp() {
     const items = cartsByStore[checkoutStoreId] ?? [];
     const totals = calculateStoreCartTotals(items, store, guestRegion);
 
+    const showCheckoutError = (msg: string) => {
+      setCheckoutError(msg);
+      window.setTimeout(() => {
+        document.getElementById('checkout-error-bottom')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 50);
+    };
     const handleSubmitOrder = (channel: 'platform' | 'whatsapp') => {
       if (!guestName.trim() || !guestPhone.trim() || !guestAddress.trim()) {
-        setCheckoutError('يرجى إدخال الاسم ورقم الهاتف والعنوان التفصيلي لإرسال الطلب.');
+        showCheckoutError('يرجى إدخال الاسم ورقم الهاتف والعنوان التفصيلي لإرسال الطلب.');
+        return;
+      }
+      const phoneOk = normalizePalestinePhone(guestPhone);
+      if (!phoneOk) {
+        showCheckoutError('رقم الجوال غير صحيح. اكتب رقماً مثل 0599123456 (يبدأ بـ 059 أو 056) حتى يقدر التاجر يتصل بك.');
         return;
       }
       setCheckoutError(null);
@@ -1804,7 +1816,7 @@ export function BuyerApp() {
       const created = placeOrder({
         storeId: checkoutStoreId,
         customerName: guestName.trim(),
-        customerPhone: guestPhone.trim(),
+        customerPhone: normalizePalestinePhone(guestPhone) ?? guestPhone.trim(),
         region: guestRegion,
         address: guestAddress.trim(),
         notes: guestNotes.trim(),
@@ -1819,7 +1831,7 @@ export function BuyerApp() {
           storeName: store.name,
           orderNumber: created.orderNumber,
           customerName: guestName.trim(),
-          customerPhone: guestPhone.trim(),
+          customerPhone: normalizePalestinePhone(guestPhone) ?? guestPhone.trim(),
           region: guestRegion,
           address: guestAddress.trim(),
           items,
@@ -1872,12 +1884,6 @@ export function BuyerApp() {
           </div>
         )}
 
-        {checkoutError && (
-          <div className="bg-[#B54747]/10 border border-[#B54747]/30 rounded-xl p-3 text-xs font-semibold text-[#B54747]">
-            {checkoutError}
-          </div>
-        )}
-
         {/* Buyer info form */}
         <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
           <h2 className="text-xs font-bold text-[#153D35]">بيانات الاستلام</h2>
@@ -1911,6 +1917,7 @@ export function BuyerApp() {
             label="رقم الهاتف / الجوال"
             value={guestPhone}
             onChange={(e) => setGuestPhone(e.target.value)}
+            inputMode="tel"
             placeholder="0599XXXXXX"
           />
           <SelectInput
@@ -1970,6 +1977,15 @@ export function BuyerApp() {
 
         {/* Actions */}
         <div className="space-y-2">
+          {checkoutError && (
+            <div
+              id="checkout-error-bottom"
+              role="alert"
+              className="bg-[#B54747]/10 border border-[#B54747]/30 rounded-xl p-3 text-xs font-semibold text-[#B54747]"
+            >
+              {checkoutError}
+            </div>
+          )}
           <Button variant="primary" className="w-full" onClick={() => handleSubmitOrder('platform')}>
             إرسال الطلب داخل المنصة
           </Button>

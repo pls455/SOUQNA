@@ -442,3 +442,16 @@ test('planProductsFeature is built from the number', () => {
   assert.equal(planProductsFeature(50), 'حتى 50 منتجاً');
   assert.equal(planProductsFeature(1000000), 'منتجات غير محدودة');
 });
+
+test('normalizePalestinePhone accepts local and international mobile forms only', async () => {
+  const { normalizePalestinePhone, whatsappDigits } = await import('./marketplace.ts');
+  assert.equal(normalizePalestinePhone('0599123456'), '0599123456');
+  assert.equal(normalizePalestinePhone('059 912-3456'), '0599123456');
+  assert.equal(normalizePalestinePhone('+970599123456'), '0599123456');
+  assert.equal(normalizePalestinePhone('00970569123456'), '0569123456');
+  assert.equal(normalizePalestinePhone('٠٥٩٩١٢٣٤٥٦'), '0599123456');
+  assert.equal(normalizePalestinePhone('123'), null);
+  assert.equal(normalizePalestinePhone('0509123456'), null);
+  assert.equal(normalizePalestinePhone('059912345'), null);
+  assert.equal(whatsappDigits('0599123456'), '970599123456');
+});

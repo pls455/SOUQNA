@@ -35,6 +35,29 @@ export function InstallPrompt() {
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
   const [showIosHint, setShowIosHint] = useState(false);
   const [hidden, setHidden] = useState(dismissedRecently());
+  const [typing, setTyping] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+
+  // Never cover a form: wait a bit before showing, and hide while a field is focused.
+  useEffect(() => {
+    const t = window.setTimeout(() => setReady(true), 20000);
+    const isField = (el: EventTarget | null) =>
+      el instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
+    const onIn = (e: FocusEvent) => isField(e.target) && setTyping(true);
+    const onOut = () => setTyping(false);
+    const poll = window.setInterval(() => {
+      setModalOpen(!!document.querySelector('[role="dialog"]:not([aria-label="تثبيت تطبيق سوقنا"])'));
+    }, 1000);
+    document.addEventListener('focusin', onIn);
+    document.addEventListener('focusout', onOut);
+    return () => {
+      window.clearTimeout(t);
+      window.clearInterval(poll);
+      document.removeEventListener('focusin', onIn);
+      document.removeEventListener('focusout', onOut);
+    };
+  }, []);
 
   useEffect(() => {
     if (isStandalone()) return;
@@ -49,6 +72,7 @@ export function InstallPrompt() {
 
   if (hidden || isStandalone()) return null;
   if (!deferred && !showIosHint) return null;
+  if (!ready || typing || modalOpen) return null;
 
   const dismiss = () => {
     try {
@@ -68,7 +92,7 @@ export function InstallPrompt() {
   return (
     <div
       dir="rtl"
-      className="fixed bottom-4 inset-x-4 z-[90] mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-[#153D35]/15 bg-white/95 p-3 shadow-xl backdrop-blur"
+      className="fixed bottom-24 inset-x-4 z-[90] mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-[#153D35]/15 bg-white/95 p-3 shadow-xl backdrop-blur"
       role="dialog"
       aria-label="تثبيت تطبيق سوقنا"
     >

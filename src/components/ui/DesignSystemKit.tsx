@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Product, Store } from '../../types/marketplace';
-import { formatRating } from '../../utils/marketplace';
+import { activeSalePrice, formatRating } from '../../utils/marketplace';
 import { thumbUrlFor } from '../../services/cloudflareMedia';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
 
@@ -182,6 +182,7 @@ export function ImageWithFallback({
   className = '',
   fallbackTitle,
   fallbackSrc,
+  eager = false,
 }: {
   src?: string;
   alt: string;
@@ -189,6 +190,8 @@ export function ImageWithFallback({
   fallbackTitle?: string;
   /** Retried once when src fails (e.g. main image behind a missing thumb). */
   fallbackSrc?: string;
+  /** Above-the-fold images: skip lazy loading and the thumb swap. */
+  eager?: boolean;
 }) {
   const [failed, setFailed] = React.useState(false);
   const [retried, setRetried] = React.useState(false);
@@ -198,19 +201,25 @@ export function ImageWithFallback({
     setRetried(false);
   }, [src]);
 
-  if (failed && fallbackSrc && !retried) {
+  const thumb = eager ? '' : thumbUrlFor(src);
+  const effectiveSrc = thumb || src;
+  const effectiveFallback = fallbackSrc ?? (thumb ? src : undefined);
+
+  if (failed && effectiveFallback && !retried) {
     return (
       <img
-        src={fallbackSrc}
+        src={effectiveFallback}
         alt={alt}
         referrerPolicy="no-referrer"
+        loading={eager ? 'eager' : 'lazy'}
+        decoding="async"
         onError={() => setRetried(true)}
         className={className}
       />
     );
   }
 
-  if (!src || (failed && (!fallbackSrc || retried))) {
+  if (!src || (failed && (!effectiveFallback || retried))) {
     return (
       <div
         className={`bg-gradient-to-br from-[#E6EFEA] via-[#F0F4F1] to-[#F6F4EE] flex flex-col items-center justify-center text-[#153D35]/75 p-4 text-center ${className}`}
@@ -229,9 +238,12 @@ export function ImageWithFallback({
 
   return (
     <img
-      src={src}
+      src={effectiveSrc}
+      srcSet={thumb ? `${thumb} 1x, ${src} 2x` : undefined}
       alt={alt}
       referrerPolicy="no-referrer"
+      loading={eager ? 'eager' : 'lazy'}
+      decoding="async"
       onError={() => setFailed(true)}
       className={className}
     />
@@ -307,6 +319,7 @@ export function ProductCard({
   onOpenProduct,
   onOpenStore,
   onQuickAdd,
+  sponsored = false,
 }: {
   product: Product;
   store?: Store;
@@ -315,6 +328,8 @@ export function ProductCard({
   onOpenProduct: () => void;
   onOpenStore?: () => void;
   onQuickAdd?: () => void;
+  /** Active paid campaign: show the "إعلان ممول" disclosure badge. */
+  sponsored?: boolean;
 }) {
   const [justAdded, setJustAdded] = useState(false);
 
@@ -347,6 +362,12 @@ export function ProductCard({
             fallbackTitle={product.name}
           />
         </button>
+
+        {sponsored && (
+          <span className="absolute top-2.5 right-2.5 px-2 py-1 rounded-lg bg-[#153D35]/90 text-white text-[10px] font-bold">
+            إعلان ممول
+          </span>
+        )}
 
         <motion.button
           type="button"
@@ -390,11 +411,21 @@ export function ProductCard({
         <div className="space-y-2 pt-2 border-t border-[#E4E7E2]/60">
           <div className="flex items-baseline gap-1.5 tabular-nums whitespace-nowrap overflow-hidden">
             <span className="text-sm font-extrabold text-[#153D35] whitespace-nowrap">
-              {product.price} ₪
+              {activeSalePrice(product) ?? product.price} ₪
             </span>
-            {product.compareAtPrice && (
+            {activeSalePrice(product) != null && (
+              <span className="text-[11px] text-[#78827D] line-through whitespace-nowrap">
+                {product.price} ₪
+              </span>
+            )}
+            {product.compareAtPrice && activeSalePrice(product) == null && (
               <span className="text-[11px] text-[#78827D] line-through whitespace-nowrap">
                 {product.compareAtPrice} ₪
+              </span>
+            )}
+            {activeSalePrice(product) != null && (
+              <span className="text-[10px] font-bold text-white bg-[#B54747] rounded-full px-1.5 py-0.5 whitespace-nowrap">
+                عرض
               </span>
             )}
           </div>

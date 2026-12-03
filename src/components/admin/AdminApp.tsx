@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  PieChart,
   Archive,
   ArrowDown,
   ArrowUp,
@@ -34,8 +35,22 @@ import {
   Trash2,
   Users,
   X,
+  Megaphone,
 } from 'lucide-react';
 import { useMarketplace } from '../../store/MarketplaceContext';
+import {
+  fetchAdCampaignsForManagementFromSupabase,
+  fetchAdCreditFromSupabase,
+  fetchAdminTeam,
+  fetchPlatformAnalytics,
+  recordAdCreditInSupabase,
+  setAdminPermission,
+  updateAdCampaignInSupabase,
+  type AdCampaignRow,
+  type AdCreditRow,
+  type AdminTeamMember,
+  type PlatformAnalytics,
+} from '../../services/supabaseRepository';
 import type { AdminScreenId, PlanTier, Store, StoreStatus } from '../../types/marketplace';
 import {
   addPlanMonths,
@@ -111,14 +126,166 @@ const ADMIN_NAV_ITEMS: { id: AdminScreenId; label: string; icon: React.Component
   { id: 'users', label: 'المستخدمون', icon: Users },
   { id: 'products', label: 'المنتجات', icon: Package },
   { id: 'reports', label: 'مراجعة البلاغات', icon: AlertTriangle },
+  { id: 'ads', label: 'الحملات الإعلانية', icon: Megaphone },
   { id: 'orders-complaints', label: 'الطلبات والشكاوى', icon: MessageSquareWarning },
   { id: 'categories', label: 'التصنيفات', icon: FolderTree },
   { id: 'plans', label: 'الباقات والاشتراكات', icon: BarChart3 },
+  { id: 'platform-reports', label: 'تقارير المنصة', icon: PieChart },
   { id: 'payments-coupons', label: 'المدفوعات والكوبونات', icon: Ticket },
   { id: 'settings', label: 'إعدادات المنصة والتكامل', icon: Settings },
   { id: 'audit-log', label: 'سجل العمليات Audit Log', icon: Activity },
   { id: 'login', label: 'شاشة دخول الإدارة', icon: Lock },
 ];
+
+const AD_CAMPAIGN_STATUS_LABELS: Record<string, string> = {
+  pending: 'بانتظار الموافقة',
+  active: 'نشطة',
+  paused: 'متوقفة مؤقتاً',
+  rejected: 'مرفوضة',
+  ended: 'منتهية',
+};
+
+function AdminAdsPanel({ stores }: { stores: Store[] }) {
+  const { showToast, platformSettings, updatePlatformSettings } = useMarketplace();
+  const [priceInput, setPriceInput] = useState('');
+  const [priceBusy, setPriceBusy] = useState(false);
+  const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
+  const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
+  const [creditStoreId, setCreditStoreId] = useState('');
+  const [creditAmount, setCreditAmount] = useState('');
+  const [creditNote, setCreditNote] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(() => {
+    void fetchAdCampaignsForManagementFromSupabase().then(setCampaigns);
+    void fetchAdCreditFromSupabase().then(setLedger);
+  }, []);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  const storeName = (id: string) => stores.find((st) => st.id === id)?.name ?? 'متجر غير معروف';
+  const setStatus = (id: string, status: AdCampaignRow['status']) => {
+    void updateAdCampaignInSupabase(id, {
+      status,
+      startsAt: status === 'active' ? new Date().toISOString() : undefined,
+    }).then((ok) => {
+      showToast(ok ? 'تم تحديث الحملة' : 'تعذر التحديث', ok ? 'success' : 'danger');
+      if (ok) reload();
+    });
+  };
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-extrabold text-[#252A28]">الحملات الإعلانية والرصيد</h1>
+
+      <section className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2.5">
+        <h2 className="text-sm font-extrabold text-[#153D35]">تسجيل شحن رصيد إعلاني (يدوي عبر واتساب)</h2>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+          <select
+            value={creditStoreId}
+            onChange={(e) => setCreditStoreId(e.target.value)}
+            className="rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] p-2 text-xs cursor-pointer"
+          >
+            <option value="">اختر المتجر</option>
+            {stores.filter((st) => st.status === 'approved').map((st) => (
+              <option key={st.id} value={st.id}>{st.name}</option>
+            ))}
+          </select>
+          <TextInput label="" type="number" value={creditAmount} onChange={(e) => setCreditAmount(e.target.value)} placeholder="المبلغ ₪" />
+          <TextInput label="" value={creditNote} onChange={(e) => setCreditNote(e.target.value)} placeholder="ملاحظة (مثال: حوالة واتساب)" />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy || !creditStoreId || !Number(creditAmount)}
+            onClick={() => {
+              setBusy(true);
+              void recordAdCreditInSupabase(creditStoreId, Number(creditAmount), creditNote.trim() || 'شحن رصيد').then((ok) => {
+                showToast(ok ? 'سُجّل الرصيد' : 'تعذر التسجيل', ok ? 'success' : 'danger');
+                if (ok) {
+                  setCreditAmount('');
+                  setCreditNote('');
+                  reload();
+                }
+              }).finally(() => setBusy(false));
+            }}
+          >
+            تسجيل
+          </Button>
+        </div>
+        <p className="text-[11px] text-[#78827D]">
+          التسعير الإعلاني لم يُحدد بعد: لا يوجد أي خصم تلقائي من الرصيد حالياً.
+        </p>
+        <div className="flex items-end gap-2 border-t border-[#E4E7E2] pt-2">
+          <TextInput
+            label={`سعر الرصيدة بالشيكل (الحالي: ${platformSettings?.adCreditPrice ?? 1})`}
+            type="number"
+            value={priceInput}
+            onChange={(e) => setPriceInput(e.target.value)}
+            placeholder="مثال: 2"
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={priceBusy || !Number(priceInput)}
+            onClick={() => {
+              setPriceBusy(true);
+              void updatePlatformSettings({ adCreditPrice: Number(priceInput) })
+                .then(() => {
+                  showToast('حُدّث سعر الرصيد', 'success');
+                  setPriceInput('');
+                })
+                .finally(() => setPriceBusy(false));
+            }}
+          >
+            حفظ السعر
+          </Button>
+        </div>
+        {(ledger ?? []).slice(0, 8).map((r) => (
+          <div key={r.id} className="flex items-center justify-between text-[11px] text-[#78827D] border-t border-[#E4E7E2] pt-1.5">
+            <span>{storeName(r.storeId)} · {r.note}</span>
+            <span className="font-bold tabular-nums">{r.amount > 0 ? `+${r.amount}` : r.amount} ₪ · {r.createdAt.slice(0, 10)}</span>
+          </div>
+        ))}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-extrabold text-[#252A28]">الحملات</h2>
+        {!campaigns || campaigns.length === 0 ? (
+          <p className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+            لا توجد حملات إعلانية بعد.
+          </p>
+        ) : (
+          campaigns.map((c) => (
+            <div key={c.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-sm font-bold text-[#252A28]">{c.title}</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">
+                  {AD_CAMPAIGN_STATUS_LABELS[c.status] ?? c.status}
+                </span>
+              </div>
+              <p className="text-xs text-[#78827D]">
+                المتجر: {storeName(c.storeId)}{c.productId ? ' · إعلان منتج محدد' : ' · إعلان متجر كامل'}
+              </p>
+              <div className="flex items-center gap-2 flex-wrap">
+                {c.status === 'pending' && (
+                  <>
+                    <Button variant="secondary" size="sm" onClick={() => setStatus(c.id, 'active')}>موافقة وتفعيل</Button>
+                    <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'rejected')}>رفض</Button>
+                  </>
+                )}
+                {(c.status === 'active' || c.status === 'paused') && (
+                  <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'ended')}>إنهاء الحملة</Button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </section>
+    </div>
+  );
+}
 
 export function AdminApp() {
   const {
@@ -171,6 +338,47 @@ export function AdminApp() {
   } = useMarketplace();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  // Platform reports (Phase 5)
+  const [reportDays, setReportDays] = useState<7 | 30 | 90>(30);
+  const [reportStoreId, setReportStoreId] = useState('');
+  const [reportCategoryId, setReportCategoryId] = useState('');
+  const [platformReport, setPlatformReport] = useState<PlatformAnalytics | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [adminTeam, setAdminTeam] = useState<AdminTeamMember[] | null>(null);
+  useEffect(() => {
+    if (!adminAuthenticated) return;
+    const to = new Date();
+    const from = new Date();
+    from.setDate(from.getDate() - (reportDays - 1));
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    let active = true;
+    setReportLoading(true);
+    void fetchPlatformAnalytics(
+      fmt(from),
+      fmt(to),
+      reportStoreId || null,
+      reportCategoryId || null
+    ).then((r) => {
+      if (!active) return;
+      setPlatformReport(r);
+      setReportLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [adminAuthenticated, reportDays, reportStoreId, reportCategoryId]);
+  useEffect(() => {
+    if (!adminAuthenticated || authProfile?.role !== 'platform_owner') return;
+    let active = true;
+    void fetchAdminTeam().then((t) => {
+      if (active) setAdminTeam(t);
+    });
+    return () => {
+      active = false;
+    };
+  }, [adminAuthenticated, authProfile?.role]);
   const [problemStatusFilter, setProblemStatusFilter] = useState<'all' | 'new' | 'in_progress' | 'answered' | 'resolved'>('all');
   const [problemNotes, setProblemNotes] = useState<Record<string, string>>({});
   const [problemReplies, setProblemReplies] = useState<Record<string, string>>({});
@@ -373,6 +581,126 @@ export function AdminApp() {
       </div>
     );
   }
+
+  const renderPlatformReports = () => {
+    const r = platformReport;
+    const handleCsv = () => {
+      if (!r) return;
+      const rows: string[][] = [
+        ['التاريخ', 'الطلبات المكتملة', 'المبيعات (₪)'],
+        ...r.daily.map((d) => [d.date, String(d.orders), String(d.revenue)]),
+        [],
+        ['المتجر', 'الطلبات', 'الوحدات', 'المبيعات (₪)'],
+        ...r.byStore.map((t) => [t.storeName, String(t.orders), String(t.units), String(t.revenue)]),
+        [],
+        ['التصنيف', 'الوحدات', 'المبيعات (₪)'],
+        ...r.byCategory.map((c) => [c.categoryName, String(c.units), String(c.revenue)]),
+      ];
+      const csv = '\ufeff' + rows.map((row) => row.join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `souqna-platform-report-${reportDays}d.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('تم تنزيل تقرير المنصة (CSV)', 'success');
+    };
+
+    return (
+      <div className="space-y-5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h1 className="text-xl font-extrabold text-[#252A28]">تقارير المنصة</h1>
+          <Button variant="secondary" size="sm" onClick={handleCsv} disabled={!r}>
+            تنزيل CSV
+          </Button>
+        </div>
+
+        <div className="flex gap-2 flex-wrap items-end bg-white border border-[#E4E7E2] rounded-2xl p-4">
+          <div className="flex gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-xs">
+            {([7, 30, 90] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setReportDays(d)}
+                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
+                  reportDays === d ? 'bg-white text-[#153D35] shadow-2xs' : 'text-[#78827D]'
+                }`}
+              >
+                {d} يوم
+              </button>
+            ))}
+          </div>
+          <SelectInput label="المتجر" value={reportStoreId} onChange={(e) => setReportStoreId(e.target.value)}>
+            <option value="">كل المتاجر</option>
+            {stores.map((st) => (
+              <option key={st.id} value={st.id}>{st.name}</option>
+            ))}
+          </SelectInput>
+          <SelectInput label="التصنيف" value={reportCategoryId} onChange={(e) => setReportCategoryId(e.target.value)}>
+            <option value="">كل التصنيفات</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </SelectInput>
+        </div>
+
+        {reportLoading && !r ? (
+          <p className="text-xs text-[#78827D]">جارٍ تحميل التقرير...</p>
+        ) : !r ? (
+          <p className="text-xs text-[#78827D]">تعذر تحميل التقرير (تحقق من صلاحية «عرض التقارير»).</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <StatCard title="المبيعات المكتملة" value={`${r.revenue} ₪`} subtext={`${reportDays} يوم`} />
+              <StatCard title="الطلبات المكتملة" value={r.orders} subtext={`متوسط الطلب ${r.avgOrder} ₪`} />
+              <StatCard title="استخدام الكوبونات" value={r.coupons.redemptions} subtext={`خصومات ${r.coupons.discounts} ₪`} />
+              <StatCard title="مكافآت الإحالة" value={r.referrals.total} subtext={`مستخدمة ${r.referrals.used} • محظورة ${r.referrals.blocked}`} />
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-4">
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+                <h2 className="text-sm font-extrabold text-[#153D35]">أداء المتاجر</h2>
+                {r.byStore.length === 0 && <p className="text-[11px] text-[#78827D]">لا مبيعات مكتملة في الفترة.</p>}
+                {r.byStore.map((t) => (
+                  <div key={t.storeId} className="flex justify-between text-xs border-b border-[#E4E7E2]/60 pb-1.5">
+                    <span className="font-semibold text-[#252A28] truncate">{t.storeName}</span>
+                    <span className="tabular-nums shrink-0">{t.orders} طلب • {t.units} وحدة • {t.revenue} ₪</span>
+                  </div>
+                ))}
+              </div>
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+                <h2 className="text-sm font-extrabold text-[#153D35]">المبيعات حسب التصنيف</h2>
+                {r.byCategory.length === 0 && <p className="text-[11px] text-[#78827D]">لا بيانات.</p>}
+                {r.byCategory.map((c, i) => (
+                  <div key={c.categoryId ?? i} className="flex justify-between text-xs border-b border-[#E4E7E2]/60 pb-1.5">
+                    <span className="font-semibold text-[#252A28] truncate">{c.categoryName}</span>
+                    <span className="tabular-nums shrink-0">{c.units} وحدة • {c.revenue} ₪</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+              <h2 className="text-sm font-extrabold text-[#B54747]">مخزون منخفض يحتاج تدخلاً</h2>
+              {r.lowStock.length === 0 && <p className="text-[11px] text-[#78827D]">لا منتجات منخفضة المخزون.</p>}
+              {r.lowStock.map((q) => (
+                <div key={q.productId} className="flex justify-between text-xs border-b border-[#E4E7E2]/60 pb-1.5">
+                  <span className="text-[#252A28] truncate">{q.name} <span className="text-[#78827D]">({q.storeName})</span></span>
+                  <span className="tabular-nums shrink-0 font-bold text-[#B54747]">متبقٍ {q.stock} (حد {q.threshold})</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-[#F6F4EE] rounded-xl p-3 text-[11px] text-[#78827D] leading-relaxed">
+              المبيعات والطلبات من الطلبات «المكتملة» فقط. مع تصفية تصنيف، تُحسب المبيعات من وحدات ذلك
+              التصنيف والطلبات هي الطلبات المميزة التي تحتويه. استخدام الكوبونات من سجل الاسترداد الفعلي.
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
 
   const renderMainScreen = () => {
     switch (adminScreen) {
@@ -1096,6 +1424,10 @@ export function AdminApp() {
           </div>
         );
 
+      // 7b. AD CAMPAIGNS
+      case 'ads':
+        return <AdminAdsPanel stores={stores} />;
+
       // 8. REPORTS
       case 'reports':
         return (
@@ -1115,6 +1447,9 @@ export function AdminApp() {
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-bold text-[#252A28]">{rep.targetName}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">
+                        {rep.targetType === 'review' ? 'مراجعة' : rep.targetType === 'store' ? 'متجر' : 'منتج'}
+                      </span>
                       <StatusBadge
                         tone={
                           rep.status === 'open'
@@ -1288,6 +1623,8 @@ export function AdminApp() {
         );
 
       // 9. ORDERS & COMPLAINTS
+      case 'platform-reports':
+        return renderPlatformReports();
       case 'orders-complaints':
         return (
           <div className="space-y-6">
@@ -1986,6 +2323,66 @@ export function AdminApp() {
         return (
           <div className="space-y-5 max-w-2xl">
             <h1 className="text-xl font-extrabold text-[#252A28]">إعدادات المنصة والربط السحابي</h1>
+
+            {authProfile?.role === 'platform_owner' && (
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-5 space-y-3">
+                <h2 className="text-sm font-extrabold text-[#153D35]">صلاحيات فريق الإدارة</h2>
+                <p className="text-[11px] text-[#78827D]">
+                  أنت المالك وتملك كل الصلاحيات دائماً. عطّل ما تشاء عن أي مشرف آخر؛ ما لم تُعطّله يبقى مسموحاً.
+                </p>
+                {!adminTeam ? (
+                  <p className="text-xs text-[#78827D]">جارٍ تحميل الفريق...</p>
+                ) : (
+                  adminTeam
+                    .filter((m) => m.role !== 'platform_owner')
+                    .map((m) => (
+                      <div key={m.userId} className="border border-[#E4E7E2] rounded-xl p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-[#252A28]">{m.fullName || m.email}</span>
+                          <StatusBadge tone="info" label={m.role === 'platform_admin' ? 'مشرف' : 'موظف إدارة'} />
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {([
+                            ['view_reports', 'عرض التقارير'],
+                            ['manage_stores', 'إدارة المتاجر'],
+                            ['manage_users', 'إدارة المستخدمين'],
+                            ['manage_payments', 'إدارة المدفوعات'],
+                            ['manage_settings', 'إدارة الإعدادات'],
+                          ] as const).map(([key, label]) => {
+                            const allowed = m.permissions[key] !== false;
+                            return (
+                              <label key={key} className="flex items-center justify-between text-[11px] font-semibold bg-[#F6F4EE] rounded-lg px-2.5 py-1.5 cursor-pointer">
+                                <span>{label}</span>
+                                <input
+                                  type="checkbox"
+                                  checked={allowed}
+                                  onChange={(e) => {
+                                    const v = e.target.checked;
+                                    void setAdminPermission(m.userId, key, v).then((ok) => {
+                                      if (!ok) {
+                                        showToast('تعذر حفظ الصلاحية', 'danger');
+                                        return;
+                                      }
+                                      setAdminTeam((prev) =>
+                                        (prev || []).map((x) =>
+                                          x.userId === m.userId
+                                            ? { ...x, permissions: { ...x.permissions, [key]: v } }
+                                            : x
+                                        )
+                                      );
+                                      showToast('حُدّثت الصلاحية', 'success');
+                                    });
+                                  }}
+                                />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))
+                )}
+              </div>
+            )}
 
             {/* Supabase & Cloudflare R2 Readiness Panel */}
             <div className="bg-white border border-[#E4E7E2] rounded-2xl p-5 space-y-3">

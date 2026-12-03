@@ -5,6 +5,7 @@ import type {
   OrderStatus,
   PlanTier,
   Product,
+  ProductVariant,
   Store,
 } from '../types/marketplace';
 
@@ -88,7 +89,8 @@ export function addToStoreCart(
     (entry) =>
       entry.productId === item.productId &&
       entry.selectedSize === item.selectedSize &&
-      entry.selectedColor === item.selectedColor
+      entry.selectedColor === item.selectedColor &&
+      entry.variantId === item.variantId
   );
 
   if (matchIndex >= 0) {
@@ -179,13 +181,18 @@ export interface StoreCartTotals {
 
 export function calculateStoreCartTotals(
   items: CartItem[],
-  store: Pick<Store, 'deliveryFees'> | undefined,
+  store: Pick<Store, 'deliveryFees' | 'freeDeliveryAbove'> | undefined,
   region: GazaRegion
 ): StoreCartTotals {
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const feeValue = store?.deliveryFees?.[region];
-  const deliveryFee = typeof feeValue === 'number' ? feeValue : null;
+  let deliveryFee = typeof feeValue === 'number' ? feeValue : null;
+  // Mirrors the database rule: free delivery is judged on the pre-discount
+  // subtotal and only applies when the store set a fee for the region.
+  if (deliveryFee !== null && store?.freeDeliveryAbove != null && subtotal >= store.freeDeliveryAbove) {
+    deliveryFee = 0;
+  }
   const total = subtotal + (deliveryFee ?? 0);
 
   return {
@@ -279,7 +286,7 @@ export function normalizeArabic(text: string): string {
     .replace(/\u0626/g, '\u064A'); // hamza-on-yaa -> yaa
 }
 
-export type ProductSortOption = 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'views';
+export type ProductSortOption = 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'views' | 'best_selling';
 
 export interface ProductFilterCriteria {
   query?: string;
@@ -289,6 +296,12 @@ export interface ProductFilterCriteria {
   minPrice?: number;
   maxPrice?: number;
   sortBy?: ProductSortOption;
+  /** Any of these colors (product colors or variant colors). */
+  colors?: string[];
+  /** Any of these sizes. */
+  sizes?: string[];
+  inStockOnly?: boolean;
+  minRating?: number;
 }
 
 export function filterAndSortProducts(
@@ -323,6 +336,21 @@ export function filterAndSortProducts(
       const hay = normalizeArabic(`${product.name} ${product.description} ${store.name}`);
       if (!hay.includes(normalizedQuery)) return false;
     }
+    if (criteria.colors?.length) {
+      const productColors = new Set([...(product.colors ?? []), ...(product.variants ?? []).map((v) => v.color)]);
+      if (!criteria.colors.some((c) => productColors.has(c))) return false;
+    }
+    if (criteria.sizes?.length) {
+      const productSizes = new Set([...(product.sizes ?? []), ...(product.variants ?? []).map((v) => v.size)]);
+      if (!criteria.sizes.some((sz) => productSizes.has(sz))) return false;
+    }
+    if (criteria.inStockOnly) {
+      const inStock = product.stock > 0 || (product.variants ?? []).some((v) => v.stock > 0);
+      if (!inStock) return false;
+    }
+    if (typeof criteria.minRating === 'number' && product.rating < criteria.minRating) {
+      return false;
+    }
     return true;
   });
 
@@ -337,6 +365,8 @@ export function filterAndSortProducts(
         return b.rating - a.rating;
       case 'views':
         return b.views - a.views;
+      case 'best_selling':
+        return (b.soldCount ?? 0) - (a.soldCount ?? 0);
       case 'newest':
       default:
         return b.createdAt.localeCompare(a.createdAt);
@@ -545,4 +575,103 @@ export function whatsappDigits(phone: string): string {
   const local = normalizePalestinePhone(phone);
   if (local) return '970' + local.slice(1);
   return phone.replace(/\D/g, '');
+}
+
+// ---- Product variants (Phase 2) ----
+
+/** The variant matching a color/size pick, tolerating empty sides. */
+export function findVariant(
+  product: Pick<Product, 'variants'>,
+  color: string,
+  size: string
+): ProductVariant | undefined {
+  return product.variants.find((v) => v.color === color && v.size === size);
+}
+
+/** Price the buyer pays for a variant: its override, else the product price. */
+export function effectiveVariantPrice(
+  product: Pick<Product, 'price'>,
+  variant: ProductVariant
+): number {
+  return variant.price ?? product.price;
+}
+
+/** Distinct non-empty colors across variants, in first-seen order. */
+export function variantColors(product: Pick<Product, 'variants'>): string[] {
+  const seen: string[] = [];
+  for (const v of product.variants) {
+    if (v.color && !seen.includes(v.color)) seen.push(v.color);
+  }
+  return seen;
+}
+
+/** Distinct non-empty sizes offered for a color ('' color = every variant). */
+export function variantSizesForColor(product: Pick<Product, 'variants'>, color: string): string[] {
+  const seen: string[] = [];
+  for (const v of product.variants) {
+    if (v.size && (color === '' || v.color === color) && !seen.includes(v.size)) seen.push(v.size);
+  }
+  return seen;
+}
+
+/**
+ * Stock that backs the current pick. A product with variants has no single
+ * stock number: with color+size chosen it is that variant's stock, otherwise
+ * the sum (used for badges before the buyer finishes choosing).
+ */
+export function displayStock(
+  product: Pick<Product, 'variants' | 'stock'>,
+  color = '',
+  size = ''
+): number {
+  if (product.variants.length === 0) return product.stock;
+  const match = findVariant(product, color, size);
+  if (match) return match.stock;
+  return product.variants.reduce((n, v) => n + v.stock, 0);
+}
+
+/** Images to show for a color pick: its dedicated set when defined, else the product gallery. */
+export function imagesForColor(
+  product: Pick<Product, 'images' | 'colorImages'>,
+  color: string
+): string[] {
+  const byColor = color ? product.colorImages?.[color] : undefined;
+  return byColor && byColor.length > 0 ? byColor : product.images;
+}
+
+/** The stock level at or below which the merchant is alerted (matches the DB default). */
+export function effectiveLowStockThreshold(
+  product: Pick<Product, 'lowStockThreshold'>,
+  variant?: Pick<ProductVariant, 'lowStockThreshold'>
+): number {
+  return variant?.lowStockThreshold ?? product.lowStockThreshold ?? 3;
+}
+
+/** True when a product is at/below its alert line (variant-aware). */
+export function isLowStock(product: Pick<Product, 'variants' | 'stock' | 'lowStockThreshold'>): boolean {
+  if (product.variants.length === 0) {
+    return product.stock <= effectiveLowStockThreshold(product);
+  }
+  return product.variants.some((v) => v.stock <= effectiveLowStockThreshold(product, v));
+}
+
+// ---- Scheduled sale offers (Phase 3) ----
+
+/** The live sale price when now is inside the window, else undefined. */
+export function activeSalePrice(
+  product: Pick<Product, 'salePrice' | 'saleStartsAt' | 'saleEndsAt'>,
+  now: Date = new Date()
+): number | undefined {
+  if (product.salePrice == null || product.salePrice < 0) return undefined;
+  if (product.saleStartsAt && now < new Date(product.saleStartsAt)) return undefined;
+  if (product.saleEndsAt && now > new Date(product.saleEndsAt)) return undefined;
+  return product.salePrice;
+}
+
+/** Selling price of a plain product today (sale-aware). Variant overrides win over this. */
+export function effectiveProductPrice(
+  product: Pick<Product, 'price' | 'salePrice' | 'saleStartsAt' | 'saleEndsAt'>,
+  now: Date = new Date()
+): number {
+  return activeSalePrice(product, now) ?? product.price;
 }

@@ -20,6 +20,35 @@ const MerchantApp = React.lazy(() =>
   import('./components/merchant/MerchantApp').then((m) => ({ default: m.MerchantApp }))
 );
 
+function SwUpdateBanner() {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    let hadController = Boolean(navigator.serviceWorker.controller);
+    const onChange = () => {
+      if (hadController) setAvailable(true);
+      hadController = true;
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', onChange);
+    return () => navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+  }, []);
+  if (!available) return null;
+  return (
+    <div className="fixed top-3 inset-x-0 z-50 flex justify-center px-4">
+      <div className="bg-[#153D35] text-white rounded-2xl shadow-lg px-4 py-2.5 flex items-center gap-3">
+        <span className="text-xs font-bold">يتوفر إصدار جديد من سوقنا</span>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="text-xs font-extrabold bg-white text-[#153D35] rounded-lg px-3 py-1.5 cursor-pointer"
+        >
+          تحديث الآن
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const PortalFallback = (
   <div className="flex-1 w-full bg-[#F6F4EE] flex items-center justify-center p-10" aria-busy="true">
     <div className="w-10 h-10 rounded-2xl bg-[#153D35]/10 border border-[#153D35]/20 animate-pulse" />
@@ -411,6 +440,7 @@ function WorkspaceShell() {
         )}
       </AnimatePresence>
       <InstallPrompt />
+      <SwUpdateBanner />
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  activeSalePrice,
   calculateStoreCartTotals,
+  effectiveProductPrice,
   filterAndSortProducts,
   normalizeArabic,
 } from '../marketplace';
@@ -113,5 +115,115 @@ describe('calculateStoreCartTotals (order flow)', () => {
     const t = calculateStoreCartTotals(items, store(), 'رفح' as never);
     expect(t.deliveryFee).toBeNull();
     expect(t.total).toBe(120);
+  });
+});
+
+describe('scheduled sale offers (Phase 3)', () => {
+  const base = { price: 100 };
+  const now = new Date('2026-12-03T12:00:00Z');
+
+  it('applies the sale price inside the window', () => {
+    const p = { ...base, salePrice: 80, saleStartsAt: '2026-12-01T00:00:00Z', saleEndsAt: '2026-12-10T00:00:00Z' };
+    expect(activeSalePrice(p, now)).toBe(80);
+    expect(effectiveProductPrice(p, now)).toBe(80);
+  });
+
+  it('ignores a sale that has not started or already ended', () => {
+    const future = { ...base, salePrice: 50, saleStartsAt: '2026-12-05T00:00:00Z' };
+    const past = { ...base, salePrice: 50, saleEndsAt: '2026-12-01T00:00:00Z' };
+    expect(activeSalePrice(future, now)).toBeUndefined();
+    expect(activeSalePrice(past, now)).toBeUndefined();
+    expect(effectiveProductPrice(future, now)).toBe(100);
+    expect(effectiveProductPrice(past, now)).toBe(100);
+  });
+
+  it('an open-ended sale (no dates) is active immediately', () => {
+    expect(activeSalePrice({ ...base, salePrice: 70 }, now)).toBe(70);
+  });
+
+  it('falls back to the base price without a sale', () => {
+    const plain = { ...base, salePrice: undefined };
+    expect(activeSalePrice(plain, now)).toBeUndefined();
+    expect(effectiveProductPrice(plain, now)).toBe(100);
+  });
+
+  it('grants free delivery at the threshold and not below it', () => {
+    const s = store({ deliveryFees: { 'مدينة غزة': 10 }, freeDeliveryAbove: 100 });
+    const over = calculateStoreCartTotals(
+      [{ productId: 'p1', storeId: 's1', name: 'أ', price: 100, image: '', quantity: 1 }],
+      s,
+      'مدينة غزة'
+    );
+    expect(over.deliveryFee).toBe(0);
+    expect(over.total).toBe(100);
+    const under = calculateStoreCartTotals(
+      [{ productId: 'p1', storeId: 's1', name: 'أ', price: 90, image: '', quantity: 1 }],
+      s,
+      'مدينة غزة'
+    );
+    expect(under.deliveryFee).toBe(10);
+  });
+
+  it('never turns an unset region fee into free delivery', () => {
+    const s = store({ deliveryFees: {}, freeDeliveryAbove: 100 });
+    const t = calculateStoreCartTotals(
+      [{ productId: 'p1', storeId: 's1', name: 'أ', price: 150, image: '', quantity: 1 }],
+      s,
+      'مدينة غزة'
+    );
+    expect(t.deliveryFee).toBeNull();
+  });
+});
+
+describe('discovery filters and best_selling sort (Phase 6)', () => {
+  const stores = [store()];
+  const products = [
+    product({ id: 'p1', colors: ['أحمر'], sizes: ['M'], stock: 3, rating: 4.5, soldCount: 40 }),
+    product({ id: 'p2', colors: ['أزرق'], sizes: ['L'], stock: 0, rating: 3.5, soldCount: 5 }),
+    product({
+      id: 'p3',
+      colors: [],
+      sizes: [],
+      stock: 0,
+      rating: 4.9,
+      soldCount: 20,
+      variants: [{ id: 'v1', color: 'أسود', size: 'XL', stock: 2, price: 60 }],
+    }),
+  ] as Product[];
+
+  it('filters by color from product colors or variant colors', () => {
+    expect(filterAndSortProducts(products, stores, { colors: ['أحمر'] }).map((p) => p.id)).toEqual(['p1']);
+    expect(filterAndSortProducts(products, stores, { colors: ['أسود'] }).map((p) => p.id)).toEqual(['p3']);
+  });
+
+  it('filters by size from product sizes or variant sizes', () => {
+    expect(filterAndSortProducts(products, stores, { sizes: ['XL'] }).map((p) => p.id)).toEqual(['p3']);
+    expect(filterAndSortProducts(products, stores, { sizes: ['M'] }).map((p) => p.id)).toEqual(['p1']);
+  });
+
+  it('inStockOnly keeps products with own or variant stock', () => {
+    const res = filterAndSortProducts(products, stores, { inStockOnly: true });
+    expect(res.map((p) => p.id).sort()).toEqual(['p1', 'p3']);
+  });
+
+  it('minRating filters below the threshold', () => {
+    expect(filterAndSortProducts(products, stores, { minRating: 4 }).map((p) => p.id).sort()).toEqual([
+      'p1',
+      'p3',
+    ]);
+  });
+
+  it('sorts by best_selling using soldCount descending', () => {
+    const res = filterAndSortProducts(products, stores, { sortBy: 'best_selling' });
+    expect(res.map((p) => p.id)).toEqual(['p1', 'p3', 'p2']);
+  });
+
+  it('combines multiple criteria', () => {
+    const res = filterAndSortProducts(products, stores, {
+      inStockOnly: true,
+      minRating: 4.5,
+      sortBy: 'best_selling',
+    });
+    expect(res.map((p) => p.id)).toEqual(['p1', 'p3']);
   });
 });

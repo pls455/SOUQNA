@@ -134,7 +134,7 @@ export async function previewSubscriptionPayment(
 
 let karamPayEnabledCache: boolean | null = null;
 
-/** Server-reported flag: Karam Pay is fully configured and accepting payments. */
+/** Server-reported flag: PayUnit is fully configured and accepting payments. */
 export async function isKaramPayEnabled(): Promise<boolean> {
   if (karamPayEnabledCache !== null) return karamPayEnabledCache;
   try {
@@ -201,4 +201,26 @@ export async function schedulePlanChange(storeId: string, planId: string | null)
   if (!client) return { ok: false, error: 'غير متصل' };
   const { error } = await client.rpc('schedule_plan_change', { p_store_id: storeId, p_plan: planId });
   return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+/**
+ * Ad credit top-up via PayUnit. The server prices it from the admin-set
+ * platform setting and returns the hosted checkout URL. Fails with a clear
+ * error while the gateway stays disabled.
+ */
+export async function createAdCreditPayment(
+  storeId: string,
+  credits: number,
+  idempotencyKey = crypto.randomUUID()
+): Promise<PlatformPaymentResponse> {
+  const response = await fetch('/api/payments/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, ...(await authHeaders()) },
+    body: JSON.stringify({ service: 'ad_credit', storeId, credits }),
+  });
+  const data = (await response.json()) as PlatformPaymentResponse;
+  if (!response.ok || !data.ok) {
+    throw new Error(data.error || 'تعذر إنشاء عملية شحن الرصيد');
+  }
+  return data;
 }

@@ -29,7 +29,7 @@ import {
   validateStoreUsername,
 } from './marketplace';
 import { buildStoreAnalyticsSeries } from './analytics';
-import type { CartItem, Order, Product, Store } from '../types/marketplace';
+import type { CartItem, Order, Product, ProductVariant, Store } from '../types/marketplace';
 
 const sampleStores: Store[] = [
   {
@@ -195,6 +195,7 @@ test('plan product cap and product filtering work accurately', () => {
       reviewCount: 4,
       createdAt: '2026-11-20',
       reviews: [],
+      variants: [],
     },
     {
       id: 'p2',
@@ -214,6 +215,7 @@ test('plan product cap and product filtering work accurately', () => {
       reviewCount: 2,
       createdAt: '2026-11-25',
       reviews: [],
+      variants: [],
     },
   ];
 
@@ -271,6 +273,7 @@ test('appendProductReview recalculates average rating and review count', () => {
     reviewCount: 1,
     createdAt: '2026-11-01',
     reviews: [],
+    variants: [],
   };
 
   const reviewed = appendProductReview(product, {
@@ -454,4 +457,95 @@ test('normalizePalestinePhone accepts local and international mobile forms only'
   assert.equal(normalizePalestinePhone('0509123456'), null);
   assert.equal(normalizePalestinePhone('059912345'), null);
   assert.equal(whatsappDigits('0599123456'), '970599123456');
+});
+
+// ---- Phase 2: product variants ----
+import {
+  displayStock,
+  effectiveLowStockThreshold,
+  effectiveVariantPrice,
+  findVariant,
+  imagesForColor,
+  isLowStock,
+  variantColors,
+  variantSizesForColor,
+} from './marketplace';
+
+const v = (over: Partial<ProductVariant>): ProductVariant => ({
+  id: over.id ?? `v-${Math.random()}`,
+  color: over.color ?? '',
+  size: over.size ?? '',
+  price: over.price,
+  stock: over.stock ?? 0,
+  lowStockThreshold: over.lowStockThreshold,
+});
+
+const baseProduct = (over: Partial<Product>): Product => ({
+  id: 'p1',
+  storeId: 's1',
+  categoryId: 'c1',
+  name: 'منتج',
+  description: '',
+  price: 50,
+  images: ['a.jpg', 'b.jpg'],
+  sizes: [],
+  colors: [],
+  stock: 7,
+  available: true,
+  archived: false,
+  variants: [],
+  views: 0,
+  rating: 5,
+  reviewCount: 0,
+  createdAt: '',
+  reviews: [],
+  ...over,
+});
+
+test('findVariant matches exact color+size', () => {
+  const variants = [v({ id: 'v1', color: 'أحمر', size: 'M', stock: 2 }), v({ id: 'v2', color: 'أحمر', size: 'L', stock: 0 })];
+  assert.equal(findVariant({ variants }, 'أحمر', 'M')?.id, 'v1');
+  assert.equal(findVariant({ variants }, 'أحمر', 'XL'), undefined);
+});
+
+test('effectiveVariantPrice falls back to the product price', () => {
+  const p = baseProduct({ price: 50 });
+  assert.equal(effectiveVariantPrice(p, v({ price: 55 })), 55);
+  assert.equal(effectiveVariantPrice(p, v({})), 50);
+});
+
+test('variantColors and variantSizesForColor keep first-seen order and skip empties', () => {
+  const variants = [v({ color: 'أحمر', size: 'M' }), v({ color: 'أخضر', size: 'M' }), v({ color: 'أحمر', size: 'L' })];
+  assert.deepEqual(variantColors({ variants }), ['أحمر', 'أخضر']);
+  assert.deepEqual(variantSizesForColor({ variants }, 'أحمر'), ['M', 'L']);
+  assert.deepEqual(variantSizesForColor({ variants }, 'أخضر'), ['M']);
+});
+
+test('displayStock sums variants until a full pick, plain products use stock', () => {
+  const p = baseProduct({ stock: 7, variants: [v({ color: 'أحمر', size: 'M', stock: 2 }), v({ color: 'أحمر', size: 'L', stock: 5 })] });
+  assert.equal(displayStock(p), 7);
+  assert.equal(displayStock(p, 'أحمر', 'L'), 5);
+  assert.equal(displayStock(baseProduct({ stock: 3 })), 3);
+});
+
+test('imagesForColor prefers the color set, falls back to the gallery', () => {
+  const p = baseProduct({ images: ['a.jpg'], colorImages: { 'أحمر': ['red1.jpg', 'red2.jpg'] } });
+  assert.deepEqual(imagesForColor(p, 'أحمر'), ['red1.jpg', 'red2.jpg']);
+  assert.deepEqual(imagesForColor(p, 'أخضر'), ['a.jpg']);
+  assert.deepEqual(imagesForColor(p, ''), ['a.jpg']);
+});
+
+test('low stock threshold: variant wins, then product, then 3', () => {
+  assert.equal(effectiveLowStockThreshold({}, v({ lowStockThreshold: 5 })), 5);
+  assert.equal(effectiveLowStockThreshold({ lowStockThreshold: 2 }, v({})), 2);
+  assert.equal(effectiveLowStockThreshold({}), 3);
+});
+
+test('isLowStock is variant-aware', () => {
+  assert.equal(isLowStock(baseProduct({ stock: 2 })), true);
+  assert.equal(isLowStock(baseProduct({ stock: 4 })), false);
+  assert.equal(
+    isLowStock(baseProduct({ stock: 99, variants: [v({ color: 'أ', size: 'M', stock: 10 }), v({ color: 'أ', size: 'L', stock: 1 })] })),
+    true
+  );
 });

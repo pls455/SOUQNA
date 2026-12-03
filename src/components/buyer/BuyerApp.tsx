@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
@@ -9,7 +9,9 @@ import {
   ChevronLeft,
   Clock,
   Flag,
+  GitCompareArrows,
   Heart,
+  ImagePlus,
   Home,
   LayoutGrid,
   MapPin,
@@ -30,6 +32,7 @@ import {
   XCircle,
   ZoomIn,
 } from 'lucide-react';
+import { uploadMediaImage } from '../../services/cloudflareMedia';
 import { GAZA_REGIONS } from '../../data/seedData';
 import {
   signInSupabaseEmail,
@@ -39,16 +42,25 @@ import {
 } from '../../lib/supabaseClient';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import { useMarketplace } from '../../store/MarketplaceContext';
-import type { GazaRegion, OrderStatus } from '../../types/marketplace';
+import type { CartItem, GazaRegion, OrderStatus, Product } from '../../types/marketplace';
+import { couponRejectionMessage, validateCouponInSupabase } from '../../services/supabaseRepository';
 import {
+  activeSalePrice,
   buildWhatsAppOrderMessage,
   buildWhatsAppProductMessage,
   calculateStoreCartTotals,
+  displayStock,
+  effectiveProductPrice,
+  effectiveVariantPrice,
   filterAndSortProducts,
+  findVariant,
   formatRating,
+  imagesForColor,
   normalizeArabic,
   normalizePalestinePhone,
   ORDER_STATUS_META,
+  variantColors,
+  variantSizesForColor,
   type ProductSortOption,
 } from '../../utils/marketplace';
 import {
@@ -92,6 +104,20 @@ export function BuyerApp() {
     activeOrderId,
     openOrderTracking,
     favorites,
+    followedStoreIds,
+    toggleFollowStore,
+    compareIds,
+    toggleCompare,
+    reportReview,
+    notifications,
+    markNotificationRead,
+    notificationPrefs,
+    setNotificationPref,
+    activeAdCampaigns,
+    recordAdEvent,
+    myReferralCode,
+    myReferralCount,
+    clearCompare,
     toggleFavorite,
     searchHistory,
     addSearchHistory,
@@ -125,6 +151,10 @@ export function BuyerApp() {
   const [sortBy, setSortBy] = useState<ProductSortOption>('newest');
   const [filterStoreId, setFilterStoreId] = useState<string>('all');
   const [minPrice, setMinPrice] = useState<string>('');
+  const [filterColor, setFilterColor] = useState('');
+  const [filterSize, setFilterSize] = useState('');
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [minRating, setMinRating] = useState(0);
   const [maxPrice, setMaxPrice] = useState<string>('');
   const [searchTab, setSearchTab] = useState<'products' | 'stores'>('products');
   const [searchCategoryId, setSearchCategoryId] = useState<string>('all');
@@ -238,6 +268,50 @@ export function BuyerApp() {
   });
   const [guestNotes, setGuestNotes] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+
+  // Phase 9: promoted products/stores from active ad campaigns.
+  const sponsoredByProduct = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of activeAdCampaigns) {
+      if (c.productId) map.set(c.productId, c.id);
+    }
+    return map;
+  }, [activeAdCampaigns]);
+  const sponsoredByStore = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of activeAdCampaigns) {
+      if (!c.productId) map.set(c.storeId, c.id);
+    }
+    return map;
+  }, [activeAdCampaigns]);
+  const sponsoredCampaignFor = useCallback(
+    (p: { id: string; storeId: string }) => sponsoredByProduct.get(p.id) ?? sponsoredByStore.get(p.storeId) ?? null,
+    [sponsoredByProduct, sponsoredByStore]
+  );
+
+  const openProductTracked = useCallback(
+    (productId: string) => {
+      const pr = products.find((x) => x.id === productId);
+      const cid = pr ? sponsoredCampaignFor(pr) : null;
+      if (cid) recordAdEvent(cid, 'click');
+      openProduct(productId);
+    },
+    [products, sponsoredCampaignFor, recordAdEvent, openProduct]
+  );
+
+  // Record one impression per session for each promoted product shown on home.
+  useEffect(() => {
+    for (const pr of products) {
+      const cid = sponsoredCampaignFor(pr);
+      if (cid) recordAdEvent(cid, 'impression');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [products, sponsoredCampaignFor]);
+  const [couponInput, setCouponInput] = useState('');
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [couponApplied, setCouponApplied] = useState<{ code: string; discountAmount: number } | null>(null);
 
   // Remember guest delivery details on this device so returning guests
   // don't retype them for every order.
@@ -251,6 +325,12 @@ export function BuyerApp() {
       // storage blocked — non-fatal
     }
   }, [guestName, guestPhone, guestRegion, guestAddress]);
+
+  useEffect(() => {
+    setCouponInput('');
+    setCouponApplied(null);
+    setCouponError(null);
+  }, [buyerScreen, checkoutStoreId]);
   const [orderFailedBanner, setOrderFailedBanner] = useState(false);
 
   // Order tracking lookup
@@ -272,19 +352,37 @@ export function BuyerApp() {
   }>({ open: false, storeName: '', phone: '', message: '' });
 
   // Account tab
-  const [accountTab, setAccountTab] = useState<'orders' | 'favorites' | 'addresses' | 'notifications'>('orders');
+  const [accountTab, setAccountTab] = useState<'orders' | 'favorites' | 'followed' | 'addresses' | 'notifications'>('orders');
 
   // Product review draft
   const [reviewAuthor, setReviewAuthor] = useState(buyerAccount.signedIn ? buyerAccount.name : '');
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [reviewComment, setReviewComment] = useState('');
+  const [reviewImages, setReviewImages] = useState<string[]>([]);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [reportingReviewId, setReportingReviewId] = useState<string | null>(null);
 
   // Saved address form
   const [newAddrRegion, setNewAddrRegion] = useState<GazaRegion>('مدينة غزة');
   const [newAddrText, setNewAddrText] = useState('');
 
   const storeMap = useMemo(() => new Map(stores.map((s) => [s.id, s])), [stores]);
+  const availableColors = useMemo(() => {
+    const set = new Set<string>();
+    for (const pr of products) {
+      pr.colors?.forEach((c) => set.add(c));
+      pr.variants?.forEach((v) => v.color && set.add(v.color));
+    }
+    return Array.from(set).slice(0, 30);
+  }, [products]);
+  const availableSizes = useMemo(() => {
+    const set = new Set<string>();
+    for (const pr of products) {
+      pr.sizes?.forEach((sz) => set.add(sz));
+      pr.variants?.forEach((v) => v.size && set.add(v.size));
+    }
+    return Array.from(set).slice(0, 30);
+  }, [products]);
 
   const approvedStores = useMemo(
     () =>
@@ -319,6 +417,28 @@ export function BuyerApp() {
     const mostViewed = [...visibleProducts].sort((a, b) => b.views - a.views).slice(0, 4);
     const featuredStores = approvedStores.filter((s) => s.featured);
     const topRatedStores = [...approvedStores].filter((s) => s.reviewCount > 0).sort((a, b) => b.rating - a.rating).slice(0, 3);
+    const regionStoreIds = new Set(
+      approvedStores
+        .filter((st) => selectedRegion === 'الكل' || st.region === selectedRegion)
+        .map((st) => st.id)
+    );
+    const bestSellersInRegion = visibleProducts
+      .filter((pr) => regionStoreIds.has(pr.storeId) && (pr.soldCount ?? 0) > 0)
+      .sort((a, b) => (b.soldCount ?? 0) - (a.soldCount ?? 0))
+      .slice(0, 4);
+    let recentlyViewed: typeof visibleProducts = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem('souqna_recently_viewed');
+        const ids: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+        recentlyViewed = ids
+          .map((id) => visibleProducts.find((pr) => pr.id === id))
+          .filter((pr): pr is NonNullable<typeof pr> => Boolean(pr))
+          .slice(0, 4);
+      } catch {
+        recentlyViewed = [];
+      }
+    }
 
     return (
       <div className="space-y-8 pb-20 md:pb-12">
@@ -537,23 +657,13 @@ export function BuyerApp() {
                   <ProductCard
                     key={p.id}
                     product={p}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
                     store={st}
                     isFavorite={favorites.includes(p.id)}
                     onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
                     onOpenStore={() => st && openStore(st.id)}
-                    onQuickAdd={() =>
-                      addToCart({
-                        productId: p.id,
-                        storeId: p.storeId,
-                        name: p.name,
-                        price: p.price,
-                        image: p.images[0] || '',
-                        quantity: 1,
-                        selectedSize: p.sizes[0],
-                        selectedColor: p.colors[0],
-                      })
-                    }
+                    onQuickAdd={() => addToCart(quickAddPayload(p))}
                   />
                 );
               })}
@@ -575,11 +685,70 @@ export function BuyerApp() {
                 return (
                   <ProductCard
                     key={`mv-${p.id}`}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
                     product={p}
                     store={st}
                     isFavorite={favorites.includes(p.id)}
                     onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
+                    onOpenStore={() => st && openStore(st.id)}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        </ScrollReveal>
+        )}
+
+        {/* Best sellers in selected region (real sold_count data) */}
+        {!dataLoading && bestSellersInRegion.length > 0 && (
+        <ScrollReveal delay={0.04}>
+          <section className="px-4 space-y-2.5">
+            <h2 className="text-sm md:text-base font-bold text-[#252A28]">
+              <TextMaskReveal>
+                {selectedRegion === 'الكل' ? 'الأكثر مبيعاً' : `الأكثر مبيعاً في ${selectedRegion}`}
+              </TextMaskReveal>
+            </h2>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {bestSellersInRegion.map((p) => {
+                const st = storeMap.get(p.storeId);
+                return (
+                  <ProductCard
+                    key={`bs-${p.id}`}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
+                    product={p}
+                    store={st}
+                    isFavorite={favorites.includes(p.id)}
+                    onToggleFavorite={() => toggleFavorite(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
+                    onOpenStore={() => st && openStore(st.id)}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        </ScrollReveal>
+        )}
+
+        {/* Recently viewed (local history) */}
+        {!dataLoading && recentlyViewed.length > 0 && (
+        <ScrollReveal delay={0.04}>
+          <section className="px-4 space-y-2.5">
+            <h2 className="text-sm md:text-base font-bold text-[#252A28]">
+              <TextMaskReveal>شاهدت مؤخراً</TextMaskReveal>
+            </h2>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {recentlyViewed.map((p) => {
+                const st = storeMap.get(p.storeId);
+                return (
+                  <ProductCard
+                    key={`rv-${p.id}`}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
+                    product={p}
+                    store={st}
+                    isFavorite={favorites.includes(p.id)}
+                    onToggleFavorite={() => toggleFavorite(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
                     onOpenStore={() => st && openStore(st.id)}
                   />
                 );
@@ -618,6 +787,10 @@ export function BuyerApp() {
       minPrice: minPrice ? Number(minPrice) : undefined,
       maxPrice: maxPrice ? Number(maxPrice) : undefined,
       sortBy,
+      colors: filterColor ? [filterColor] : undefined,
+      sizes: filterSize ? [filterSize] : undefined,
+      inStockOnly,
+      minRating: minRating > 0 ? minRating : undefined,
     });
 
     return (
@@ -720,6 +893,47 @@ export function BuyerApp() {
                 onChange={(e) => setMaxPrice(e.target.value)}
                 placeholder="500"
               />
+              <SelectInput
+                label="اللون"
+                value={filterColor}
+                onChange={(e) => setFilterColor(e.target.value)}
+              >
+                <option value="">كل الألوان</option>
+                {availableColors.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </SelectInput>
+              <SelectInput
+                label="المقاس"
+                value={filterSize}
+                onChange={(e) => setFilterSize(e.target.value)}
+              >
+                <option value="">كل المقاسات</option>
+                {availableSizes.map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}
+                  </option>
+                ))}
+              </SelectInput>
+              <SelectInput
+                label="التقييم"
+                value={String(minRating)}
+                onChange={(e) => setMinRating(Number(e.target.value))}
+              >
+                <option value="0">أي تقييم</option>
+                <option value="4">4 نجوم فأكثر</option>
+                <option value="3">3 نجوم فأكثر</option>
+              </SelectInput>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#252A28] bg-white border border-[#E4E7E2] rounded-xl px-3 h-[52px] cursor-pointer self-end">
+                <input
+                  type="checkbox"
+                  checked={inStockOnly}
+                  onChange={(e) => setInStockOnly(e.target.checked)}
+                />
+                المتوفر فقط
+              </label>
             </div>
             <SelectInput
               label="ترتيب حسب"
@@ -730,6 +944,7 @@ export function BuyerApp() {
               <option value="price_asc">السعر: من الأقل للأعلى</option>
               <option value="price_desc">السعر: من الأعلى للأقل</option>
               <option value="rating">الأعلى تقييماً</option>
+              <option value="best_selling">الأكثر مبيعاً</option>
               <option value="views">الأكثر مشاهدة</option>
             </SelectInput>
           </div>
@@ -746,6 +961,10 @@ export function BuyerApp() {
               setFilterStoreId('all');
               setMinPrice('');
               setMaxPrice('');
+              setFilterColor('');
+              setFilterSize('');
+              setInStockOnly(false);
+              setMinRating(0);
             }}
           />
         ) : (
@@ -756,22 +975,14 @@ export function BuyerApp() {
                 <ProductCard
                   key={p.id}
                   product={p}
+                  sponsored={Boolean(sponsoredCampaignFor(p))}
                   store={st}
                   isFavorite={favorites.includes(p.id)}
                   onToggleFavorite={() => toggleFavorite(p.id)}
-                  onOpenProduct={() => openProduct(p.id)}
+                  onOpenProduct={() => openProductTracked(p.id)}
                   onOpenStore={() => st && openStore(st.id)}
                   onQuickAdd={() =>
-                    addToCart({
-                      productId: p.id,
-                      storeId: p.storeId,
-                      name: p.name,
-                      price: p.price,
-                      image: p.images[0],
-                      quantity: 1,
-                      selectedSize: p.sizes[0],
-                      selectedColor: p.colors[0],
-                    })
+                    addToCart(quickAddPayload(p))
                   }
                 />
               );
@@ -798,6 +1009,10 @@ export function BuyerApp() {
       minPrice: minPrice ? Number(minPrice) : undefined,
       maxPrice: maxPrice ? Number(maxPrice) : undefined,
       sortBy,
+      colors: filterColor ? [filterColor] : undefined,
+      sizes: filterSize ? [filterSize] : undefined,
+      inStockOnly,
+      minRating: minRating > 0 ? minRating : undefined,
     });
 
     const matchedStores = approvedStores.filter(
@@ -954,6 +1169,47 @@ export function BuyerApp() {
                 onChange={(e) => setMaxPrice(e.target.value)}
                 placeholder="500"
               />
+              <SelectInput
+                label="اللون"
+                value={filterColor}
+                onChange={(e) => setFilterColor(e.target.value)}
+              >
+                <option value="">كل الألوان</option>
+                {availableColors.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </SelectInput>
+              <SelectInput
+                label="المقاس"
+                value={filterSize}
+                onChange={(e) => setFilterSize(e.target.value)}
+              >
+                <option value="">كل المقاسات</option>
+                {availableSizes.map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}
+                  </option>
+                ))}
+              </SelectInput>
+              <SelectInput
+                label="التقييم"
+                value={String(minRating)}
+                onChange={(e) => setMinRating(Number(e.target.value))}
+              >
+                <option value="0">أي تقييم</option>
+                <option value="4">4 نجوم فأكثر</option>
+                <option value="3">3 نجوم فأكثر</option>
+              </SelectInput>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#252A28] bg-white border border-[#E4E7E2] rounded-xl px-3 h-[52px] cursor-pointer self-end">
+                <input
+                  type="checkbox"
+                  checked={inStockOnly}
+                  onChange={(e) => setInStockOnly(e.target.checked)}
+                />
+                المتوفر فقط
+              </label>
             </div>
             <SelectInput
               label="ترتيب حسب"
@@ -964,6 +1220,7 @@ export function BuyerApp() {
               <option value="price_asc">السعر: من الأقل للأعلى</option>
               <option value="price_desc">السعر: من الأعلى للأقل</option>
               <option value="rating">الأعلى تقييماً</option>
+              <option value="best_selling">الأكثر مبيعاً</option>
               <option value="views">الأكثر مشاهدة</option>
             </SelectInput>
             <button
@@ -974,6 +1231,10 @@ export function BuyerApp() {
                 setMaxPrice('');
                 setSortBy('newest');
                 setSelectedRegion('الكل');
+                setFilterColor('');
+                setFilterSize('');
+                setInStockOnly(false);
+                setMinRating(0);
               }}
               className="w-full min-h-[38px] rounded-xl border border-[#E4E7E2] text-xs font-bold text-[#78827D] cursor-pointer"
             >
@@ -1004,10 +1265,11 @@ export function BuyerApp() {
                   <ProductCard
                     key={p.id}
                     product={p}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
                     store={st}
                     isFavorite={favorites.includes(p.id)}
                     onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
                     onOpenStore={() => st && openStore(st.id)}
                   />
                 );
@@ -1035,13 +1297,53 @@ export function BuyerApp() {
     );
   };
 
+  // Quick-add from a card: picks the first in-stock variant when the product has them.
+  const quickAddPayload = (p: Product): CartItem => {
+    if (p.variants.length > 0) {
+      const v = p.variants.find((entry) => entry.stock > 0) ?? p.variants[0];
+      return {
+        productId: p.id,
+        storeId: p.storeId,
+        name: p.name,
+        price: effectiveVariantPrice(p, v),
+        image: imagesForColor(p, v.color)[0] || p.images[0] || '',
+        quantity: 1,
+        selectedSize: v.size || undefined,
+        selectedColor: v.color || undefined,
+        variantId: v.id,
+      };
+    }
+    return {
+      productId: p.id,
+      storeId: p.storeId,
+      name: p.name,
+      price: p.price,
+      image: p.images[0] || '',
+      quantity: 1,
+      selectedSize: p.sizes[0],
+      selectedColor: p.colors[0],
+    };
+  };
+
   // SCREEN 4: PRODUCT DETAILS
   const renderProductDetail = () => {
     const product = products.find((p) => p.id === selectedProductId) || products[0];
     if (!product) return null;
     const store = storeMap.get(product.storeId);
-    const chosenSize = selectedSize || product.sizes[0] || '';
-    const chosenColor = selectedColor || product.colors[0] || '';
+    const hasVariants = product.variants.length > 0;
+    const colorOptions = hasVariants ? variantColors(product) : product.colors;
+    const chosenColor = selectedColor || colorOptions[0] || '';
+    const sizeOptions = hasVariants ? variantSizesForColor(product, chosenColor) : product.sizes;
+    const chosenSize =
+      selectedSize && sizeOptions.includes(selectedSize) ? selectedSize : sizeOptions[0] || '';
+    const chosenVariant = hasVariants ? findVariant(product, chosenColor, chosenSize) : undefined;
+    const galleryImages = imagesForColor(product, chosenColor);
+    const salePrice = activeSalePrice(product);
+    const shownPrice = chosenVariant ? effectiveVariantPrice(product, chosenVariant) : effectiveProductPrice(product);
+    const shownStock = hasVariants
+      ? displayStock(product, chosenColor, chosenSize)
+      : product.stock;
+    const canBuy = product.available && shownStock > 0 && (!hasVariants || Boolean(chosenVariant));
     const similar = products.filter(
       (p) => p.id !== product.id && p.categoryId === product.categoryId && !p.archived && !p.pausedByPlan
     );
@@ -1051,15 +1353,17 @@ export function BuyerApp() {
     );
 
     const handleAdd = (goCheckout = false) => {
+      if (!canBuy) return;
       addToCart({
         productId: product.id,
         storeId: product.storeId,
         name: product.name,
-        price: product.price,
-        image: product.images[0],
+        price: shownPrice,
+        image: galleryImages[0] || product.images[0] || '',
         quantity: 1,
         selectedSize: chosenSize || undefined,
         selectedColor: chosenColor || undefined,
+        variantId: chosenVariant?.id,
       });
       if (goCheckout) {
         startCheckoutForStore(product.storeId);
@@ -1112,6 +1416,16 @@ export function BuyerApp() {
               }`}
             />
           </button>
+          <button
+            type="button"
+            onClick={() => toggleCompare(product.id)}
+            aria-label="إضافة للمقارنة"
+            className="w-10 h-10 rounded-xl bg-white border border-[#E4E7E2] flex items-center justify-center cursor-pointer"
+          >
+            <GitCompareArrows
+              className={`w-4 h-4 ${compareIds.includes(product.id) ? 'text-[#2F7D58]' : 'text-[#252A28]'}`}
+            />
+          </button>
           </div>
         </div>
 
@@ -1125,7 +1439,7 @@ export function BuyerApp() {
               className="w-full h-full block cursor-zoom-in overflow-hidden"
             >
               <ImageWithFallback
-                src={product.images[activeImageIdx] || product.images[0]}
+                src={galleryImages[activeImageIdx] || galleryImages[0]}
                 alt={product.name}
                 className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.07]"
                 fallbackTitle={product.name}
@@ -1141,9 +1455,9 @@ export function BuyerApp() {
               تكبير
             </button>
           </div>
-          {product.images.length > 1 && (
+          {galleryImages.length > 1 && (
             <div className="flex gap-2">
-              {product.images.map((img, i) => (
+              {galleryImages.map((img, i) => (
                 <button
                   key={i}
                   type="button"
@@ -1164,12 +1478,8 @@ export function BuyerApp() {
           <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <StatusBadge
-                tone={product.available && product.stock > 0 ? 'success' : 'danger'}
-                label={
-                  product.available && product.stock > 0
-                    ? `متوفر (${product.stock} قطعة)`
-                    : 'غير متوفر حالياً'
-                }
+                tone={canBuy ? 'success' : 'danger'}
+                label={canBuy ? `متوفر (${shownStock} قطعة)` : 'غير متوفر حالياً'}
               />
             </div>
 
@@ -1177,10 +1487,16 @@ export function BuyerApp() {
               <TextMaskReveal trigger="mount">{product.name}</TextMaskReveal>
             </h1>
 
-            <div className="flex items-baseline gap-2.5 tabular-nums">
-              <span className="text-2xl font-extrabold text-[#153D35]">{product.price} ₪</span>
+            <div className="flex items-center gap-2.5 tabular-nums flex-wrap">
+              <span className="text-2xl font-extrabold text-[#153D35]">{shownPrice} ₪</span>
+              {salePrice != null && !chosenVariant && (
+                <span className="text-sm text-[#78827D] line-through">{product.price} ₪</span>
+              )}
               {product.compareAtPrice && (
                 <span className="text-sm text-[#78827D] line-through">{product.compareAtPrice} ₪</span>
+              )}
+              {salePrice != null && !chosenVariant && (
+                <span className="text-[11px] font-bold text-white bg-[#B54747] rounded-full px-2 py-0.5">عرض خاص</span>
               )}
             </div>
 
@@ -1205,38 +1521,21 @@ export function BuyerApp() {
           </div>
 
           {/* Options */}
-          {(product.sizes.length > 0 || product.colors.length > 0) && (
+          {(sizeOptions.length > 0 || colorOptions.length > 0) && (
             <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
-              {product.sizes.length > 0 && (
-                <div className="space-y-1.5">
-                  <span className="text-xs font-bold text-[#252A28]">الحجم / المقاس</span>
-                  <div className="flex flex-wrap gap-2">
-                    {product.sizes.map((sz) => (
-                      <button
-                        key={sz}
-                        type="button"
-                        onClick={() => setSelectedSize(sz)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                          chosenSize === sz
-                            ? 'bg-[#153D35] text-white border-[#153D35]'
-                            : 'bg-[#F6F4EE] text-[#252A28] border-[#E4E7E2]'
-                        }`}
-                      >
-                        {sz}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {product.colors.length > 0 && (
+              {colorOptions.length > 0 && (
                 <div className="space-y-1.5">
                   <span className="text-xs font-bold text-[#252A28]">اللون / النوع</span>
                   <div className="flex flex-wrap gap-2">
-                    {product.colors.map((cl) => (
+                    {colorOptions.map((cl) => (
                       <button
                         key={cl}
                         type="button"
-                        onClick={() => setSelectedColor(cl)}
+                        onClick={() => {
+                          setSelectedColor(cl);
+                          setSelectedSize('');
+                          setActiveImageIdx(0);
+                        }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                           chosenColor === cl
                             ? 'bg-[#153D35] text-white border-[#153D35]'
@@ -1248,6 +1547,37 @@ export function BuyerApp() {
                     ))}
                   </div>
                 </div>
+              )}
+              {sizeOptions.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#252A28]">الحجم / المقاس</span>
+                  <div className="flex flex-wrap gap-2">
+                    {sizeOptions.map((sz) => {
+                      const combo = hasVariants ? findVariant(product, chosenColor, sz) : undefined;
+                      const soldOut = hasVariants && (!combo || combo.stock <= 0);
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          disabled={soldOut}
+                          onClick={() => setSelectedSize(sz)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                            chosenSize === sz
+                              ? 'bg-[#153D35] text-white border-[#153D35]'
+                              : soldOut
+                                ? 'bg-[#F6F4EE] text-[#B7BDB9] border-[#E4E7E2] line-through cursor-not-allowed'
+                                : 'bg-[#F6F4EE] text-[#252A28] border-[#E4E7E2]'
+                          }`}
+                        >
+                          {sz}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {hasVariants && chosenVariant && chosenVariant.stock > 0 && chosenVariant.stock <= 3 && (
+                <p className="text-[11px] font-bold text-[#B54747]">باقي {chosenVariant.stock} فقط من هذا الخيار</p>
               )}
             </div>
           )}
@@ -1303,6 +1633,37 @@ export function BuyerApp() {
                       <span className="text-[#D5A64A] tabular-nums">★ {rev.rating}</span>
                     </div>
                     <p className="text-xs text-[#78827D]">{rev.comment}</p>
+                    {(rev.images ?? []).length > 0 && (
+                      <div className="flex gap-1.5 flex-wrap">
+                        {(rev.images ?? []).map((img) => (
+                          <img
+                            key={img}
+                            src={img}
+                            alt="صورة من المراجعة"
+                            className="w-14 h-14 rounded-lg object-cover border border-[#E4E7E2]"
+                            loading="lazy"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {rev.merchantReply && (
+                      <div className="rounded-xl bg-[#E6EFEA] border border-[#153D35]/15 p-2 space-y-0.5">
+                        <span className="block text-[10px] font-bold text-[#153D35]">رد المتجر</span>
+                        <p className="text-xs text-[#252A28]">{rev.merchantReply}</p>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      disabled={reportingReviewId === rev.id}
+                      onClick={() => {
+                        setReportingReviewId(rev.id);
+                        void reportReview(rev.id, `مراجعة على ${product.name}`, 'مراجعة مسيئة أو مخالفة')
+                          .finally(() => setReportingReviewId(null));
+                      }}
+                      className="text-[10px] text-[#B54747] hover:underline cursor-pointer"
+                    >
+                      إبلاغ عن المراجعة
+                    </button>
                   </div>
                 ))}
               </div>
@@ -1318,11 +1679,13 @@ export function BuyerApp() {
                   author: reviewAuthor.trim(),
                   rating: reviewRating,
                   comment: reviewComment.trim(),
+                  images: reviewImages,
                 })
                   .then((res) => {
                     if (res.ok) {
                       setReviewComment('');
                       setReviewRating(5);
+                      setReviewImages([]);
                     } else if (res.error === 'already_reviewed') {
                       showToast('لقد قيّمت هذا المنتج من قبل', 'info');
                     } else {
@@ -1366,6 +1729,46 @@ export function BuyerApp() {
                 placeholder="شارك تجربتك حول الجودة والتغليف..."
                 required
               />
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-bold text-[#252A28]">صور مع التقييم (اختياري، حتى 3)</span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {reviewImages.map((img) => (
+                    <div key={img} className="relative">
+                      <img src={img} alt="" className="w-14 h-14 rounded-lg object-cover border border-[#E4E7E2]" />
+                      <button
+                        type="button"
+                        aria-label="إزالة الصورة"
+                        onClick={() => setReviewImages((prev) => prev.filter((u) => u !== img))}
+                        className="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-[#B54747] text-white text-[10px] flex items-center justify-center cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {reviewImages.length < 3 && (
+                    <label className="w-14 h-14 rounded-lg border border-dashed border-[#C4CCC7] flex items-center justify-center text-[#78827D] cursor-pointer">
+                      <ImagePlus className="w-4 h-4" />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          void uploadMediaImage(file, 'proofs').then((res) => {
+                            if (res.ok && res.url) {
+                              setReviewImages((prev) => [...prev, res.url as string].slice(0, 3));
+                            } else {
+                              showToast(res.error || 'تعذر رفع الصورة', 'danger');
+                            }
+                          });
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
               <Button type="submit" variant="secondary" size="sm" className="w-full" disabled={reviewBusy}>
                 {reviewBusy ? 'جارِ الإرسال...' : 'إرسال التقييم'}
               </Button>
@@ -1386,6 +1789,7 @@ export function BuyerApp() {
                   <ProductCard
                     key={sp.id}
                     product={sp}
+                    sponsored={Boolean(sponsoredCampaignFor(sp))}
                     store={storeMap.get(sp.storeId)}
                     isFavorite={favorites.includes(sp.id)}
                     onToggleFavorite={() => toggleFavorite(sp.id)}
@@ -1401,7 +1805,7 @@ export function BuyerApp() {
             <Button
               variant={justAddedDetail ? 'primary' : 'secondary'}
               className="flex-1"
-              disabled={!product.available || product.stock <= 0}
+              disabled={!canBuy}
               onClick={() => handleAdd(false)}
             >
               {justAddedDetail ? (
@@ -1416,7 +1820,7 @@ export function BuyerApp() {
             <Button
               variant="primary"
               className="flex-1"
-              disabled={!product.available || product.stock <= 0}
+              disabled={!canBuy}
               onClick={() => handleAdd(true)}
             >
               اشتر الآن
@@ -1495,7 +1899,19 @@ export function BuyerApp() {
                   </div>
                 </div>
               </div>
-              <VerifiedBadge verified={store.verified} />
+              <div className="flex flex-col items-end gap-1.5">
+                <VerifiedBadge verified={store.verified} />
+                <Button
+                  variant={followedStoreIds.includes(store.id) ? 'outline' : 'primary'}
+                  size="sm"
+                  onClick={() => toggleFollowStore(store.id)}
+                >
+                  {followedStoreIds.includes(store.id) ? 'أتابعه ✓' : 'متابعة'}
+                </Button>
+                {(store.followersCount ?? 0) > 0 && (
+                  <span className="text-[11px] text-[#78827D] tabular-nums">{store.followersCount} متابع</span>
+                )}
+              </div>
             </div>
 
             {!store.verified && (
@@ -1605,22 +2021,12 @@ export function BuyerApp() {
               <ProductCard
                 key={p.id}
                 product={p}
+                sponsored={Boolean(sponsoredCampaignFor(p))}
                 store={store}
                 isFavorite={favorites.includes(p.id)}
                 onToggleFavorite={() => toggleFavorite(p.id)}
-                onOpenProduct={() => openProduct(p.id)}
-                onQuickAdd={() =>
-                  addToCart({
-                    productId: p.id,
-                    storeId: p.storeId,
-                    name: p.name,
-                    price: p.price,
-                    image: p.images[0],
-                    quantity: 1,
-                    selectedSize: p.sizes[0],
-                    selectedColor: p.colors[0],
-                  })
-                }
+                onOpenProduct={() => openProductTracked(p.id)}
+                onQuickAdd={() => addToCart(quickAddPayload(p))}
               />
             ))}
           </div>
@@ -1763,7 +2169,7 @@ export function BuyerApp() {
                     <div className="flex justify-between">
                       <span className="text-[#78827D]">رسوم التوصيل ({activeRegionForCalc})</span>
                       <span className="font-semibold tabular-nums">
-                        {totals.deliveryFee !== null ? `${totals.deliveryFee} ₪` : 'تُحدد من المتجر'}
+                        {totals.deliveryFee !== null ? (totals.deliveryFee === 0 ? 'مجاني' : `${totals.deliveryFee} ₪`) : 'تُحدد من المتجر'}
                       </span>
                     </div>
                     <div className="flex justify-between pt-1.5 border-t border-[#E4E7E2] text-sm font-extrabold text-[#153D35]">
@@ -1823,7 +2229,8 @@ export function BuyerApp() {
         channel,
         deliveryFee: totals.deliveryFee,
         subtotal: totals.subtotal,
-        total: totals.total,
+        total: totals.total - (couponApplied?.discountAmount ?? 0),
+        couponCode: couponApplied?.code,
       });
 
       if (channel === 'whatsapp' && store) {
@@ -1950,7 +2357,7 @@ export function BuyerApp() {
           <h2 className="text-xs font-bold text-[#153D35]">ملخص الطلب — {store?.name}</h2>
           <div className="space-y-2 text-xs">
             {items.map((i) => (
-              <div key={i.productId} className="flex justify-between gap-2">
+              <div key={`${i.productId}-${i.variantId ?? ''}`} className="flex justify-between gap-2">
                 <span className="text-[#252A28]">
                   {i.name} × {i.quantity}
                 </span>
@@ -1958,16 +2365,77 @@ export function BuyerApp() {
               </div>
             ))}
           </div>
+
+          {/* Coupon */}
+          <div className="pt-2 border-t border-[#E4E7E2] space-y-1.5">
+            <label className="text-xs font-bold text-[#252A28]">كوبون خصم (اختياري)</label>
+            <div className="flex gap-1.5">
+              <input
+                className="flex-1 h-10 rounded-xl border border-[#E4E7E2] px-3 text-xs tabular-nums"
+                placeholder="أدخل الكود"
+                dir="ltr"
+                value={couponInput}
+                onChange={(e) => {
+                  setCouponInput(e.target.value);
+                  setCouponApplied(null);
+                  setCouponError(null);
+                }}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={couponBusy || !couponInput.trim()}
+                onClick={async () => {
+                  setCouponBusy(true);
+                  setCouponError(null);
+                  const result = await validateCouponInSupabase(
+                    couponInput.trim(),
+                    checkoutStoreId,
+                    items.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity })),
+                    authProfile?.id ?? null,
+                    normalizePalestinePhone(guestPhone) ?? null
+                  );
+                  setCouponBusy(false);
+                  if (result.ok && result.discountAmount != null && result.code) {
+                    setCouponApplied({ code: result.code, discountAmount: result.discountAmount });
+                  } else {
+                    setCouponError(couponRejectionMessage(result.reason));
+                  }
+                }}
+              >
+                {couponBusy ? '...' : 'تطبيق'}
+              </Button>
+            </div>
+            {couponError && <p className="text-[11px] font-bold text-[#B54747]">{couponError}</p>}
+            {couponApplied && (
+              <p className="text-[11px] font-bold text-[#2F7D58]">
+                تم تطبيق {couponApplied.code}: خصم {couponApplied.discountAmount} ₪
+              </p>
+            )}
+          </div>
+
           <div className="pt-2 border-t border-[#E4E7E2] space-y-1 text-xs">
+            <div className="flex justify-between">
+              <span className="text-[#78827D]">المجموع الفرعي</span>
+              <span className="tabular-nums">{totals.subtotal} ₪</span>
+            </div>
+            {couponApplied && (
+              <div className="flex justify-between text-[#2F7D58]">
+                <span>الخصم ({couponApplied.code})</span>
+                <span className="tabular-nums">-{couponApplied.discountAmount} ₪</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-[#78827D]">رسوم التوصيل ({guestRegion})</span>
               <span className="tabular-nums">
-                {totals.deliveryFee !== null ? `${totals.deliveryFee} ₪` : 'تُحدد بالتنسيق مع المتجر'}
+                {totals.deliveryFee !== null ? (totals.deliveryFee === 0 ? 'مجاني' : `${totals.deliveryFee} ₪`) : 'تُحدد بالتنسيق مع المتجر'}
               </span>
             </div>
             <div className="flex justify-between text-sm font-extrabold text-[#153D35]">
               <span>الإجمالي التقديري</span>
-              <span className="tabular-nums">{totals.total} ₪</span>
+              <span className="tabular-nums">
+                {totals.total - (couponApplied?.discountAmount ?? 0)} ₪
+              </span>
             </div>
           </div>
           <div className="bg-[#E6EFEA]/70 rounded-xl p-2.5 text-[11px] text-[#153D35]">
@@ -2437,10 +2905,41 @@ export function BuyerApp() {
         )}
 
         {/* Account tabs */}
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
+        {buyerAccount.signedIn && myReferralCode && (
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-extrabold text-[#252A28]">كود الإحالة الخاص بك</h3>
+              <span className="text-[11px] text-[#78827D] tabular-nums">أحلت {myReferralCount}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 text-center rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] py-2 text-sm font-extrabold tracking-widest text-[#153D35]">
+                {myReferralCode}
+              </code>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const url = `${window.location.origin}/?ref=${myReferralCode}`;
+                  navigator.clipboard
+                    ?.writeText(url)
+                    .then(() => showToast('نُسخ رابط الإحالة', 'success'))
+                    .catch(() => showToast(url, 'info'));
+                }}
+              >
+                نسخ الرابط
+              </Button>
+            </div>
+            <p className="text-[10px] text-[#78827D]">
+              شارك الرابط مع أصدقائك — يُسجَّل انضمامهم عبرك. برنامج المكافآت سيُعلن لاحقاً.
+            </p>
+          </div>
+        )}
+
+        <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
           {[
             { id: 'orders', label: 'الطلبات' },
             { id: 'favorites', label: 'المفضلة' },
+            { id: 'followed', label: 'أتابعها' },
             { id: 'addresses', label: 'العناوين' },
             { id: 'notifications', label: 'الإشعارات' },
           ].map((t) => (
@@ -2503,12 +3002,32 @@ export function BuyerApp() {
                 <ProductCard
                   key={p.id}
                   product={p}
+                  sponsored={Boolean(sponsoredCampaignFor(p))}
                   store={storeMap.get(p.storeId)}
                   isFavorite={true}
                   onToggleFavorite={() => toggleFavorite(p.id)}
-                  onOpenProduct={() => openProduct(p.id)}
+                  onOpenProduct={() => openProductTracked(p.id)}
                 />
               ))}
+            </div>
+          ))}
+
+        {accountTab === 'followed' &&
+          (followedStoreIds.length === 0 ? (
+            <EmptyState
+              title="لا تتابع أي متجر بعد"
+              description="تابع المتاجر التي تعجبك ليصلك جديد منتجاتها وعروضها."
+              actionLabel="استكشاف المتاجر"
+              onAction={() => setBuyerScreen('home')}
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {followedStoreIds
+                .map((id) => stores.find((st) => st.id === id))
+                .filter((st): st is NonNullable<typeof st> => Boolean(st))
+                .map((store) => (
+                  <StoreCard key={`fol-${store.id}`} store={store} onOpenStore={() => openStore(store.id)} />
+                ))}
             </div>
           ))}
 
@@ -2580,8 +3099,61 @@ export function BuyerApp() {
         )}
 
         {accountTab === 'notifications' && (
-          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
-            لا توجد إشعارات بعد. ستصلك هنا تحديثات حالة طلباتك.
+          <div className="space-y-3">
+            {buyerAccount.signedIn && (
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2">
+                <h3 className="text-xs font-extrabold text-[#252A28]">تفضيلات الإشعارات</h3>
+                {(
+                  [
+                    ['orderUpdates', 'تحديثات الطلبات'],
+                    ['newProducts', 'منتجات جديدة من متاجر أتابعها'],
+                    ['offers', 'العروض والتخفيضات'],
+                    ['priceDrops', 'انخفاض أسعار المفضلة'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center justify-between gap-2 text-xs text-[#252A28] cursor-pointer">
+                    <span>{label}</span>
+                    <input
+                      type="checkbox"
+                      checked={notificationPrefs[key]}
+                      onChange={(e) => setNotificationPref(key, e.target.checked)}
+                      className="w-4 h-4 accent-[#153D35]"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+            {!buyerAccount.signedIn ? (
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+                سجّل الدخول لتصلك الإشعارات هنا.
+              </div>
+            ) : notifications.length === 0 ? (
+              <div className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+                لا توجد إشعارات بعد. ستصلك هنا تحديثات حالة طلباتك والعروض.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {notifications.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => markNotificationRead(n.id)}
+                    className={`w-full text-right rounded-2xl border p-3 space-y-1 cursor-pointer ${
+                      n.readAt ? 'bg-white border-[#E4E7E2]' : 'bg-[#E6EFEA]/60 border-[#153D35]/25'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#252A28]">{n.title}</span>
+                      {!n.readAt && <span className="w-2 h-2 rounded-full bg-[#2F7D58] shrink-0" />}
+                    </div>
+                    {n.body && <p className="text-[11px] text-[#78827D]">{n.body}</p>}
+                    <span className="block text-[10px] text-[#A8B0AB] tabular-nums">
+                      {n.createdAt.slice(0, 10)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -2653,6 +3225,85 @@ export function BuyerApp() {
       <div className="flex-1 pb-20 md:pb-0">
         <PageTransition screenKey={buyerScreen}>{renderScreenBody()}</PageTransition>
       </div>
+
+      {/* Compare tray (Phase 6) */}
+      {compareIds.length > 0 && (
+        <div className="fixed bottom-20 md:bottom-4 inset-x-0 z-40 px-4 flex justify-center pointer-events-none">
+          <div className="pointer-events-auto bg-[#153D35] text-white rounded-2xl shadow-lg flex items-center gap-3 px-4 py-2.5">
+            <span className="text-xs font-bold tabular-nums">المقارنة ({compareIds.length}/3)</span>
+            <Button variant="secondary" size="sm" disabled={compareIds.length < 2} onClick={() => setCompareOpen(true)}>
+              قارن الآن
+            </Button>
+            <button
+              type="button"
+              onClick={clearCompare}
+              className="text-[11px] text-white/70 hover:text-white cursor-pointer"
+            >
+              مسح
+            </button>
+          </div>
+        </div>
+      )}
+
+      <ModalDialog open={compareOpen} title="مقارنة المنتجات" onClose={() => setCompareOpen(false)}>
+        {(() => {
+          const compared = compareIds
+            .map((id) => products.find((pr) => pr.id === id))
+            .filter((pr): pr is NonNullable<typeof pr> => Boolean(pr));
+          const rows: { label: string; value: (pr: (typeof compared)[number]) => React.ReactNode }[] = [
+            { label: 'السعر', value: (pr) => `${effectiveProductPrice(pr)} ₪` },
+            { label: 'المتجر', value: (pr) => storeMap.get(pr.storeId)?.name ?? '—' },
+            { label: 'التقييم', value: (pr) => pr.reviewCount > 0 ? `${formatRating(pr.rating, pr.reviewCount)} (${pr.reviewCount})` : 'لا تقييمات' },
+            { label: 'المبيعات', value: (pr) => `${pr.soldCount ?? 0} قطعة` },
+            { label: 'التوفر', value: (pr) => (pr.stock > 0 || (pr.variants ?? []).some((v) => v.stock > 0) ? 'متوفر' : 'غير متوفر') },
+            { label: 'الألوان', value: (pr) => (pr.colors ?? []).join('، ') || '—' },
+            { label: 'المقاسات', value: (pr) => (pr.sizes ?? []).join('، ') || '—' },
+          ];
+          return (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr>
+                    <th className="text-right p-2 text-[#78827D] font-bold">البند</th>
+                    {compared.map((pr) => (
+                      <th key={pr.id} className="text-right p-2 min-w-[120px]">
+                        <div className="font-bold text-[#252A28]">{pr.name}</div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.label} className="border-t border-[#E4E7E2]">
+                      <td className="p-2 text-[#78827D] font-semibold">{row.label}</td>
+                      {compared.map((pr) => (
+                        <td key={pr.id} className="p-2 text-[#252A28]">{row.value(pr)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                  <tr className="border-t border-[#E4E7E2]">
+                    <td className="p-2" />
+                    {compared.map((pr) => (
+                      <td key={pr.id} className="p-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setCompareOpen(false);
+                            openProduct(pr.id);
+                          }}
+                        >
+                          عرض
+                        </Button>
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
+      </ModalDialog>
 
       {/* Mobile Bottom Navigation (fixed so it never floats mid-page) */}
       <nav

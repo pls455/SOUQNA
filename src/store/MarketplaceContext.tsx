@@ -1,4 +1,18 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  attributeReferralInSupabase,
+  ensureMyReferralCodeFromSupabase,
+  fetchActiveAdCampaignsFromSupabase,
+  fetchMyReferralCountFromSupabase,
+  recordAdEventInSupabase,
+  type AdCampaignRow,
+  fetchMyNotificationPrefsFromSupabase,
+  fetchMyNotificationsFromSupabase,
+  markNotificationReadInSupabase,
+  replyToReviewInSupabase,
+  reportReviewToSupabase,
+  upsertMyNotificationPrefsInSupabase,
+} from '../services/supabaseRepository';
 import {
   getSupabaseClient,
   getSupabaseProfile,
@@ -25,6 +39,7 @@ import {
   updateProblemReportInSupabase,
   updateReportStatusInSupabase,
   writeAuditLogToSupabase,
+  fetchVariantsForProductsFromSupabase,
   insertCategoryToSupabase,
   updateCategoryInSupabase,
   insertProductToSupabase,
@@ -42,7 +57,22 @@ import {
   persistPlanToSupabase,
   persistStoreApplicationToSupabase,
   recordVisitInSupabase,
+  deleteCouponFromSupabase,
+  fetchAllCouponsFromSupabase,
+  insertCouponToSupabase,
+  updateCouponInSupabase,
+  fetchMyStoreFollows,
+  followStoreInSupabase,
+  unfollowStoreInSupabase,
+  fetchMyWishlist,
+  addToWishlistInSupabase,
+  removeFromWishlistInSupabase,
 } from '../services/supabaseRepository';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  type AppNotification,
+  type NotificationPrefs,
+} from '../types/marketplace';
 import type {
   AdminScreenId,
   AuditLogEntry,
@@ -118,6 +148,11 @@ interface MarketplaceContextValue {
   openOrderTracking: (orderId: string) => void;
   favorites: string[];
   toggleFavorite: (productId: string) => void;
+  followedStoreIds: string[];
+  toggleFollowStore: (storeId: string) => void;
+  compareIds: string[];
+  toggleCompare: (productId: string) => void;
+  clearCompare: () => void;
   searchHistory: string[];
   addSearchHistory: (term: string) => void;
   clearSearchHistory: () => void;
@@ -187,6 +222,8 @@ interface MarketplaceContextValue {
     deliveryFee: number | null;
     subtotal: number;
     total: number;
+    /** Validated at checkout; the database re-validates and prices it. */
+    couponCode?: string;
   }) => Order;
 
   submitStoreApplication: (app: Omit<StoreApplication, 'id' | 'status' | 'submittedAt'>, applicantId?: string | null) => StoreApplication;
@@ -206,8 +243,21 @@ interface MarketplaceContextValue {
   deleteProduct: (productId: string) => void;
   addProductReview: (
     productId: string,
-    review: { author: string; rating: number; comment: string }
+    review: { author: string; rating: number; comment: string; images?: string[] }
   ) => Promise<{ ok: boolean; error?: string }>;
+  replyToReview: (productId: string, reviewId: string, reply: string) => Promise<boolean>;
+  reportReview: (reviewId: string, targetName: string, reason: string) => Promise<boolean>;
+  notifications: AppNotification[];
+  unreadNotificationCount: number;
+  markNotificationRead: (notificationId: string) => void;
+  refreshNotifications: () => Promise<void>;
+  notificationPrefs: NotificationPrefs;
+  setNotificationPref: (key: keyof NotificationPrefs, value: boolean) => void;
+  /** Active ad campaigns (public). Used for the "إعلان ممول" badge. */
+  activeAdCampaigns: AdCampaignRow[];
+  recordAdEvent: (campaignId: string, kind: 'impression' | 'click') => void;
+  myReferralCode: string | null;
+  myReferralCount: number;
   submitStoreRating: (
     orderId: string,
     rating: number,
@@ -238,6 +288,12 @@ interface MarketplaceContextValue {
   moveCategory: (catId: string, direction: 'up' | 'down') => void;
   toggleCouponActive: (couponId: string) => void;
   addCoupon: (code: string, discountPercent: number, scope: string) => void;
+  saveStoreCoupon: (
+    storeId: string,
+    coupon: Omit<Coupon, 'id' | 'usageCount' | 'storeId'> & { id?: string }
+  ) => Promise<boolean>;
+  deleteStoreCoupon: (couponId: string) => Promise<boolean>;
+  refreshCoupons: () => Promise<void>;
   resolveReport: (reportId: string, status: 'resolved' | 'dismissed') => void;
   replyProblemReport: (reportId: string, replyText: string) => void;
   resolveProblemReport: (reportId: string, status: ProblemReport['status'], adminNote?: string) => void;
@@ -278,6 +334,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [initialSnap] = useState(() => localMarketplaceRepository.load());
 
   const [favorites, setFavorites] = useState<string[]>(initialSnap.favorites);
+  const [followedStoreIds, setFollowedStoreIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('souqna_follows') || '[]') as string[];
+    } catch {
+      return [];
+    }
+  });
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [activeAdCampaigns, setActiveAdCampaigns] = useState<AdCampaignRow[]>([]);
+  const [myReferralCode, setMyReferralCode] = useState<string | null>(null);
+  const [myReferralCount, setMyReferralCount] = useState(0);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>({ ...DEFAULT_NOTIFICATION_PREFS });
   const [searchHistory, setSearchHistory] = useState<string[]>(initialSnap.searchHistory);
   const [cartsByStore, setCartsByStore] = useState<Record<string, CartItem[]>>(initialSnap.cartsByStore);
   const [buyerAccount, setBuyerAccount] = useState<BuyerAccountState>(initialSnap.buyerAccount);
@@ -360,11 +429,45 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         const unsynced = prev.filter((o) => !remoteNumbers.has(o.orderNumber));
         return [...remote.orders, ...unsynced];
       });
+      void refreshCoupons();
     });
     return () => {
       active = false;
     };
   }, [authProfile?.id, authLoading]);
+
+  // Followed stores + wishlist sync with the account (guests stay browser-local).
+  useEffect(() => {
+    if (!authProfile?.id || !isSupabaseConfigured) return;
+    let active = true;
+    void (async () => {
+      const [remoteFollows, remoteWishlist] = await Promise.all([fetchMyStoreFollows(), fetchMyWishlist()]);
+      if (!active) return;
+      if (remoteFollows) {
+        setFollowedStoreIds((prev) => Array.from(new Set([...remoteFollows, ...prev])));
+      }
+      if (remoteWishlist) {
+        setFavorites((prev) => {
+          const localOnly = prev.filter((id) => !remoteWishlist.includes(id));
+          // Carry guest favorites into the account.
+          localOnly.forEach((id) => void addToWishlistInSupabase(id));
+          return Array.from(new Set([...remoteWishlist, ...prev]));
+        });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authProfile?.id]);
+
+  // Persist guest follows locally.
+  useEffect(() => {
+    try {
+      localStorage.setItem('souqna_follows', JSON.stringify(followedStoreIds));
+    } catch {
+      /* storage full or blocked */
+    }
+  }, [followedStoreIds]);
 
   // Admin-only data (users, reports, complaints, audit log) comes from the database.
   useEffect(() => {
@@ -377,6 +480,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       setProblemReports(admin.problemReports);
       setComplaints(admin.complaints);
       setAuditLogs(admin.auditLogs);
+      void refreshCoupons();
     });
     return () => {
       active = false;
@@ -546,10 +650,17 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (deepLinkHandled.current || products.length === 0) return;
     const params = new URLSearchParams(window.location.search);
     const pid = params.get('product');
+    const scr = params.get('screen');
     if (pid && products.some((p) => p.id === pid)) {
       deepLinkHandled.current = true;
       openProduct(pid);
       params.delete('product');
+      const qs = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
+    } else if (scr === 'cart') {
+      deepLinkHandled.current = true;
+      setBuyerScreen('cart');
+      params.delete('screen');
       const qs = params.toString();
       window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
     }
@@ -559,6 +670,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const openProduct = (productId: string) => {
     setSelectedProductId(productId);
     recordVisitInSupabase('product', productId);
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem('souqna_recently_viewed');
+        const ids: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+        const next = [productId, ...ids.filter((id) => id !== productId)].slice(0, 12);
+        window.localStorage.setItem('souqna_recently_viewed', JSON.stringify(next));
+      } catch {
+        /* ignore storage errors */
+      }
+    }
     setProducts((prev) =>
       prev.map((p) => (p.id === productId ? { ...p, views: p.views + 1 } : p))
     );
@@ -589,12 +710,47 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   };
 
   const toggleFavorite = (productId: string) => {
+    const wasFavorite = favorites.includes(productId);
+    if (authProfile?.id) {
+      void (wasFavorite ? removeFromWishlistInSupabase(productId) : addToWishlistInSupabase(productId));
+    }
     setFavorites((prev) => {
       const exists = prev.includes(productId);
       showToast(exists ? 'تمت الإزالة من المفضلة' : 'تمت الإضافة إلى المفضلة', 'info');
       return exists ? prev.filter((id) => id !== productId) : [...prev, productId];
     });
   };
+
+  const toggleFollowStore = (storeId: string) => {
+    const wasFollowing = followedStoreIds.includes(storeId);
+    setFollowedStoreIds((prev) =>
+      wasFollowing ? prev.filter((id) => id !== storeId) : [...prev, storeId]
+    );
+    setStores((prev) =>
+      prev.map((st) =>
+        st.id === storeId
+          ? { ...st, followersCount: Math.max(0, (st.followersCount ?? 0) + (wasFollowing ? -1 : 1)) }
+          : st
+      )
+    );
+    showToast(wasFollowing ? 'ألغيت متابعة المتجر' : 'أصبحت تتابع هذا المتجر', 'info');
+    if (authProfile?.id) {
+      void (wasFollowing ? unfollowStoreInSupabase(storeId) : followStoreInSupabase(storeId));
+    }
+  };
+
+  const toggleCompare = (productId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(productId)) return prev.filter((id) => id !== productId);
+      if (prev.length >= 3) {
+        showToast('يمكن مقارنة 3 منتجات كحد أقصى', 'info');
+        return prev;
+      }
+      return [...prev, productId];
+    });
+  };
+
+  const clearCompare = () => setCompareIds([]);
 
   const addSearchHistory = (term: string) => {
     const clean = term.trim();
@@ -723,6 +879,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       address: payload.address,
       notes: payload.notes,
       channel: payload.channel,
+      couponCode: payload.couponCode,
       isGuest: !authProfile,
       items,
       subtotal: payload.subtotal,
@@ -757,7 +914,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           setProducts((prev) =>
             prev.map((p) => {
               const sold = items.filter((i) => i.productId === p.id).reduce((n, i) => n + i.quantity, 0);
-              return sold ? { ...p, stock: Math.max(0, p.stock - sold) } : p;
+              if (!sold) return p;
+              if (p.variants.length > 0) {
+                return {
+                  ...p,
+                  variants: p.variants.map((v) => {
+                    const vSold = items
+                      .filter((i) => i.productId === p.id && i.variantId === v.id)
+                      .reduce((n, i) => n + i.quantity, 0);
+                    return vSold ? { ...v, stock: Math.max(0, v.stock - vSold) } : v;
+                  }),
+                };
+              }
+              return { ...p, stock: Math.max(0, p.stock - sold) };
             })
           );
           return;
@@ -981,9 +1150,17 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       createdAt: new Date().toISOString(),
       reviews: [],
     };
-    void insertProductToSupabase(created).then((remoteId) => {
+    void insertProductToSupabase(created).then(async (remoteId) => {
       if (remoteId) {
-        setProducts((prev) => prev.map((p) => (p.id === created.id ? { ...p, id: remoteId } : p)));
+        let realVariants = created.variants;
+        if (created.variants.length > 0) {
+          // Swap the optimistic variant ids for the database ids, or orders against them fail.
+          const fetched = await fetchVariantsForProductsFromSupabase([remoteId]);
+          realVariants = fetched?.get(remoteId) ?? created.variants;
+        }
+        setProducts((prev) =>
+          prev.map((p) => (p.id === created.id ? { ...p, id: remoteId, variants: realVariants } : p))
+        );
       } else if (isSupabaseConfigured) {
         // Roll the optimistic insert back: a product that only exists locally
         // disappears on reload and the merchant would never know why.
@@ -998,7 +1175,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const updateProduct = (productId: string, patch: Partial<Product>) => {
     setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, ...patch } : p)));
-    void updateProductInSupabase(productId, patch);
+    void (async () => {
+      const ok = await updateProductInSupabase(productId, patch);
+      if (ok && patch.variants !== undefined) {
+        // Same id swap as addProduct: upserted variants come back with database ids.
+        const fetched = await fetchVariantsForProductsFromSupabase([productId]);
+        const realVariants = fetched?.get(productId);
+        if (realVariants) {
+          setProducts((prev) =>
+            prev.map((p) => (p.id === productId ? { ...p, variants: realVariants } : p))
+          );
+        }
+      }
+    })();
     showToast('تم تحديث بيانات المنتج', 'success');
   };
 
@@ -1077,7 +1266,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         ...prev,
       ]);
       if (payment.checkoutUrl) {
-        showToast('سيتم تحويلك إلى Karam Pay لإكمال الدفع', 'info');
+        showToast('سيتم تحويلك إلى PayUnit لإكمال الدفع', 'info');
         window.location.assign(payment.checkoutUrl);
       }
     } catch (error) {
@@ -1421,28 +1610,64 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   };
 
   const toggleCouponActive = (couponId: string) => {
+    const target = coupons.find((c) => c.id === couponId);
     setCoupons((prev) =>
       prev.map((c) => (c.id === couponId ? { ...c, active: !c.active } : c))
     );
+    if (target) {
+      void updateCouponInSupabase(couponId, { active: !target.active });
+    }
   };
 
   const addCoupon = (code: string, discountPercent: number, scope: string) => {
     if (!code.trim()) return;
-    setCoupons((prev) => [
-      {
-        id: `cpn-${Date.now()}`,
-        code: code.trim().toUpperCase(),
-        discountPercent,
-        scope,
-        usageCount: 0,
-        maxUsage: 50,
-        active: true,
-        expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-      },
-      ...prev,
-    ]);
-    pushAudit('إنشاء كوبون', code.trim().toUpperCase(), `خصم ${discountPercent}%`, 'info');
-    showToast('تم إنشاء الكوبون بنجاح', 'success');
+    const draft: Omit<Coupon, 'id' | 'usageCount'> = {
+      code: code.trim().toUpperCase(),
+      discountPercent,
+      scope,
+      maxUsage: 50,
+      active: true,
+      expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    };
+    void (async () => {
+      const id = await insertCouponToSupabase(draft);
+      if (!id) {
+        showToast('تعذر حفظ الكوبون في قاعدة البيانات', 'danger');
+        return;
+      }
+      setCoupons((prev) => [{ ...draft, id, usageCount: 0 }, ...prev]);
+      pushAudit('إنشاء كوبون', draft.code, `خصم ${discountPercent}%`, 'info');
+      showToast('تم إنشاء الكوبون بنجاح', 'success');
+    })();
+  };
+
+  const saveStoreCoupon = async (
+    storeId: string,
+    coupon: Omit<Coupon, 'id' | 'usageCount' | 'storeId'> & { id?: string }
+  ): Promise<boolean> => {
+    const full: Omit<Coupon, 'id' | 'usageCount'> = { ...coupon, storeId };
+    if (coupon.id) {
+      const ok = await updateCouponInSupabase(coupon.id, full);
+      if (ok) {
+        setCoupons((prev) => prev.map((c) => (c.id === coupon.id ? { ...c, ...full, id: coupon.id! } : c)));
+      }
+      return ok;
+    }
+    const id = await insertCouponToSupabase(full);
+    if (!id) return false;
+    setCoupons((prev) => [{ ...full, id, usageCount: 0 }, ...prev]);
+    return true;
+  };
+
+  const deleteStoreCoupon = async (couponId: string): Promise<boolean> => {
+    const ok = await deleteCouponFromSupabase(couponId);
+    if (ok) setCoupons((prev) => prev.filter((c) => c.id !== couponId));
+    return ok;
+  };
+
+  const refreshCoupons = async (): Promise<void> => {
+    const fresh = await fetchAllCouponsFromSupabase();
+    if (fresh) setCoupons(fresh);
   };
 
   const resolveReport = (reportId: string, status: 'resolved' | 'dismissed') => {
@@ -1575,7 +1800,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // product, and each order+product can be reviewed once (enforced by RPC).
   const addProductReview = async (
     productId: string,
-    review: { author: string; rating: number; comment: string }
+    review: { author: string; rating: number; comment: string; images?: string[] }
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!review.comment.trim()) return { ok: false, error: 'empty_comment' };
     const eligible = orders.filter(
@@ -1589,7 +1814,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         review.rating,
         review.comment,
         review.author,
-        o.customerPhone
+        o.customerPhone,
+        review.images
       );
       if (res.ok) {
         setProducts((prev) =>
@@ -1606,6 +1832,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
                       rating: review.rating,
                       comment: review.comment.trim(),
                       date: new Date().toISOString().slice(0, 10),
+                      images: review.images ?? [],
                     },
                     ...p.reviews,
                   ],
@@ -1626,6 +1853,139 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       ok: false,
       error: sawAlreadyReviewed ? 'already_reviewed' : 'no_completed_order',
     };
+  };
+
+  const replyToReview = async (productId: string, reviewId: string, reply: string): Promise<boolean> => {
+    const ok = await replyToReviewInSupabase(reviewId, reply);
+    if (!ok) {
+      showToast('تعذر حفظ الرد — تأكد من الاتصال', 'danger');
+      return false;
+    }
+    const stamp = reply.trim() ? new Date().toISOString() : undefined;
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === productId
+          ? {
+              ...p,
+              reviews: p.reviews.map((r) =>
+                r.id === reviewId
+                  ? { ...r, merchantReply: reply.trim() || undefined, merchantReplyAt: stamp }
+                  : r
+              ),
+            }
+          : p
+      )
+    );
+    showToast(reply.trim() ? 'تم نشر ردك على المراجعة' : 'تم حذف الرد', 'success');
+    return true;
+  };
+
+  const reportReview = async (reviewId: string, targetName: string, reason: string): Promise<boolean> => {
+    const reporter = buyerAccount.signedIn ? buyerAccount.name || 'مشتري مسجل' : 'زائر';
+    const ok = await reportReviewToSupabase(reviewId, targetName, reason, reporter);
+    showToast(ok ? 'وصل بلاغك للإدارة، شكراً لك' : 'تعذر إرسال البلاغ — حاول لاحقاً', ok ? 'success' : 'danger');
+    return ok;
+  };
+
+  const refreshNotifications = useCallback(async () => {
+    if (!buyerAccount.signedIn) {
+      setNotifications([]);
+      return;
+    }
+    const rows = await fetchMyNotificationsFromSupabase();
+    if (rows) setNotifications(rows);
+  }, [buyerAccount.signedIn]);
+
+  useEffect(() => {
+    void refreshNotifications();
+  }, [refreshNotifications]);
+
+  // Active ad campaigns drive the public "إعلان ممول" badge.
+  useEffect(() => {
+    void fetchActiveAdCampaignsFromSupabase().then((rows) => {
+      if (rows) setActiveAdCampaigns(rows);
+    });
+  }, []);
+
+  // Ad event recording, deduped per session per campaign+kind.
+  const recordAdEvent = useCallback((campaignId: string, kind: 'impression' | 'click') => {
+    try {
+      const key = `souqna_ad_ev_${kind}_${campaignId}`;
+      if (window.sessionStorage.getItem(key)) return;
+      window.sessionStorage.setItem(key, '1');
+    } catch {
+      /* ignore storage errors */
+    }
+    void recordAdEventInSupabase(campaignId, kind);
+  }, []);
+
+  // Referral: capture ?ref= once, attribute after sign-in, load my code.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const code = new URLSearchParams(window.location.search).get('ref');
+    if (code) {
+      try {
+        window.localStorage.setItem('souqna_ref', code);
+      } catch {
+        /* ignore */
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!buyerAccount.signedIn) {
+      setMyReferralCode(null);
+      setMyReferralCount(0);
+      return;
+    }
+    void ensureMyReferralCodeFromSupabase().then((code) => setMyReferralCode(code));
+    void fetchMyReferralCountFromSupabase().then((count) => {
+      if (count !== null) setMyReferralCount(count);
+    });
+    let pending: string | null = null;
+    try {
+      pending = window.localStorage.getItem('souqna_ref');
+    } catch {
+      /* ignore */
+    }
+    if (pending) {
+      void attributeReferralInSupabase(pending).then((res) => {
+        if (res.ok || res.error === 'already_attributed') {
+          try {
+            window.localStorage.removeItem('souqna_ref');
+          } catch {
+            /* ignore */
+          }
+        }
+      });
+    }
+  }, [buyerAccount.signedIn]);
+
+  const markNotificationRead = (notificationId: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === notificationId ? { ...n, readAt: new Date().toISOString() } : n))
+    );
+    void markNotificationReadInSupabase(notificationId);
+  };
+
+  useEffect(() => {
+    if (!buyerAccount.signedIn) {
+      setNotificationPrefs({ ...DEFAULT_NOTIFICATION_PREFS });
+      return;
+    }
+    void fetchMyNotificationPrefsFromSupabase().then((prefs) => {
+      if (prefs) setNotificationPrefs(prefs);
+    });
+  }, [buyerAccount.signedIn]);
+
+  const setNotificationPref = (key: keyof NotificationPrefs, value: boolean) => {
+    setNotificationPrefs((prev) => {
+      const next = { ...prev, [key]: value };
+      void upsertMyNotificationPrefsInSupabase(next).then((ok) => {
+        if (!ok) showToast('حُفظ محلياً فقط — تعذر حفظ التفضيلات في قاعدة البيانات', 'danger');
+      });
+      return next;
+    });
   };
 
   const updatePlan = async (planId: PlanTier, patch: Partial<SubscriptionPlan>) => {
@@ -1702,6 +2062,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         openOrderTracking,
         favorites,
         toggleFavorite,
+        followedStoreIds,
+        toggleFollowStore,
+        compareIds,
+        toggleCompare,
+        clearCompare,
         searchHistory,
         addSearchHistory,
         clearSearchHistory,
@@ -1755,6 +2120,18 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         duplicateProduct,
         deleteProduct,
         addProductReview,
+        replyToReview,
+        reportReview,
+        notifications,
+        unreadNotificationCount: notifications.filter((n) => !n.readAt).length,
+        markNotificationRead,
+        refreshNotifications,
+        notificationPrefs,
+        setNotificationPref,
+        activeAdCampaigns,
+        recordAdEvent,
+        myReferralCode,
+        myReferralCount,
         submitStoreRating,
         ratedOrderIds,
         updateOrderStatus,
@@ -1776,6 +2153,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         moveCategory,
         toggleCouponActive,
         addCoupon,
+        saveStoreCoupon,
+        deleteStoreCoupon,
+        refreshCoupons,
         resolveReport,
         replyProblemReport,
         resolveProblemReport,

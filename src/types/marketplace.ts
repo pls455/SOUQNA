@@ -20,6 +20,9 @@ export type MerchantScreenId =
   | 'products'
   | 'orders'
   | 'analytics'
+  | 'reviews'
+  | 'ads'
+  | 'coupons'
   | 'subscriptions'
   | 'staff'
   | 'settings'
@@ -34,6 +37,8 @@ export type AdminScreenId =
   | 'users'
   | 'products'
   | 'reports'
+  | 'ads'
+  | 'platform-reports'
   | 'orders-complaints'
   | 'categories'
   | 'plans'
@@ -95,6 +100,8 @@ export interface Store {
   status: StoreStatus;
   rating: number;
   reviewCount: number;
+  /** Follower count (trigger-maintained from store_follows). */
+  followersCount?: number;
   workingHours: string;
   plan: PlanTier;
   planStartDate: string;
@@ -104,6 +111,10 @@ export interface Store {
   /** Lower plan (or free) scheduled to start when the running period ends. */
   nextPlan?: PlanTier;
   deliveryFees: Partial<Record<GazaRegion, number | null>>;
+  /** Minimum order subtotal the store accepts; undefined = no minimum. */
+  minOrderAmount?: number | null;
+  /** Free delivery at/above this pre-discount subtotal; undefined = never free. */
+  freeDeliveryAbove?: number | null;
   policies: string;
   orderNotificationsEnabled: boolean;
   views: number;
@@ -116,6 +127,52 @@ export interface ProductReview {
   rating: number;
   comment: string;
   date: string;
+  images?: string[];
+  merchantReply?: string;
+  merchantReplyAt?: string;
+}
+
+export type NotificationType =
+  | 'order_created'
+  | 'order_status'
+  | 'payment'
+  | 'new_product'
+  | 'new_offer'
+  | 'price_drop'
+  | string;
+
+export interface AppNotification {
+  id: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationPrefs {
+  orderUpdates: boolean;
+  newProducts: boolean;
+  offers: boolean;
+  priceDrops: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  orderUpdates: true,
+  newProducts: true,
+  offers: true,
+  priceDrops: true,
+};
+
+export interface ProductVariant {
+  id: string;
+  color: string;
+  size: string;
+  /** Price override; undefined = the product price. */
+  price?: number;
+  stock: number;
+  /** Alert threshold; undefined = the product threshold, else 3. */
+  lowStockThreshold?: number;
 }
 
 export interface Product {
@@ -126,10 +183,19 @@ export interface Product {
   description: string;
   price: number;
   compareAtPrice?: number;
+  /** Scheduled sale: while inside the window this is the selling price. */
+  salePrice?: number | null;
+  saleStartsAt?: string | null;
+  saleEndsAt?: string | null;
   images: string[];
   sizes: string[];
   colors: string[];
   stock: number;
+  /** Independent color x size rows. Empty = a plain product using `stock`. */
+  variants: ProductVariant[];
+  /** Color name -> image urls shown when the buyer picks that color. */
+  colorImages?: Record<string, string[]>;
+  lowStockThreshold?: number;
   available: boolean;
   archived: boolean;
   /** Hidden because the store's plan limit shrank; restored on renewal. Never deleted. */
@@ -137,6 +203,8 @@ export interface Product {
   views: number;
   rating: number;
   reviewCount: number;
+  /** Units sold from completed orders (trigger-maintained). */
+  soldCount?: number;
   createdAt: string;
   reviews: ProductReview[];
 }
@@ -150,6 +218,8 @@ export interface CartItem {
   quantity: number;
   selectedSize?: string;
   selectedColor?: string;
+  /** Set when the product has variants; the database deducts this row's stock. */
+  variantId?: string;
 }
 
 export interface OrderTimelineEntry {
@@ -174,6 +244,9 @@ export interface Order {
   isGuest: boolean;
   items: CartItem[];
   subtotal: number;
+  /** Order-level saving (coupon or scheduled offer; never both). */
+  discountAmount?: number;
+  couponCode?: string;
   deliveryFee: number | null;
   total: number;
   status: OrderStatus;
@@ -261,9 +334,19 @@ export interface Coupon {
   id: string;
   code: string;
   discountPercent: number;
+  /** 'percent' uses discountPercent; 'fixed' uses discountValue. */
+  discountType?: 'percent' | 'fixed';
+  discountValue?: number;
   scope: string;
+  /** Owning store (store-funded coupons); platform coupons have none. */
+  storeId?: string;
+  /** Scope 'product' -> product id; 'category' -> category id. */
+  targetId?: string;
   usageCount: number;
   maxUsage: number;
+  maxPerUser?: number;
+  minOrderAmount?: number;
+  startsAt?: string;
   active: boolean;
   expiresAt: string;
 }
@@ -282,7 +365,7 @@ export interface PlatformUser {
 
 export interface ContentReport {
   id: string;
-  targetType: 'product' | 'store';
+  targetType: 'product' | 'store' | 'review';
   targetId: string;
   targetName: string;
   reason: string;
@@ -329,6 +412,8 @@ export interface PlatformSettings {
   yearlyDiscountPercent: number;
   referralRewardPercent: number;
   referralMonthlyCap: number;
+  /** Admin-set price (ILS) per ad credit. */
+  adCreditPrice: number;
 }
 
 export type ProblemTypeKey =

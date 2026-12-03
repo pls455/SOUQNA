@@ -4,7 +4,7 @@ import { checkRateLimit, createSubscriptionPayment, envFlag, json, PagesContext,
  * Manual (WhatsApp) plan payment request.
  * Creates a pending subscription payment row; the merchant then coordinates
  * payment with the platform over WhatsApp and the admin activates the plan.
- * Works while Karam Pay is disabled. When Karam Pay is enabled, merchants
+ * Works while PayUnit is disabled. When PayUnit is enabled, merchants
  * can still choose this manual path, so it stays available either way.
  * The amount, discount (invite code, invite months or referral reward) and
  * plan change are decided in the database. A code or reward is consumed only

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -25,16 +25,31 @@ import {
   Trash2,
   Upload,
   Users,
+  Ticket,
+  Star,
 } from 'lucide-react';
 import { GAZA_REGIONS } from '../../data/seedData';
 import { uploadMediaImage } from '../../services/cloudflareMedia';
 import { ImageCropper } from '../ui/ImageCropper';
 import { useMarketplace } from '../../store/MarketplaceContext';
-import type { GazaRegion, OrderStatus, PlanTier, Product } from '../../types/marketplace';
+import {
+  fetchAdCampaignsForManagementFromSupabase,
+  fetchAdCreditFromSupabase,
+  fetchAdEventCountsFromSupabase,
+  fetchStoreSalesAnalytics,
+  requestAdCampaignInSupabase,
+  updateAdCampaignInSupabase,
+  type AdCampaignRow,
+  type AdCreditRow,
+  type StoreSalesAnalytics,
+} from '../../services/supabaseRepository';
+import type { Coupon, GazaRegion, OrderStatus, PlanTier, Product, ProductVariant } from '../../types/marketplace';
 import { buildStoreAnalyticsSeries } from '../../utils/analytics';
 import {
+  displayStock,
   formatMaxProducts,
   getNextOrderStatuses,
+  isLowStock,
   isUnlimitedProducts,
   ORDER_STATUS_META,
   PLAN_LIMITS,
@@ -43,6 +58,7 @@ import {
   yearlySaving,
   localDateString,
   validateStoreUsername,
+  formatRating,
 } from '../../utils/marketplace';
 import {
   Button,
@@ -60,7 +76,8 @@ import {
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
 import { MerchantStartCards } from './MerchantStartCards';
-import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
+import {
+  createAdCreditPayment, previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
 import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import {
@@ -80,11 +97,236 @@ const MOBILE_MAIN_TABS = [
 
 // Reachable from the "المزيد" menu so every desktop section also exists on mobile.
 const MOBILE_MORE_TABS = [
+  { id: 'reviews', label: 'المراجعات', icon: Star },
+  { id: 'ads', label: 'الإعلانات', icon: Megaphone },
+  { id: 'coupons', label: 'الكوبونات', icon: Ticket },
   { id: 'subscriptions', label: 'الباقات والاشتراك', icon: CreditCard },
   { id: 'staff', label: 'فريق العمل', icon: Users },
   { id: 'support', label: 'الإبلاغ عن مشكلة', icon: Flag },
   { id: 'settings', label: 'إعدادات المتجر', icon: Settings },
 ] as const;
+
+function ReviewReplyForm({ initial, onSave }: { initial: string; onSave: (text: string) => void }) {
+  const [text, setText] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="space-y-1.5">
+      {initial && !text && (
+        <div className="rounded-xl bg-[#E6EFEA] border border-[#153D35]/15 p-2">
+          <span className="block text-[10px] font-bold text-[#153D35]">ردك الحالي</span>
+          <p className="text-xs text-[#252A28]">{initial}</p>
+        </div>
+      )}
+      <div className="flex items-start gap-2">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={initial ? 'عدّل ردك...' : 'اكتب رداً يظهر تحت المراجعة...'}
+          rows={2}
+          className="flex-1 rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] p-2 text-xs text-[#252A28] focus:outline-none focus:border-[#153D35]"
+        />
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void Promise.resolve(onSave(text.trim())).finally(() => setBusy(false));
+          }}
+        >
+          {text.trim() ? (initial ? 'تحديث' : 'رد') : 'حذف الرد'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const AD_STATUS_LABELS: Record<string, string> = {
+  pending: 'بانتظار موافقة الإدارة',
+  active: 'نشط',
+  paused: 'متوقف مؤقتاً',
+  rejected: 'مرفوض',
+  ended: 'منتهي',
+};
+
+function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Product[] }) {
+  const { showToast, platformSettings } = useMarketplace();
+  const creditPrice = platformSettings?.adCreditPrice ?? 1;
+  const [topupCredits, setTopupCredits] = useState('');
+  const [topupBusy, setTopupBusy] = useState(false);
+  const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
+  const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
+  const [counts, setCounts] = useState<Record<string, { impressions: number; clicks: number }>>({});
+  const [title, setTitle] = useState('');
+  const [productId, setProductId] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(() => {
+    void fetchAdCampaignsForManagementFromSupabase().then(setCampaigns);
+    void fetchAdCreditFromSupabase(storeId || undefined).then(setLedger);
+  }, [storeId]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  useEffect(() => {
+    if (!campaigns || campaigns.length === 0) return;
+    void fetchAdEventCountsFromSupabase(campaigns.map((c) => c.id)).then((c) => {
+      if (c) setCounts(c);
+    });
+  }, [campaigns]);
+
+  const balance = (ledger ?? []).reduce((sum, r) => sum + r.amount, 0);
+
+  return (
+    <div className="p-4 pb-24 space-y-4 max-w-3xl mx-auto w-full">
+      <h1 className="text-base font-extrabold text-[#252A28]">الإعلانات</h1>
+
+      <section className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-1">
+        <h2 className="text-xs font-extrabold text-[#153D35]">رصيدك الإعلاني</h2>
+        <p className="text-2xl font-extrabold text-[#252A28] tabular-nums">{balance} ₪</p>
+        <p className="text-[11px] text-[#78827D]">
+          سعر الرصيد: {creditPrice} ₪ للرصيدة الواحدة (تحدده الإدارة). لا يُخصم أي رصيد حالياً — تفعيل الخصم يأتي مع تسعير الإعلانات.
+        </p>
+        <div className="space-y-2 border-t border-[#E4E7E2] pt-2">
+          <TextInput
+            label="اشحن رصيدك"
+            type="number"
+            value={topupCredits}
+            onChange={(e) => setTopupCredits(e.target.value)}
+            placeholder="عدد الرصيدات المطلوبة"
+          />
+          {Number(topupCredits) > 0 && (
+            <p className="text-[11px] text-[#153D35] font-bold tabular-nums">
+              الإجمالي: {Math.round(Number(topupCredits) * creditPrice * 100) / 100} ₪
+            </p>
+          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={topupBusy || !Number(topupCredits)}
+              onClick={() => {
+                setTopupBusy(true);
+                void createAdCreditPayment(storeId, Math.floor(Number(topupCredits)))
+                  .then((res) => {
+                    if (res.checkoutUrl) {
+                      window.location.href = res.checkoutUrl;
+                    } else {
+                      showToast('سُجّل الطلب', 'success');
+                    }
+                  })
+                  .catch((err: Error) => showToast(err.message || 'تعذر بدء الدفع الأونلاين', 'danger'))
+                  .finally(() => setTopupBusy(false));
+              }}
+            >
+              {topupBusy ? 'جارِ التحويل...' : 'شحن أونلاين (PayUnit)'}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const msg = `أرغب بشحن رصيد إعلاني لمتجري (${Number(topupCredits) || ''} رصيدة)`;
+                const phone = (platformSettings?.supportWhatsapp || '').replace(/\D/g, '');
+                if (phone) {
+                  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
+                } else {
+                  showToast('رقم واتساب الإدارة غير مضبوط', 'danger');
+                }
+              }}
+            >
+              شحن عبر واتساب
+            </Button>
+          </div>
+        </div>
+        {(ledger ?? []).slice(0, 5).map((r) => (
+          <div key={r.id} className="flex items-center justify-between text-[11px] text-[#78827D] border-t border-[#E4E7E2] pt-1.5">
+            <span>{r.note || (r.kind === 'manual_credit' ? 'شحن رصيد' : 'تعديل')}</span>
+            <span className="font-bold tabular-nums">{r.amount > 0 ? `+${r.amount}` : r.amount} ₪ · {r.createdAt.slice(0, 10)}</span>
+          </div>
+        ))}
+      </section>
+
+      <section className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2.5">
+        <h2 className="text-xs font-extrabold text-[#153D35]">اطلب حملة إعلانية</h2>
+        <TextInput label="عنوان الحملة" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: تخفيضات نهاية الأسبوع" />
+        <label className="block space-y-1">
+          <span className="block text-[11px] font-bold text-[#252A28]">منتج محدد (اختياري — اتركه فارغاً لإعلان المتجر كاملاً)</span>
+          <select
+            value={productId}
+            onChange={(e) => setProductId(e.target.value)}
+            className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] p-2 text-xs cursor-pointer"
+          >
+            <option value="">المتجر كاملاً</option>
+            {products.filter((p) => !p.archived).map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </label>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={busy || !title.trim()}
+          onClick={() => {
+            setBusy(true);
+            void requestAdCampaignInSupabase(storeId, title.trim(), productId || undefined).then((ok) => {
+              showToast(ok ? 'أُرسل الطلب للإدارة للموافقة' : 'تعذر إرسال الطلب — حاول لاحقاً', ok ? 'success' : 'danger');
+              if (ok) {
+                setTitle('');
+                setProductId('');
+                reload();
+              }
+            }).finally(() => setBusy(false));
+          }}
+        >
+          إرسال الطلب
+        </Button>
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-xs font-extrabold text-[#252A28]">حملاتك</h2>
+        {!campaigns || campaigns.length === 0 ? (
+          <p className="text-xs text-[#78827D]">لا توجد حملات بعد.</p>
+        ) : (
+          campaigns.map((c) => {
+            const cc = counts[c.id];
+            const productName = c.productId ? products.find((p) => p.id === c.productId)?.name : null;
+            return (
+              <div key={c.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#252A28]">{c.title}</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">
+                    {AD_STATUS_LABELS[c.status] ?? c.status}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#78827D]">{productName ? `المنتج: ${productName}` : 'إعلان للمتجر كاملاً'}</p>
+                {cc && (
+                  <p className="text-[11px] text-[#78827D] tabular-nums">ظهور: {cc.impressions} · نقرات: {cc.clicks}</p>
+                )}
+                {c.adminNote && <p className="text-[11px] text-[#9A6E1B]">ملاحظة الإدارة: {c.adminNote}</p>}
+                {(c.status === 'active' || c.status === 'paused') && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      void updateAdCampaignInSupabase(c.id, { status: c.status === 'active' ? 'paused' : 'active' }).then((ok) => {
+                        showToast(ok ? 'تم التحديث' : 'تعذر التحديث', ok ? 'success' : 'danger');
+                        if (ok) reload();
+                      });
+                    }}
+                  >
+                    {c.status === 'active' ? 'إيقاف مؤقت' : 'استئناف'}
+                  </Button>
+                )}
+              </div>
+            );
+          })
+        )}
+      </section>
+    </div>
+  );
+}
 
 export function MerchantApp() {
   const {
@@ -118,6 +360,10 @@ export function MerchantApp() {
     removeStaff,
     updateStoreSettings,
     toggleStoreFeatured,
+    coupons,
+    saveStoreCoupon,
+    deleteStoreCoupon,
+    replyToReview,
     showToast,
     signOut,
     authProfile,
@@ -144,7 +390,7 @@ export function MerchantApp() {
     ownerOnly: !isStaffLogin,
   };
   const canOpenScreen = (id: string) => {
-    if (id === 'products') return can.products;
+    if (id === 'products' || id === 'coupons' || id === 'ads') return can.products;
     if (id === 'orders') return can.orders;
     if (id === 'analytics') return can.analytics;
     if (id === 'subscriptions' || id === 'staff' || id === 'settings') return can.ownerOnly;
@@ -281,7 +527,38 @@ export function MerchantApp() {
     description: '',
     images: [] as string[],
     imageUrl: '',
+    variants: [] as ProductVariant[],
+    colorImages: {} as Record<string, string[]>,
+    lowStockThreshold: '',
+    salePrice: '',
+    saleStartsAt: '',
+    saleEndsAt: '',
   });
+  const emptyProdForm = {
+    name: '',
+    categoryId: categories[0]?.id || 'cat-food',
+    price: '45',
+    compareAtPrice: '',
+    stock: '10',
+    sizes: 'قياسي, كبير',
+    colors: 'أخضر, عاجي',
+    description: '',
+    images: [] as string[],
+    imageUrl: '',
+    variants: [] as ProductVariant[],
+    colorImages: {} as Record<string, string[]>,
+    lowStockThreshold: '',
+    salePrice: '',
+    saleStartsAt: '',
+    saleEndsAt: '',
+  };
+  // Bulk tools (Phase 2)
+  const [bulkAddOpen, setBulkAddOpen] = useState(false);
+  const [bulkRows, setBulkRows] = useState([{ name: '', price: '', stock: '10', categoryId: '' }]);
+  const [csvOpen, setCsvOpen] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [bulkEditMode, setBulkEditMode] = useState(false);
+  const [bulkEdits, setBulkEdits] = useState<Record<string, { price: string; stock: string }>>({});
   const [confirmDeleteProd, setConfirmDeleteProd] = useState<Product | null>(null);
 
   // Orders management states
@@ -291,6 +568,39 @@ export function MerchantApp() {
 
   // Analytics period compare
   const [comparePeriod, setComparePeriod] = useState<'week' | 'month'>('week');
+  // Sales reports (Phase 4): completed orders only, straight from the database.
+  const [reportRange, setReportRange] = useState<'today' | 'week' | 'month'>('week');
+  const [salesCur, setSalesCur] = useState<StoreSalesAnalytics | null>(null);
+  const [salesPrev, setSalesPrev] = useState<StoreSalesAnalytics | null>(null);
+  const [salesLoading, setSalesLoading] = useState(false);
+  useEffect(() => {
+    const storeId = currentStore?.id;
+    if (!storeId) return;
+    const days = reportRange === 'today' ? 1 : reportRange === 'week' ? 7 : 30;
+    const toD = new Date();
+    const fromD = new Date();
+    fromD.setDate(fromD.getDate() - (days - 1));
+    const prevToD = new Date(fromD);
+    prevToD.setDate(prevToD.getDate() - 1);
+    const prevFromD = new Date(prevToD);
+    prevFromD.setDate(prevFromD.getDate() - (days - 1));
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    let active = true;
+    setSalesLoading(true);
+    void Promise.all([
+      fetchStoreSalesAnalytics(storeId, fmt(fromD), fmt(toD)),
+      fetchStoreSalesAnalytics(storeId, fmt(prevFromD), fmt(prevToD)),
+    ]).then(([cur, prev]) => {
+      if (!active) return;
+      setSalesCur(cur);
+      setSalesPrev(prev);
+      setSalesLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentStore?.id, reportRange]);
 
   // Staff modal
   const [staffModalOpen, setStaffModalOpen] = useState(false);
@@ -314,6 +624,12 @@ export function MerchantApp() {
     String(currentStore?.deliveryFees?.['مدينة غزة'] ?? 10)
   );
   const [settingsNotif, setSettingsNotif] = useState(currentStore?.orderNotificationsEnabled ?? true);
+  const [settingsMinOrder, setSettingsMinOrder] = useState(
+    currentStore?.minOrderAmount != null ? String(currentStore.minOrderAmount) : ''
+  );
+  const [settingsFreeAbove, setSettingsFreeAbove] = useState(
+    currentStore?.freeDeliveryAbove != null ? String(currentStore.freeDeliveryAbove) : ''
+  );
   // The store loads after the first render, so the form must be refilled when it arrives.
   useEffect(() => {
     if (!currentStore) return;
@@ -324,8 +640,28 @@ export function MerchantApp() {
     setSettingsPolicies(currentStore.policies || '');
     setSettingsDeliveryGaza(String(currentStore.deliveryFees?.['مدينة غزة'] ?? 10));
     setSettingsNotif(currentStore.orderNotificationsEnabled ?? true);
+    setSettingsMinOrder(currentStore.minOrderAmount != null ? String(currentStore.minOrderAmount) : '');
+    setSettingsFreeAbove(currentStore.freeDeliveryAbove != null ? String(currentStore.freeDeliveryAbove) : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStore?.id]);
+
+  // Coupons (Phase 3): store-funded discount codes managed by the merchant.
+  const emptyCouponForm = {
+    code: '',
+    discountType: 'percent' as 'percent' | 'fixed',
+    discountPercent: '10',
+    discountValue: '',
+    scope: 'store' as 'store' | 'product' | 'category',
+    targetId: '',
+    minOrderAmount: '',
+    maxUsage: '',
+    maxPerUser: '',
+    startsAt: '',
+    expiresAt: '',
+  };
+  const [couponForm, setCouponForm] = useState(emptyCouponForm);
+  const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
+  const [couponSaving, setCouponSaving] = useState(false);
 
   const usernameValidation = useMemo(
     () => validateStoreUsername(appUsername, stores),
@@ -355,7 +691,7 @@ export function MerchantApp() {
     };
   }, [appUsername, usernameValidation.valid, usernameValidation.normalized]);
 
-  // Plan payment panel state (WhatsApp manual flow; Karam Pay when enabled)
+  // Plan payment panel state (WhatsApp manual flow; PayUnit when enabled)
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'yearly'>('monthly');
   const [payingPlanId, setPayingPlanId] = useState<PlanTier | null>(null);
   const [payRequestLoading, setPayRequestLoading] = useState(false);
@@ -1010,18 +1346,7 @@ export function MerchantApp() {
               className="flex-1"
               onClick={() => {
                 setEditingProductId(null);
-                setProdForm({
-                  name: '',
-                  categoryId: categories[0]?.id || 'cat-food',
-                  price: '50',
-                  compareAtPrice: '',
-                  stock: '12',
-                  sizes: 'قياسي, كبير',
-                  colors: 'أخضر, عاجي',
-                  description: '',
-                  images: [],
-                  imageUrl: '',
-                });
+                setProdForm({ ...emptyProdForm, price: '50', stock: '12' });
                 setProductModalOpen(true);
               }}
             >
@@ -1124,6 +1449,14 @@ export function MerchantApp() {
         description: p.description,
         images: [...p.images],
         imageUrl: '',
+        variants: p.variants.map((v) => ({ ...v })),
+        colorImages: Object.fromEntries(
+          Object.entries(p.colorImages ?? {}).map(([c, imgs]) => [c, [...imgs]])
+        ),
+        lowStockThreshold: p.lowStockThreshold != null ? String(p.lowStockThreshold) : '',
+        salePrice: p.salePrice != null ? String(p.salePrice) : '',
+        saleStartsAt: p.saleStartsAt ?? '',
+        saleEndsAt: p.saleEndsAt ?? '',
       });
       setProductModalOpen(true);
     };
@@ -1138,18 +1471,34 @@ export function MerchantApp() {
               {currentStore.plan === 'business' ? 'غير محدود' : remaining}
             </p>
           </div>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={!canAdd}
-            onClick={() => {
-              setEditingProductId(null);
-              setProductModalOpen(true);
-            }}
-          >
-            <Plus className="w-4 h-4" />
-            منتج جديد
-          </Button>
+          <div className="flex flex-wrap gap-1.5 justify-end">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setBulkEditMode((v) => !v)}
+            >
+              {bulkEditMode ? 'إنهاء التعديل الجماعي' : 'تعديل جماعي'}
+            </Button>
+            <Button variant="outline" size="sm" disabled={!canAdd} onClick={() => setBulkAddOpen(true)}>
+              إضافة دفعة
+            </Button>
+            <Button variant="outline" size="sm" disabled={!canAdd} onClick={() => setCsvOpen(true)}>
+              استيراد CSV
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!canAdd}
+              onClick={() => {
+                setEditingProductId(null);
+                setProdForm(emptyProdForm);
+                setProductModalOpen(true);
+              }}
+            >
+              <Plus className="w-4 h-4" />
+              منتج جديد
+            </Button>
+          </div>
         </div>
 
         <SearchInputBar value={prodQuery} onChange={setProdQuery} placeholder="ابحث في منتجاتك..." />
@@ -1199,8 +1548,26 @@ export function MerchantApp() {
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-xs font-bold text-[#252A28] line-clamp-2">{p.name}</h3>
                       <StatusBadge
-                        tone={p.archived || p.pausedByPlan ? 'neutral' : p.stock > 0 ? 'success' : 'danger'}
-                        label={p.archived ? 'مؤرشف' : p.pausedByPlan ? 'مخفي (حد الباقة)' : p.stock > 0 ? `مخزون ${p.stock}` : 'نفد'}
+                        tone={
+                          p.archived || p.pausedByPlan
+                            ? 'neutral'
+                            : displayStock(p) <= 0
+                              ? 'danger'
+                              : isLowStock(p)
+                                ? 'warning'
+                                : 'success'
+                        }
+                        label={
+                          p.archived
+                            ? 'مؤرشف'
+                            : p.pausedByPlan
+                              ? 'مخفي (حد الباقة)'
+                              : displayStock(p) <= 0
+                                ? 'نفد'
+                                : isLowStock(p)
+                                  ? `مخزون منخفض (${displayStock(p)})`
+                                  : `مخزون ${displayStock(p)}`
+                        }
                       />
                     </div>
                     <div className="flex items-center gap-2 text-xs tabular-nums">
@@ -1209,6 +1576,68 @@ export function MerchantApp() {
                     </div>
                   </div>
                 </div>
+
+                {bulkEditMode && (
+                  <div className="flex items-end gap-1.5 pt-2 border-t border-[#E4E7E2]">
+                    <div className="flex-1">
+                      <label className="text-[10px] font-bold text-[#78827D]">السعر</label>
+                      <input
+                        className="w-full h-8 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                        type="number"
+                        value={bulkEdits[p.id]?.price ?? String(p.price)}
+                        onChange={(e) =>
+                          setBulkEdits((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              price: e.target.value,
+                              stock: prev[p.id]?.stock ?? String(displayStock(p)),
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <label className="text-[10px] font-bold text-[#78827D]">
+                        {p.variants.length > 0 ? 'المخزون (للمنتج، المتغيرات من شاشة التعديل)' : 'المخزون'}
+                      </label>
+                      <input
+                        className="w-full h-8 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                        type="number"
+                        value={bulkEdits[p.id]?.stock ?? String(displayStock(p))}
+                        onChange={(e) =>
+                          setBulkEdits((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              price: prev[p.id]?.price ?? String(p.price),
+                              stock: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        const edit = bulkEdits[p.id];
+                        if (!edit) return;
+                        const nextStock = Number(edit.stock) || 0;
+                        updateProduct(p.id, {
+                          price: Number(edit.price) || p.price,
+                          ...(p.variants.length === 0
+                            ? { stock: nextStock, available: nextStock > 0 }
+                            : {}),
+                        });
+                        setBulkEdits((prev) => {
+                          const { [p.id]: _, ...rest } = prev;
+                          return rest;
+                        });
+                      }}
+                    >
+                      حفظ
+                    </Button>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[#E4E7E2]">
                   <Button variant="outline" size="sm" onClick={() => openEditModal(p)}>
@@ -1266,6 +1695,206 @@ export function MerchantApp() {
           <p className="text-xs text-[#252A28]">
             هل أنت متأكد من حذف المنتج "{confirmDeleteProd?.name}"؟ يمكنك استخدام الأرشفة بدلاً من الحذف للحفاظ على سجل الطلبات.
           </p>
+        </ModalDialog>
+
+        {/* Bulk add modal */}
+        <ModalDialog
+          open={bulkAddOpen}
+          title="إضافة منتجات دفعة واحدة"
+          onClose={() => setBulkAddOpen(false)}
+          footer={
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setBulkAddOpen(false)}>
+                إلغاء
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  const rows = bulkRows.filter((r) => r.name.trim() && r.price);
+                  for (const r of rows) {
+                    addProduct({
+                      storeId: currentStore.id,
+                      categoryId: r.categoryId || categories[0]?.id || '',
+                      name: r.name.trim(),
+                      description: '',
+                      price: Number(r.price) || 0,
+                      images: [],
+                      sizes: [],
+                      colors: [],
+                      stock: Number(r.stock) || 0,
+                      available: (Number(r.stock) || 0) > 0,
+                      archived: false,
+                      variants: [],
+                    });
+                  }
+                  setBulkRows([{ name: '', price: '', stock: '10', categoryId: '' }]);
+                  setBulkAddOpen(false);
+                }}
+              >
+                إضافة ({bulkRows.filter((r) => r.name.trim() && r.price).length})
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-2">
+            <p className="text-[11px] text-[#78827D]">
+              أدخل الاسم والسعر والكمية لكل منتج. يمكنك إكمال الصور والتفاصيل لاحقاً من زر تعديل.
+            </p>
+            {bulkRows.map((r, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                <input
+                  className="col-span-5 h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs"
+                  placeholder="اسم المنتج"
+                  value={r.name}
+                  onChange={(e) =>
+                    setBulkRows((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))
+                  }
+                />
+                <input
+                  className="col-span-2 h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                  placeholder="السعر"
+                  type="number"
+                  value={r.price}
+                  onChange={(e) =>
+                    setBulkRows((prev) => prev.map((x, i) => (i === idx ? { ...x, price: e.target.value } : x)))
+                  }
+                />
+                <input
+                  className="col-span-2 h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                  placeholder="الكمية"
+                  type="number"
+                  value={r.stock}
+                  onChange={(e) =>
+                    setBulkRows((prev) => prev.map((x, i) => (i === idx ? { ...x, stock: e.target.value } : x)))
+                  }
+                />
+                <select
+                  className="col-span-2 h-9 rounded-lg border border-[#E4E7E2] px-1 text-xs bg-white"
+                  value={r.categoryId}
+                  onChange={(e) =>
+                    setBulkRows((prev) =>
+                      prev.map((x, i) => (i === idx ? { ...x, categoryId: e.target.value } : x))
+                    )
+                  }
+                >
+                  <option value="">التصنيف</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  aria-label="حذف السطر"
+                  className="col-span-1 h-9 rounded-lg text-[#B54747] hover:bg-[#B54747]/10 cursor-pointer"
+                  onClick={() => setBulkRows((prev) => prev.filter((_, i) => i !== idx))}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setBulkRows((prev) => [...prev, { name: '', price: '', stock: '10', categoryId: '' }])
+              }
+            >
+              <Plus className="w-3.5 h-3.5" />
+              سطر آخر
+            </Button>
+          </div>
+        </ModalDialog>
+
+        {/* CSV import modal */}
+        <ModalDialog
+          open={csvOpen}
+          title="استيراد منتجات من CSV"
+          onClose={() => setCsvOpen(false)}
+          footer={
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setCsvOpen(false)}>
+                إلغاء
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  const lines = csvText
+                    .split('\n')
+                    .map((l) => l.trim())
+                    .filter(Boolean);
+                  let imported = 0;
+                  for (const line of lines) {
+                    const cols = line.split(',').map((c) => c.trim());
+                    // Skip a header row like: name,price,stock,...
+                    if (cols[0] && isNaN(Number(cols[1]))) continue;
+                    const [name, price, stock, categoryName, description] = cols;
+                    if (!name || !price || isNaN(Number(price))) continue;
+                    const cat = categories.find(
+                      (c) => c.name === categoryName || c.slug === categoryName
+                    );
+                    addProduct({
+                      storeId: currentStore.id,
+                      categoryId: cat?.id || categories[0]?.id || '',
+                      name,
+                      description: description || '',
+                      price: Number(price),
+                      images: [],
+                      sizes: [],
+                      colors: [],
+                      stock: Number(stock) || 0,
+                      available: (Number(stock) || 0) > 0,
+                      archived: false,
+                      variants: [],
+                    });
+                    imported += 1;
+                  }
+                  showToast(
+                    imported > 0 ? `تم استيراد ${imported} منتج` : 'لم يتم العثور على أسطر صالحة',
+                    imported > 0 ? 'success' : 'danger'
+                  );
+                  setCsvText('');
+                  setCsvOpen(false);
+                }}
+              >
+                استيراد
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-2">
+            <p className="text-[11px] text-[#78827D]">
+              الصق محتوى CSV هنا. كل سطر: الاسم، السعر، الكمية، التصنيف (اختياري)، الوصف (اختياري).
+            </p>
+            <p className="text-[11px] text-[#78827D] tabular-nums" dir="ltr">
+              Example: زيتون مكبوس,45,20,أغذية,وصف اختياري
+            </p>
+            <textarea
+              className="w-full h-40 rounded-xl border border-[#E4E7E2] p-2 text-xs"
+              dir="rtl"
+              placeholder={'زيتون مكبوس,45,20\nجبنة بيضاء,30,15'}
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+            />
+            {csvText.trim() && (
+              <p className="text-[11px] font-bold text-[#153D35]">
+                أسطر صالحة للاستيراد:{' '}
+                {
+                  csvText
+                    .split('\n')
+                    .map((l) => l.trim())
+                    .filter((l) => {
+                      if (!l) return false;
+                      const cols = l.split(',').map((c) => c.trim());
+                      return cols[0] && cols[1] && !isNaN(Number(cols[1]));
+                    }).length
+                }
+              </p>
+            )}
+          </div>
         </ModalDialog>
       </div>
     );
@@ -1436,12 +2065,28 @@ export function MerchantApp() {
       period: comparePeriod,
     });
 
+    const rangeLabel = reportRange === 'today' ? 'اليوم' : reportRange === 'week' ? 'آخر 7 أيام' : 'آخر 30 يوم';
+    const deltaPct = (cur: number, prev: number): string | null => {
+      if (prev <= 0) return cur > 0 ? '+100%' : null;
+      const d = Math.round(((cur - prev) / prev) * 100);
+      return `${d > 0 ? '+' : ''}${d}%`;
+    };
+
     const handleDownloadCsv = () => {
-      const rows = [
-        ['المنتج', 'السعر', 'المشاهدات', 'المخزون'],
-        ...storeProducts.map((p) => [p.name, String(p.price), String(p.views), String(p.stock)]),
-      ];
-      const csv = rows.map((r) => r.join(',')).join('\n');
+      const rows: string[][] = salesCur
+        ? [
+            ['التاريخ', 'الطلبات المكتملة', 'المبيعات (₪)'],
+            ...salesCur.daily.map((d) => [d.date, String(d.orders), String(d.revenue)]),
+            ['الإجمالي', String(salesCur.orders), String(salesCur.revenue)],
+            ['متوسط الطلب (₪)', '', String(salesCur.avgOrder)],
+            ['الزوار الفريدون', '', String(salesCur.uniqueVisitors)],
+            ['معدل التحويل', '', `${(salesCur.conversion * 100).toFixed(1)}%`],
+          ]
+        : [
+            ['المنتج', 'السعر', 'المشاهدات', 'المخزون'],
+            ...storeProducts.map((p) => [p.name, String(p.price), String(p.views), String(p.stock)]),
+          ];
+      const csv = '\ufeff' + rows.map((r) => r.join(',')).join('\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1449,7 +2094,7 @@ export function MerchantApp() {
       a.download = `souqna-${currentStore.username}-report.csv`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast('تم تنزيل تقرير الإحصائيات (CSV)', 'success');
+      showToast('تم تنزيل التقرير (CSV)', 'success');
     };
 
     return (
@@ -1506,6 +2151,105 @@ export function MerchantApp() {
           series={analyticsData.series}
           productBreakdown={analyticsData.productBreakdown}
         />
+
+        {/* Sales reports (Phase 4): completed orders only, database-computed. */}
+        <div className="pt-2 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-sm font-extrabold text-[#252A28]">تقارير المبيعات والزوار</h2>
+            <div className="flex gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
+              {([
+                { id: 'today', label: 'اليوم' },
+                { id: 'week', label: '7 أيام' },
+                { id: 'month', label: '30 يوماً' },
+              ] as const).map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setReportRange(r.id)}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
+                    reportRange === r.id ? 'bg-white text-[#153D35] shadow-2xs' : 'text-[#78827D]'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {salesLoading && !salesCur ? (
+            <p className="text-xs text-[#78827D]">جارٍ تحميل التقرير...</p>
+          ) : salesCur ? (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                <StatCard
+                  title="المبيعات المكتملة"
+                  value={`${salesCur.revenue} ₪`}
+                  subtext={salesPrev ? `مقابل ${salesPrev.revenue} ₪ (${deltaPct(salesCur.revenue, salesPrev.revenue) ?? '—'})` : rangeLabel}
+                />
+                <StatCard
+                  title="الطلبات المكتملة"
+                  value={salesCur.orders}
+                  subtext={salesPrev ? `مقابل ${salesPrev.orders} (${deltaPct(salesCur.orders, salesPrev.orders) ?? '—'})` : rangeLabel}
+                />
+                <StatCard
+                  title="متوسط قيمة الطلب"
+                  value={`${salesCur.avgOrder} ₪`}
+                  subtext={salesPrev ? `مقابل ${salesPrev.avgOrder} ₪ (${deltaPct(salesCur.avgOrder, salesPrev.avgOrder) ?? '—'})` : rangeLabel}
+                />
+                <StatCard
+                  title="الزوار الفريدون"
+                  value={salesCur.uniqueVisitors}
+                  subtext={`${salesCur.visits} زيارة إجمالاً`}
+                />
+                <StatCard
+                  title="معدل التحويل"
+                  value={`${(salesCur.conversion * 100).toFixed(1)}%`}
+                  subtext="طلبات مكتملة ÷ زوار فريدون"
+                />
+                <StatCard
+                  title="مشاهدات المنتجات"
+                  value={salesCur.productViews}
+                  subtext={rangeLabel}
+                />
+              </div>
+
+              <div className="grid md:grid-cols-2 gap-3">
+                <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+                  <h3 className="text-xs font-bold text-[#153D35]">الأفضل مبيعاً</h3>
+                  {salesCur.topSellers.length === 0 && (
+                    <p className="text-[11px] text-[#78827D]">لا مبيعات مكتملة في هذه الفترة.</p>
+                  )}
+                  {salesCur.topSellers.map((t, i) => (
+                    <div key={t.productId ?? i} className="flex justify-between text-xs">
+                      <span className="text-[#252A28] truncate">{i + 1}. {t.name}</span>
+                      <span className="tabular-nums shrink-0 font-bold">{t.units} قطعة • {t.revenue} ₪</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+                  <h3 className="text-xs font-bold text-[#B54747]">الأقل مبيعاً</h3>
+                  {salesCur.bottomSellers.length === 0 && (
+                    <p className="text-[11px] text-[#78827D]">لا توجد منتجات نشطة.</p>
+                  )}
+                  {salesCur.bottomSellers.map((t, i) => (
+                    <div key={t.productId ?? i} className="flex justify-between text-xs">
+                      <span className="text-[#252A28] truncate">{t.name}</span>
+                      <span className="tabular-nums shrink-0">{t.units} قطعة • {t.revenue} ₪</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-[#F6F4EE] rounded-xl p-3 text-[11px] text-[#78827D] leading-relaxed">
+                تعريف المقاييس: المبيعات والطلبات من الطلبات «المكتملة» فقط. الزائر الفريد = متصفح واحد
+                (معرّف عشوائي مجهول لا يكشف هويته) يُحسب مرة واحدة في اليوم. معدل التحويل = الطلبات
+                المكتملة ÷ الزوار الفريدين. متوسط الطلب = المبيعات ÷ عدد الطلبات المكتملة.
+              </div>
+            </>
+          ) : (
+            <p className="text-xs text-[#78827D]">تعذر تحميل التقرير الآن.</p>
+          )}
+        </div>
       </div>
     );
   };
@@ -1690,7 +2434,7 @@ export function MerchantApp() {
           })}
         </div>
 
-        {/* Plan payment panel: WhatsApp manual activation (Karam Pay later) */}
+        {/* Plan payment panel: WhatsApp manual activation (PayUnit later) */}
         {payingPlanId && (
           <div className="bg-white border border-[#D5A64A]/60 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -1790,17 +2534,17 @@ export function MerchantApp() {
                         );
                         if (res.checkoutUrl) window.location.href = res.checkoutUrl;
                       } catch (err) {
-                        showToast(err instanceof Error ? err.message : 'تعذر بدء الدفع عبر Karam Pay', 'danger');
+                        showToast(err instanceof Error ? err.message : 'تعذر بدء الدفع عبر PayUnit', 'danger');
                       } finally {
                         setKaramPayLoading(false);
                       }
                     }}
                   >
-                    {karamPayLoading ? 'جارٍ تحويلك لصفحة الدفع...' : 'الدفع الفوري عبر Karam Pay'}
+                    {karamPayLoading ? 'جارٍ تحويلك لصفحة الدفع...' : 'الدفع الفوري عبر PayUnit'}
                   </Button>
                 ) : (
                   <Button variant="outline" className="w-full" disabled>
-                    الدفع عبر Karam Pay (قريباً)
+                    الدفع عبر PayUnit (قريباً)
                   </Button>
                 )}
               </>
@@ -2185,6 +2929,321 @@ export function MerchantApp() {
   };
 
   // 9. STORE SETTINGS
+  const renderReviews = () => {
+    const reviewed = storeProducts
+      .filter((p) => p.reviews.length > 0)
+      .sort((a, b) => b.reviewCount - a.reviewCount);
+    const total = reviewed.reduce((sum, p) => sum + p.reviews.length, 0);
+    return (
+      <div className="p-4 pb-24 space-y-4 max-w-3xl mx-auto w-full">
+        <h1 className="text-base font-extrabold text-[#252A28]">مراجعات منتجاتك ({total})</h1>
+        {total === 0 ? (
+          <EmptyState
+            title="لا توجد مراجعات بعد"
+            description="عندما يقيّم المشترون منتجاتك بعد اكتمال طلباتهم ستظهر مراجعاتهم هنا ويمكنك الرد عليها."
+          />
+        ) : (
+          reviewed.map((p) => (
+            <section key={p.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#252A28]">{p.name}</h2>
+                <span className="text-xs text-[#D5A64A] tabular-nums">
+                  ★ {formatRating(p.rating, p.reviewCount)} ({p.reviewCount})
+                </span>
+              </div>
+              <div className="space-y-3 divide-y divide-[#E4E7E2]">
+                {p.reviews.map((rev) => (
+                  <div key={rev.id} className="pt-3 first:pt-0 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#252A28]">{rev.author}</span>
+                      <span className="text-[#D5A64A] tabular-nums">★ {rev.rating}</span>
+                    </div>
+                    <p className="text-xs text-[#78827D]">{rev.comment}</p>
+                    {(rev.images ?? []).length > 0 && (
+                      <div className="flex gap-1.5 flex-wrap">
+                        {(rev.images ?? []).map((img) => (
+                          <img
+                            key={img}
+                            src={img}
+                            alt="صورة من المراجعة"
+                            className="w-14 h-14 rounded-lg object-cover border border-[#E4E7E2]"
+                            loading="lazy"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <ReviewReplyForm
+                      initial={rev.merchantReply ?? ''}
+                      onSave={(text) => void replyToReview(p.id, rev.id, text)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))
+        )}
+      </div>
+    );
+  };
+
+  const renderAds = () => {
+    return <MerchantAdsPanel storeId={currentStore?.id ?? ''} products={storeProducts} />;
+  };
+
+  const renderCoupons = () => {
+    if (!currentStore) return null;
+    const myCoupons = coupons.filter((c) => c.storeId === currentStore.id);
+    const storeProducts = products.filter((p) => p.storeId === currentStore.id && !p.archived);
+
+    const startEdit = (c: Coupon) => {
+      setEditingCouponId(c.id);
+      setCouponForm({
+        code: c.code,
+        discountType: c.discountType ?? 'percent',
+        discountPercent: String(c.discountPercent),
+        discountValue: c.discountValue != null ? String(c.discountValue) : '',
+        scope: c.scope === 'product' || c.scope === 'category' ? c.scope : 'store',
+        targetId: c.targetId ?? '',
+        minOrderAmount: c.minOrderAmount != null ? String(c.minOrderAmount) : '',
+        maxUsage: c.maxUsage ? String(c.maxUsage) : '',
+        maxPerUser: c.maxPerUser != null ? String(c.maxPerUser) : '',
+        startsAt: c.startsAt ?? '',
+        expiresAt: c.expiresAt ?? '',
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const submit = async () => {
+      if (!couponForm.code.trim()) {
+        showToast('أدخل كود الكوبون', 'danger');
+        return;
+      }
+      if (couponForm.discountType === 'percent' && !(Number(couponForm.discountPercent) > 0 && Number(couponForm.discountPercent) <= 100)) {
+        showToast('نسبة الخصم يجب أن تكون بين 1 و 100', 'danger');
+        return;
+      }
+      if (couponForm.discountType === 'fixed' && !(Number(couponForm.discountValue) > 0)) {
+        showToast('أدخل قيمة خصم صحيحة بالشيكل', 'danger');
+        return;
+      }
+      if ((couponForm.scope === 'product' || couponForm.scope === 'category') && !couponForm.targetId) {
+        showToast('اختر المنتج أو التصنيف الذي يشمله الكوبون', 'danger');
+        return;
+      }
+      setCouponSaving(true);
+      const ok = await saveStoreCoupon(currentStore.id, {
+        ...(editingCouponId ? { id: editingCouponId } : {}),
+        code: couponForm.code.trim().toUpperCase(),
+        discountType: couponForm.discountType,
+        discountPercent: Number(couponForm.discountPercent) || 0,
+        discountValue: couponForm.discountType === 'fixed' ? Number(couponForm.discountValue) : undefined,
+        scope: couponForm.scope,
+        targetId: couponForm.scope === 'store' ? undefined : couponForm.targetId || undefined,
+        minOrderAmount: couponForm.minOrderAmount ? Number(couponForm.minOrderAmount) : undefined,
+        maxUsage: couponForm.maxUsage ? Number(couponForm.maxUsage) : 0,
+        maxPerUser: couponForm.maxPerUser ? Number(couponForm.maxPerUser) : undefined,
+        startsAt: couponForm.startsAt || undefined,
+        expiresAt: couponForm.expiresAt || '',
+        active: true,
+      });
+      setCouponSaving(false);
+      if (ok) {
+        showToast(editingCouponId ? 'تم تحديث الكوبون' : 'تم إنشاء الكوبون', 'success');
+        setCouponForm(emptyCouponForm);
+        setEditingCouponId(null);
+      } else {
+        showToast('تعذر حفظ الكوبون، حاول مرة أخرى', 'danger');
+      }
+    };
+
+    return (
+      <div className="p-4 space-y-4 pb-24">
+        <div>
+          <h1 className="text-base font-extrabold text-[#252A28]">الكوبونات والعروض</h1>
+          <p className="text-xs text-[#78827D]">كوبوناتك ممولة من متجرك: الخصم يُخصم من إجمالي طلب الزبون لديك فقط.</p>
+        </div>
+
+        <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">
+          <h2 className="text-xs font-bold text-[#153D35]">{editingCouponId ? 'تعديل كوبون' : 'كوبون جديد'}</h2>
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput
+              label="الكود"
+              dir="ltr"
+              value={couponForm.code}
+              onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value })}
+              placeholder="SALE10"
+            />
+            <SelectInput
+              label="نوع الخصم"
+              value={couponForm.discountType}
+              onChange={(e) => setCouponForm({ ...couponForm, discountType: e.target.value as 'percent' | 'fixed' })}
+            >
+              <option value="percent">نسبة مئوية %</option>
+              <option value="fixed">مبلغ ثابت ₪</option>
+            </SelectInput>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {couponForm.discountType === 'percent' ? (
+              <TextInput
+                label="النسبة (%)"
+                type="number"
+                value={couponForm.discountPercent}
+                onChange={(e) => setCouponForm({ ...couponForm, discountPercent: e.target.value })}
+              />
+            ) : (
+              <TextInput
+                label="قيمة الخصم (₪)"
+                type="number"
+                value={couponForm.discountValue}
+                onChange={(e) => setCouponForm({ ...couponForm, discountValue: e.target.value })}
+              />
+            )}
+            <SelectInput
+              label="يشمل"
+              value={couponForm.scope}
+              onChange={(e) => setCouponForm({ ...couponForm, scope: e.target.value as 'store' | 'product' | 'category', targetId: '' })}
+            >
+              <option value="store">كل منتجات المتجر</option>
+              <option value="product">منتج محدد</option>
+              <option value="category">تصنيف محدد</option>
+            </SelectInput>
+          </div>
+          {couponForm.scope === 'product' && (
+            <SelectInput
+              label="المنتج"
+              value={couponForm.targetId}
+              onChange={(e) => setCouponForm({ ...couponForm, targetId: e.target.value })}
+            >
+              <option value="">اختر منتجاً</option>
+              {storeProducts.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </SelectInput>
+          )}
+          {couponForm.scope === 'category' && (
+            <SelectInput
+              label="التصنيف"
+              value={couponForm.targetId}
+              onChange={(e) => setCouponForm({ ...couponForm, targetId: e.target.value })}
+            >
+              <option value="">اختر تصنيفاً</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </SelectInput>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput
+              label="أقل قيمة طلب (₪، اختياري)"
+              type="number"
+              value={couponForm.minOrderAmount}
+              onChange={(e) => setCouponForm({ ...couponForm, minOrderAmount: e.target.value })}
+            />
+            <TextInput
+              label="عدد الاستخدامات الكلي (فارغ = بلا حد)"
+              type="number"
+              value={couponForm.maxUsage}
+              onChange={(e) => setCouponForm({ ...couponForm, maxUsage: e.target.value })}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput
+              label="الحد لكل زبون (اختياري)"
+              type="number"
+              value={couponForm.maxPerUser}
+              onChange={(e) => setCouponForm({ ...couponForm, maxPerUser: e.target.value })}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <TextInput
+                label="يبدأ"
+                type="date"
+                value={couponForm.startsAt}
+                onChange={(e) => setCouponForm({ ...couponForm, startsAt: e.target.value })}
+              />
+              <TextInput
+                label="ينتهي"
+                type="date"
+                value={couponForm.expiresAt}
+                onChange={(e) => setCouponForm({ ...couponForm, expiresAt: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="primary" className="flex-1" disabled={couponSaving} onClick={() => void submit()}>
+              {couponSaving ? 'جارٍ الحفظ...' : editingCouponId ? 'حفظ التعديلات' : 'إنشاء الكوبون'}
+            </Button>
+            {editingCouponId && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setEditingCouponId(null);
+                  setCouponForm(emptyCouponForm);
+                }}
+              >
+                إلغاء
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          {myCoupons.length === 0 && (
+            <EmptyState title="لا توجد كوبونات بعد" description="أنشئ أول كوبون خصم لزبائنك من الأعلى." />
+          )}
+          {myCoupons.map((c) => (
+            <div key={c.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-extrabold text-sm text-[#153D35] tabular-nums" dir="ltr">{c.code}</span>
+                  <StatusBadge tone={c.active ? 'success' : 'danger'} label={c.active ? 'فعّال' : 'موقوف'} />
+                </div>
+                <span className="text-xs font-bold text-[#B54747]">
+                  {c.discountType === 'fixed' ? `خصم ${c.discountValue} ₪` : `خصم ${c.discountPercent}%`}
+                </span>
+              </div>
+              <div className="text-[11px] text-[#78827D] space-y-0.5">
+                <p>
+                  {c.scope === 'product' ? 'منتج محدد' : c.scope === 'category' ? 'تصنيف محدد' : 'كل منتجات المتجر'}
+                  {c.minOrderAmount != null ? ` • أقل طلب ${c.minOrderAmount} ₪` : ''}
+                  {c.maxUsage ? ` • الاستخدامات ${c.usageCount}/${c.maxUsage}` : ` • استخدم ${c.usageCount} مرة`}
+                  {c.maxPerUser != null ? ` • ${c.maxPerUser} لكل زبون` : ''}
+                </p>
+                <p>
+                  {c.startsAt ? `من ${c.startsAt}` : 'من الآن'}
+                  {c.expiresAt ? ` حتى ${c.expiresAt}` : ' بلا تاريخ انتهاء'}
+                </p>
+              </div>
+              <div className="flex gap-2 pt-1">
+                <Button variant="outline" size="sm" onClick={() => startEdit(c)}>تعديل</Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void saveStoreCoupon(currentStore.id, { ...c, active: !c.active })}
+                >
+                  {c.active ? 'إيقاف' : 'تفعيل'}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-[#B54747]"
+                  onClick={() => {
+                    if (window.confirm(`حذف الكوبون ${c.code}؟`)) {
+                      void deleteStoreCoupon(c.id).then((ok) => {
+                        if (!ok) showToast('تعذر حذف الكوبون', 'danger');
+                      });
+                    }
+                  }}
+                >
+                  حذف
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   const renderSettings = () => {
     if (!currentStore) return null;
     const checkUsername = validateStoreUsername(settingsUsername, stores, currentStore.id);
@@ -2221,6 +3280,22 @@ export function MerchantApp() {
             value={settingsDeliveryGaza}
             onChange={(e) => setSettingsDeliveryGaza(e.target.value)}
           />
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput
+              label="الحد الأدنى للطلب (₪، اختياري)"
+              type="number"
+              value={settingsMinOrder}
+              onChange={(e) => setSettingsMinOrder(e.target.value)}
+              placeholder="بدون حد"
+            />
+            <TextInput
+              label="توصيل مجاني فوق (₪، اختياري)"
+              type="number"
+              value={settingsFreeAbove}
+              onChange={(e) => setSettingsFreeAbove(e.target.value)}
+              placeholder="غير مفعّل"
+            />
+          </div>
           <TextInput
             label="سياسات المتجر والاستبدال"
             value={settingsPolicies}
@@ -2250,6 +3325,8 @@ export function MerchantApp() {
                   ...currentStore.deliveryFees,
                   'مدينة غزة': Number(settingsDeliveryGaza) || 0,
                 },
+                minOrderAmount: settingsMinOrder ? Number(settingsMinOrder) : null,
+                freeDeliveryAbove: settingsFreeAbove ? Number(settingsFreeAbove) : null,
               })
             }
           >
@@ -2267,7 +3344,7 @@ export function MerchantApp() {
     );
   };
 
-  // Payment return screen: Karam Pay sends the merchant back to
+  // Payment return screen: PayUnit sends the merchant back to
   // /seller/payment/pending|failed?payment_id=... and this polls the platform API.
   const renderPaymentReturn = () => {
     return <PaymentReturnPanel onGoSubscriptions={() => setMerchantScreen('subscriptions')} />;
@@ -2330,6 +3407,12 @@ export function MerchantApp() {
         return renderOrders();
       case 'analytics':
         return renderAnalytics();
+      case 'reviews':
+        return renderReviews();
+      case 'ads':
+        return renderAds();
+      case 'coupons':
+        return renderCoupons();
       case 'subscriptions':
         return renderSubscriptions();
       case 'staff':
@@ -2385,6 +3468,9 @@ export function MerchantApp() {
           { id: 'products', label: 'المنتجات' },
           { id: 'orders', label: 'الطلبات' },
           { id: 'analytics', label: 'الإحصائيات والرسوم البيانية' },
+          { id: 'reviews', label: 'المراجعات' },
+          { id: 'ads', label: 'الإعلانات' },
+          { id: 'coupons', label: 'الكوبونات والعروض' },
           { id: 'subscriptions', label: 'الباقات والاشتراك' },
           { id: 'staff', label: 'فريق العمل' },
           { id: 'support', label: 'الإبلاغ عن مشكلة' },
@@ -2437,6 +3523,11 @@ export function MerchantApp() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!prodForm.name.trim() || !prodForm.price) return;
+            const variantList = prodForm.variants
+              .map((v) => ({ ...v, color: v.color.trim(), size: v.size.trim() }))
+              .filter((v) => v.color || v.size);
+            const variantStock = variantList.reduce((n, v) => n + (Number(v.stock) || 0), 0);
+            const totalStock = variantList.length > 0 ? variantStock : Number(prodForm.stock) || 0;
             const payload = {
               storeId: currentStore.id,
               categoryId: prodForm.categoryId,
@@ -2455,9 +3546,17 @@ export function MerchantApp() {
                 .split(',')
                 .map((s) => s.trim())
                 .filter(Boolean),
-              stock: Number(prodForm.stock) || 0,
-              available: (Number(prodForm.stock) || 0) > 0,
+              stock: totalStock,
+              available: totalStock > 0,
               archived: false,
+              variants: variantList,
+              colorImages: prodForm.colorImages,
+              lowStockThreshold: prodForm.lowStockThreshold
+                ? Number(prodForm.lowStockThreshold)
+                : undefined,
+              salePrice: prodForm.salePrice ? Number(prodForm.salePrice) : null,
+              saleStartsAt: prodForm.saleStartsAt || null,
+              saleEndsAt: prodForm.saleEndsAt || null,
             };
             if (editingProductId) {
               updateProduct(editingProductId, payload);
@@ -2507,6 +3606,30 @@ export function MerchantApp() {
               onChange={(e) => setProdForm({ ...prodForm, stock: e.target.value })}
             />
           </div>
+          <div className="rounded-xl border border-[#E4E7E2] p-3 space-y-2">
+            <p className="text-xs font-bold text-[#153D35]">عرض خاص بسعر مخفّض (اختياري)</p>
+            <div className="grid grid-cols-3 gap-2">
+              <TextInput
+                label="سعر العرض (₪)"
+                type="number"
+                value={prodForm.salePrice}
+                onChange={(e) => setProdForm({ ...prodForm, salePrice: e.target.value })}
+              />
+              <TextInput
+                label="يبدأ"
+                type="date"
+                value={prodForm.saleStartsAt}
+                onChange={(e) => setProdForm({ ...prodForm, saleStartsAt: e.target.value })}
+              />
+              <TextInput
+                label="ينتهي"
+                type="date"
+                value={prodForm.saleEndsAt}
+                onChange={(e) => setProdForm({ ...prodForm, saleEndsAt: e.target.value })}
+              />
+            </div>
+            <p className="text-[11px] text-[#78827D]">بدون تاريخ البدء يبدأ العرض فوراً، وبدون تاريخ الانتهاء يستمر حتى تزيله.</p>
+          </div>
           <TextInput
             label="الأحجام (مفصولة بفاصلة)"
             value={prodForm.sizes}
@@ -2517,6 +3640,198 @@ export function MerchantApp() {
             value={prodForm.colors}
             onChange={(e) => setProdForm({ ...prodForm, colors: e.target.value })}
           />
+          <TextInput
+            label="حد تنبيه نقص المخزون (اختياري، الافتراضي 3)"
+            type="number"
+            value={prodForm.lowStockThreshold}
+            onChange={(e) => setProdForm({ ...prodForm, lowStockThreshold: e.target.value })}
+          />
+
+          {/* Variants: independent color x size rows with their own stock and optional price */}
+          <div className="space-y-2 rounded-xl border border-[#E4E7E2] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#252A28]">متغيرات المنتج (مخزون مستقل لكل لون/مقاس)</span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  className="px-2.5 py-1 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[11px] font-bold cursor-pointer"
+                  onClick={() => {
+                    const cs = prodForm.colors.split(',').map((s) => s.trim()).filter(Boolean);
+                    const ss = prodForm.sizes.split(',').map((s) => s.trim()).filter(Boolean);
+                    const colors = cs.length > 0 ? cs : [''];
+                    const sizes = ss.length > 0 ? ss : [''];
+                    const generated: ProductVariant[] = [];
+                    for (const color of colors) {
+                      for (const size of sizes) {
+                        if (!generated.some((g) => g.color === color && g.size === size)) {
+                          generated.push({
+                            id: `var-${crypto.randomUUID()}`,
+                            color,
+                            size,
+                            stock: Number(prodForm.stock) || 0,
+                          });
+                        }
+                      }
+                    }
+                    setProdForm((prev) => ({ ...prev, variants: generated }));
+                  }}
+                >
+                  توليد من الألوان والمقاسات
+                </button>
+                <button
+                  type="button"
+                  className="px-2.5 py-1 rounded-lg bg-[#153D35] text-white text-[11px] font-bold cursor-pointer"
+                  onClick={() =>
+                    setProdForm((prev) => ({
+                      ...prev,
+                      variants: [
+                        ...prev.variants,
+                        { id: `var-${crypto.randomUUID()}`, color: '', size: '', stock: 0 },
+                      ],
+                    }))
+                  }
+                >
+                  + متغير
+                </button>
+              </div>
+            </div>
+            {prodForm.variants.length === 0 ? (
+              <p className="text-[11px] text-[#78827D]">
+                بدون متغيرات يُستخدم حقل المخزون الواحد أعلاه. أضف متغيرات لتتبع المخزون لكل لون ومقاس على حدة.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {prodForm.variants.map((v, idx) => (
+                  <div key={v.id} className="grid grid-cols-6 gap-1.5 items-end">
+                    <input
+                      className="col-span-2 h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs"
+                      placeholder="اللون"
+                      value={v.color}
+                      onChange={(e) =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.map((x, i) =>
+                            i === idx ? { ...x, color: e.target.value } : x
+                          ),
+                        }))
+                      }
+                    />
+                    <input
+                      className="h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs"
+                      placeholder="المقاس"
+                      value={v.size}
+                      onChange={(e) =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.map((x, i) =>
+                            i === idx ? { ...x, size: e.target.value } : x
+                          ),
+                        }))
+                      }
+                    />
+                    <input
+                      className="h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                      placeholder="المخزون"
+                      type="number"
+                      value={String(v.stock)}
+                      onChange={(e) =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.map((x, i) =>
+                            i === idx ? { ...x, stock: Number(e.target.value) || 0 } : x
+                          ),
+                        }))
+                      }
+                    />
+                    <input
+                      className="h-9 rounded-lg border border-[#E4E7E2] px-2 text-xs tabular-nums"
+                      placeholder="سعر خاص"
+                      type="number"
+                      value={v.price != null ? String(v.price) : ''}
+                      onChange={(e) =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.map((x, i) =>
+                            i === idx
+                              ? { ...x, price: e.target.value ? Number(e.target.value) : undefined }
+                              : x
+                          ),
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      aria-label="حذف المتغير"
+                      className="h-9 rounded-lg text-[#B54747] hover:bg-[#B54747]/10 cursor-pointer"
+                      onClick={() =>
+                        setProdForm((prev) => ({
+                          ...prev,
+                          variants: prev.variants.filter((_, i) => i !== idx),
+                        }))
+                      }
+                    >
+                      <Trash2 className="w-3.5 h-3.5 mx-auto" />
+                    </button>
+                  </div>
+                ))}
+                <p className="text-[11px] text-[#78827D]">
+                  "سعر خاص" اختياري: اتركه فارغاً ليُستخدم سعر المنتج الأساسي.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Per-color images */}
+          {prodForm.images.length > 0 &&
+            prodForm.colors.split(',').map((s) => s.trim()).filter(Boolean).length > 0 && (
+              <div className="space-y-2 rounded-xl border border-[#E4E7E2] p-3">
+                <div className="text-xs font-bold text-[#252A28]">صور كل لون (تظهر عند اختيار اللون)</div>
+                {prodForm.colors
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .map((color) => (
+                    <div key={color} className="space-y-1">
+                      <span className="text-[11px] font-bold text-[#78827D]">{color}</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {prodForm.images.map((url, idx) => {
+                          const selected = (prodForm.colorImages[color] ?? []).includes(url);
+                          return (
+                            <button
+                              key={url + idx}
+                              type="button"
+                              onClick={() =>
+                                setProdForm((prev) => {
+                                  const current = prev.colorImages[color] ?? [];
+                                  const next = selected
+                                    ? current.filter((u) => u !== url)
+                                    : [...current, url];
+                                  return {
+                                    ...prev,
+                                    colorImages: { ...prev.colorImages, [color]: next },
+                                  };
+                                })
+                              }
+                              className={`w-11 h-11 rounded-lg overflow-hidden border-2 cursor-pointer ${
+                                selected ? 'border-[#153D35]' : 'border-[#E4E7E2] opacity-50'
+                              }`}
+                            >
+                              <ImageWithFallback
+                                src={url}
+                                alt={`${color} ${idx + 1}`}
+                                className="w-full h-full object-cover"
+                                fallbackTitle="صورة"
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                <p className="text-[11px] text-[#78827D]">اللون بدون صور محددة يعرض كل صور المنتج.</p>
+              </div>
+            )}
+
           <div className="space-y-2">
             <div className="text-xs font-bold text-[#252A28]">
               صور المنتج ({prodForm.images.length}/{planLimits.maxImagesPerProduct} حسب باقتك)
@@ -2798,7 +4113,7 @@ function PaymentReturnPanel({ onGoSubscriptions }: { onGoSubscriptions: () => vo
             ? 'لم تكتمل عملية الدفع. يمكنك المحاولة مرة أخرى من صفحة الاشتراكات.'
             : status === 'error'
             ? message || 'حدث خطأ غير متوقع أثناء التحقق.'
-            : 'نتحقق من نتيجة الدفع مع بوابة Karam Pay، انتظر لحظات ولا تغلق الصفحة.'}
+            : 'نتحقق من نتيجة الدفع مع بوابة PayUnit، انتظر لحظات ولا تغلق الصفحة.'}
         </p>
         {status !== 'loading' && status !== 'processing' && (
           <Button variant="primary" className="w-full" onClick={onGoSubscriptions}>

@@ -45,7 +45,7 @@ export interface SupabaseBootstrapPayload {
  * Fetches live marketplace entities from Supabase PostgreSQL when configured.
  * Returns null when Supabase environment variables are not connected yet.
  */
-export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapPayload | null> {
+async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayload | null> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return null;
 
@@ -1603,4 +1603,15 @@ export async function upsertMyNotificationPrefsInSupabase(prefs: NotificationPre
     updated_at: new Date().toISOString(),
   });
   return !error;
+}
+
+/**
+ * Boot fetch with one automatic retry: mobile networks in Gaza drop
+ * connections often enough that a single attempt can fail at app start.
+ */
+export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapPayload | null> {
+  const first = await fetchSupabaseMarketplaceDataOnce().catch(() => null);
+  if (first) return first;
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  return fetchSupabaseMarketplaceDataOnce().catch(() => null);
 }

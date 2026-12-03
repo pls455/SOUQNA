@@ -182,6 +182,7 @@ export function ImageWithFallback({
   className = '',
   fallbackTitle,
   fallbackSrc,
+  eager = false,
 }: {
   src?: string;
   alt: string;
@@ -189,6 +190,8 @@ export function ImageWithFallback({
   fallbackTitle?: string;
   /** Retried once when src fails (e.g. main image behind a missing thumb). */
   fallbackSrc?: string;
+  /** Above-the-fold images: skip lazy loading and the thumb swap. */
+  eager?: boolean;
 }) {
   const [failed, setFailed] = React.useState(false);
   const [retried, setRetried] = React.useState(false);
@@ -198,19 +201,25 @@ export function ImageWithFallback({
     setRetried(false);
   }, [src]);
 
-  if (failed && fallbackSrc && !retried) {
+  const thumb = eager ? '' : thumbUrlFor(src);
+  const effectiveSrc = thumb || src;
+  const effectiveFallback = fallbackSrc ?? (thumb ? src : undefined);
+
+  if (failed && effectiveFallback && !retried) {
     return (
       <img
-        src={fallbackSrc}
+        src={effectiveFallback}
         alt={alt}
         referrerPolicy="no-referrer"
+        loading={eager ? 'eager' : 'lazy'}
+        decoding="async"
         onError={() => setRetried(true)}
         className={className}
       />
     );
   }
 
-  if (!src || (failed && (!fallbackSrc || retried))) {
+  if (!src || (failed && (!effectiveFallback || retried))) {
     return (
       <div
         className={`bg-gradient-to-br from-[#E6EFEA] via-[#F0F4F1] to-[#F6F4EE] flex flex-col items-center justify-center text-[#153D35]/75 p-4 text-center ${className}`}
@@ -229,9 +238,12 @@ export function ImageWithFallback({
 
   return (
     <img
-      src={src}
+      src={effectiveSrc}
+      srcSet={thumb ? `${thumb} 1x, ${src} 2x` : undefined}
       alt={alt}
       referrerPolicy="no-referrer"
+      loading={eager ? 'eager' : 'lazy'}
+      decoding="async"
       onError={() => setFailed(true)}
       className={className}
     />

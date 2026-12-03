@@ -636,10 +636,17 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (deepLinkHandled.current || products.length === 0) return;
     const params = new URLSearchParams(window.location.search);
     const pid = params.get('product');
+    const scr = params.get('screen');
     if (pid && products.some((p) => p.id === pid)) {
       deepLinkHandled.current = true;
       openProduct(pid);
       params.delete('product');
+      const qs = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
+    } else if (scr === 'cart') {
+      deepLinkHandled.current = true;
+      setBuyerScreen('cart');
+      params.delete('screen');
       const qs = params.toString();
       window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
     }

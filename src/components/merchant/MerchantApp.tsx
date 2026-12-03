@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -32,7 +32,17 @@ import { GAZA_REGIONS } from '../../data/seedData';
 import { uploadMediaImage } from '../../services/cloudflareMedia';
 import { ImageCropper } from '../ui/ImageCropper';
 import { useMarketplace } from '../../store/MarketplaceContext';
-import { fetchStoreSalesAnalytics, type StoreSalesAnalytics } from '../../services/supabaseRepository';
+import {
+  fetchAdCampaignsForManagementFromSupabase,
+  fetchAdCreditFromSupabase,
+  fetchAdEventCountsFromSupabase,
+  fetchStoreSalesAnalytics,
+  requestAdCampaignInSupabase,
+  updateAdCampaignInSupabase,
+  type AdCampaignRow,
+  type AdCreditRow,
+  type StoreSalesAnalytics,
+} from '../../services/supabaseRepository';
 import type { Coupon, GazaRegion, OrderStatus, PlanTier, Product, ProductVariant } from '../../types/marketplace';
 import { buildStoreAnalyticsSeries } from '../../utils/analytics';
 import {
@@ -87,6 +97,7 @@ const MOBILE_MAIN_TABS = [
 // Reachable from the "المزيد" menu so every desktop section also exists on mobile.
 const MOBILE_MORE_TABS = [
   { id: 'reviews', label: 'المراجعات', icon: Star },
+  { id: 'ads', label: 'الإعلانات', icon: Megaphone },
   { id: 'coupons', label: 'الكوبونات', icon: Ticket },
   { id: 'subscriptions', label: 'الباقات والاشتراك', icon: CreditCard },
   { id: 'staff', label: 'فريق العمل', icon: Users },
@@ -125,6 +136,139 @@ function ReviewReplyForm({ initial, onSave }: { initial: string; onSave: (text: 
           {text.trim() ? (initial ? 'تحديث' : 'رد') : 'حذف الرد'}
         </Button>
       </div>
+    </div>
+  );
+}
+
+const AD_STATUS_LABELS: Record<string, string> = {
+  pending: 'بانتظار موافقة الإدارة',
+  active: 'نشط',
+  paused: 'متوقف مؤقتاً',
+  rejected: 'مرفوض',
+  ended: 'منتهي',
+};
+
+function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Product[] }) {
+  const { showToast } = useMarketplace();
+  const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
+  const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
+  const [counts, setCounts] = useState<Record<string, { impressions: number; clicks: number }>>({});
+  const [title, setTitle] = useState('');
+  const [productId, setProductId] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(() => {
+    void fetchAdCampaignsForManagementFromSupabase().then(setCampaigns);
+    void fetchAdCreditFromSupabase(storeId || undefined).then(setLedger);
+  }, [storeId]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  useEffect(() => {
+    if (!campaigns || campaigns.length === 0) return;
+    void fetchAdEventCountsFromSupabase(campaigns.map((c) => c.id)).then((c) => {
+      if (c) setCounts(c);
+    });
+  }, [campaigns]);
+
+  const balance = (ledger ?? []).reduce((sum, r) => sum + r.amount, 0);
+
+  return (
+    <div className="p-4 pb-24 space-y-4 max-w-3xl mx-auto w-full">
+      <h1 className="text-base font-extrabold text-[#252A28]">الإعلانات</h1>
+
+      <section className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-1">
+        <h2 className="text-xs font-extrabold text-[#153D35]">رصيدك الإعلاني</h2>
+        <p className="text-2xl font-extrabold text-[#252A28] tabular-nums">{balance} ₪</p>
+        <p className="text-[11px] text-[#78827D]">
+          الشحن يدوي عبر واتساب مع الإدارة وتسجّله الإدارة هنا. تسعير الإعلانات سيُحدد لاحقاً ولا يُخصم أي رصيد حالياً.
+        </p>
+        {(ledger ?? []).slice(0, 5).map((r) => (
+          <div key={r.id} className="flex items-center justify-between text-[11px] text-[#78827D] border-t border-[#E4E7E2] pt-1.5">
+            <span>{r.note || (r.kind === 'manual_credit' ? 'شحن رصيد' : 'تعديل')}</span>
+            <span className="font-bold tabular-nums">{r.amount > 0 ? `+${r.amount}` : r.amount} ₪ · {r.createdAt.slice(0, 10)}</span>
+          </div>
+        ))}
+      </section>
+
+      <section className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2.5">
+        <h2 className="text-xs font-extrabold text-[#153D35]">اطلب حملة إعلانية</h2>
+        <TextInput label="عنوان الحملة" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: تخفيضات نهاية الأسبوع" />
+        <label className="block space-y-1">
+          <span className="block text-[11px] font-bold text-[#252A28]">منتج محدد (اختياري — اتركه فارغاً لإعلان المتجر كاملاً)</span>
+          <select
+            value={productId}
+            onChange={(e) => setProductId(e.target.value)}
+            className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] p-2 text-xs cursor-pointer"
+          >
+            <option value="">المتجر كاملاً</option>
+            {products.filter((p) => !p.archived).map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </label>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={busy || !title.trim()}
+          onClick={() => {
+            setBusy(true);
+            void requestAdCampaignInSupabase(storeId, title.trim(), productId || undefined).then((ok) => {
+              showToast(ok ? 'أُرسل الطلب للإدارة للموافقة' : 'تعذر إرسال الطلب — حاول لاحقاً', ok ? 'success' : 'danger');
+              if (ok) {
+                setTitle('');
+                setProductId('');
+                reload();
+              }
+            }).finally(() => setBusy(false));
+          }}
+        >
+          إرسال الطلب
+        </Button>
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-xs font-extrabold text-[#252A28]">حملاتك</h2>
+        {!campaigns || campaigns.length === 0 ? (
+          <p className="text-xs text-[#78827D]">لا توجد حملات بعد.</p>
+        ) : (
+          campaigns.map((c) => {
+            const cc = counts[c.id];
+            const productName = c.productId ? products.find((p) => p.id === c.productId)?.name : null;
+            return (
+              <div key={c.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#252A28]">{c.title}</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">
+                    {AD_STATUS_LABELS[c.status] ?? c.status}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#78827D]">{productName ? `المنتج: ${productName}` : 'إعلان للمتجر كاملاً'}</p>
+                {cc && (
+                  <p className="text-[11px] text-[#78827D] tabular-nums">ظهور: {cc.impressions} · نقرات: {cc.clicks}</p>
+                )}
+                {c.adminNote && <p className="text-[11px] text-[#9A6E1B]">ملاحظة الإدارة: {c.adminNote}</p>}
+                {(c.status === 'active' || c.status === 'paused') && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      void updateAdCampaignInSupabase(c.id, { status: c.status === 'active' ? 'paused' : 'active' }).then((ok) => {
+                        showToast(ok ? 'تم التحديث' : 'تعذر التحديث', ok ? 'success' : 'danger');
+                        if (ok) reload();
+                      });
+                    }}
+                  >
+                    {c.status === 'active' ? 'إيقاف مؤقت' : 'استئناف'}
+                  </Button>
+                )}
+              </div>
+            );
+          })
+        )}
+      </section>
     </div>
   );
 }
@@ -191,7 +335,7 @@ export function MerchantApp() {
     ownerOnly: !isStaffLogin,
   };
   const canOpenScreen = (id: string) => {
-    if (id === 'products' || id === 'coupons') return can.products;
+    if (id === 'products' || id === 'coupons' || id === 'ads') return can.products;
     if (id === 'orders') return can.orders;
     if (id === 'analytics') return can.analytics;
     if (id === 'subscriptions' || id === 'staff' || id === 'settings') return can.ownerOnly;
@@ -2787,6 +2931,10 @@ export function MerchantApp() {
     );
   };
 
+  const renderAds = () => {
+    return <MerchantAdsPanel storeId={currentStore?.id ?? ''} products={storeProducts} />;
+  };
+
   const renderCoupons = () => {
     if (!currentStore) return null;
     const myCoupons = coupons.filter((c) => c.storeId === currentStore.id);
@@ -3206,6 +3354,8 @@ export function MerchantApp() {
         return renderAnalytics();
       case 'reviews':
         return renderReviews();
+      case 'ads':
+        return renderAds();
       case 'coupons':
         return renderCoupons();
       case 'subscriptions':
@@ -3264,6 +3414,7 @@ export function MerchantApp() {
           { id: 'orders', label: 'الطلبات' },
           { id: 'analytics', label: 'الإحصائيات والرسوم البيانية' },
           { id: 'reviews', label: 'المراجعات' },
+          { id: 'ads', label: 'الإعلانات' },
           { id: 'coupons', label: 'الكوبونات والعروض' },
           { id: 'subscriptions', label: 'الباقات والاشتراك' },
           { id: 'staff', label: 'فريق العمل' },

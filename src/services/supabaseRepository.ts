@@ -1615,3 +1615,171 @@ export async function fetchSupabaseMarketplaceData(): Promise<SupabaseBootstrapP
   await new Promise((resolve) => setTimeout(resolve, 900));
   return fetchSupabaseMarketplaceDataOnce().catch(() => null);
 }
+
+// ---------------------------------------------------------------------------
+// Phase 9: ads (structure + manual credit) and buyer referral tracking
+// ---------------------------------------------------------------------------
+
+export interface AdCampaignRow {
+  id: string;
+  storeId: string;
+  productId: string | null;
+  title: string;
+  status: 'pending' | 'active' | 'paused' | 'rejected' | 'ended';
+  startsAt: string | null;
+  endsAt: string | null;
+  adminNote: string | null;
+  createdAt: string;
+}
+
+function mapCampaign(row: Record<string, unknown>): AdCampaignRow {
+  return {
+    id: String(row.id),
+    storeId: String(row.store_id),
+    productId: row.product_id ? String(row.product_id) : null,
+    title: String(row.title || ''),
+    status: String(row.status || 'pending') as AdCampaignRow['status'],
+    startsAt: row.starts_at ? String(row.starts_at) : null,
+    endsAt: row.ends_at ? String(row.ends_at) : null,
+    adminNote: row.admin_note ? String(row.admin_note) : null,
+    createdAt: String(row.created_at || ''),
+  };
+}
+
+/** Active campaigns only (public badge data). */
+export async function fetchActiveAdCampaignsFromSupabase(): Promise<AdCampaignRow[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.from('ad_campaigns').select('*').eq('status', 'active').limit(100);
+  if (error || !data) return null;
+  return data.map((r) => mapCampaign(r as Record<string, unknown>));
+}
+
+/** Store member: all own campaigns. Admin: all campaigns. */
+export async function fetchAdCampaignsForManagementFromSupabase(): Promise<AdCampaignRow[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.from('ad_campaigns').select('*').order('created_at', { ascending: false }).limit(200);
+  if (error || !data) return null;
+  return data.map((r) => mapCampaign(r as Record<string, unknown>));
+}
+
+export async function requestAdCampaignInSupabase(
+  storeId: string,
+  title: string,
+  productId?: string
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('ad_campaigns').insert({
+    store_id: storeId,
+    title: title.slice(0, 120),
+    product_id: productId ?? null,
+  });
+  return !error;
+}
+
+export async function updateAdCampaignInSupabase(
+  campaignId: string,
+  patch: { status?: AdCampaignRow['status']; adminNote?: string; startsAt?: string | null; endsAt?: string | null }
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const row: Record<string, unknown> = {};
+  if (patch.status !== undefined) row.status = patch.status;
+  if (patch.adminNote !== undefined) row.admin_note = patch.adminNote;
+  if (patch.startsAt !== undefined) row.starts_at = patch.startsAt;
+  if (patch.endsAt !== undefined) row.ends_at = patch.endsAt;
+  const { error } = await client.from('ad_campaigns').update(row).eq('id', campaignId);
+  return !error;
+}
+
+export async function recordAdEventInSupabase(campaignId: string, kind: 'impression' | 'click'): Promise<void> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return;
+  await client.from('ad_events').insert({ campaign_id: campaignId, kind });
+}
+
+export async function fetchAdEventCountsFromSupabase(campaignIds: string[]): Promise<Record<string, { impressions: number; clicks: number }> | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client || campaignIds.length === 0) return null;
+  const { data, error } = await client.from('ad_events').select('campaign_id,kind').in('campaign_id', campaignIds).limit(5000);
+  if (error || !data) return null;
+  const counts: Record<string, { impressions: number; clicks: number }> = {};
+  for (const row of data) {
+    const id = String(row.campaign_id);
+    counts[id] = counts[id] ?? { impressions: 0, clicks: 0 };
+    if (row.kind === 'impression') counts[id].impressions += 1;
+    if (row.kind === 'click') counts[id].clicks += 1;
+  }
+  return counts;
+}
+
+export interface AdCreditRow {
+  id: string;
+  storeId: string;
+  amount: number;
+  kind: 'manual_credit' | 'adjustment';
+  note: string;
+  createdAt: string;
+}
+
+export async function fetchAdCreditFromSupabase(storeId?: string): Promise<AdCreditRow[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  let q = client.from('ad_credit_transactions').select('*').order('created_at', { ascending: false }).limit(200);
+  if (storeId) q = q.eq('store_id', storeId);
+  const { data, error } = await q;
+  if (error || !data) return null;
+  return data.map((row) => ({
+    id: String(row.id),
+    storeId: String(row.store_id),
+    amount: Number(row.amount || 0),
+    kind: String(row.kind) as AdCreditRow['kind'],
+    note: String(row.note || ''),
+    createdAt: String(row.created_at || ''),
+  }));
+}
+
+export async function recordAdCreditInSupabase(
+  storeId: string,
+  amount: number,
+  note: string
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { error } = await client.from('ad_credit_transactions').insert({
+    store_id: storeId,
+    amount,
+    kind: amount >= 0 ? 'manual_credit' : 'adjustment',
+    note: note.slice(0, 200),
+  });
+  return !error;
+}
+
+export async function ensureMyReferralCodeFromSupabase(): Promise<string | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.rpc('ensure_my_referral_code');
+  if (error) return null;
+  return data ? String(data) : null;
+}
+
+export async function attributeReferralInSupabase(code: string): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false, error: 'offline' };
+  const { data, error } = await client.rpc('attribute_referral', { p_code: code });
+  if (error) return { ok: false, error: error.message };
+  const payload = (data ?? {}) as { ok?: boolean; error?: string };
+  return { ok: Boolean(payload.ok), error: payload.error };
+}
+
+export async function fetchMyReferralCountFromSupabase(): Promise<number | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { count, error } = await client
+    .from('buyer_referrals')
+    .select('id', { count: 'exact', head: true });
+  if (error) return null;
+  return count ?? 0;
+}

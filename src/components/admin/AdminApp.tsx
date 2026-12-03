@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -35,12 +35,19 @@ import {
   Trash2,
   Users,
   X,
+  Megaphone,
 } from 'lucide-react';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import {
+  fetchAdCampaignsForManagementFromSupabase,
+  fetchAdCreditFromSupabase,
   fetchAdminTeam,
   fetchPlatformAnalytics,
+  recordAdCreditInSupabase,
   setAdminPermission,
+  updateAdCampaignInSupabase,
+  type AdCampaignRow,
+  type AdCreditRow,
   type AdminTeamMember,
   type PlatformAnalytics,
 } from '../../services/supabaseRepository';
@@ -119,6 +126,7 @@ const ADMIN_NAV_ITEMS: { id: AdminScreenId; label: string; icon: React.Component
   { id: 'users', label: 'المستخدمون', icon: Users },
   { id: 'products', label: 'المنتجات', icon: Package },
   { id: 'reports', label: 'مراجعة البلاغات', icon: AlertTriangle },
+  { id: 'ads', label: 'الحملات الإعلانية', icon: Megaphone },
   { id: 'orders-complaints', label: 'الطلبات والشكاوى', icon: MessageSquareWarning },
   { id: 'categories', label: 'التصنيفات', icon: FolderTree },
   { id: 'plans', label: 'الباقات والاشتراكات', icon: BarChart3 },
@@ -128,6 +136,129 @@ const ADMIN_NAV_ITEMS: { id: AdminScreenId; label: string; icon: React.Component
   { id: 'audit-log', label: 'سجل العمليات Audit Log', icon: Activity },
   { id: 'login', label: 'شاشة دخول الإدارة', icon: Lock },
 ];
+
+const AD_CAMPAIGN_STATUS_LABELS: Record<string, string> = {
+  pending: 'بانتظار الموافقة',
+  active: 'نشطة',
+  paused: 'متوقفة مؤقتاً',
+  rejected: 'مرفوضة',
+  ended: 'منتهية',
+};
+
+function AdminAdsPanel({ stores }: { stores: Store[] }) {
+  const { showToast } = useMarketplace();
+  const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
+  const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
+  const [creditStoreId, setCreditStoreId] = useState('');
+  const [creditAmount, setCreditAmount] = useState('');
+  const [creditNote, setCreditNote] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(() => {
+    void fetchAdCampaignsForManagementFromSupabase().then(setCampaigns);
+    void fetchAdCreditFromSupabase().then(setLedger);
+  }, []);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  const storeName = (id: string) => stores.find((st) => st.id === id)?.name ?? 'متجر غير معروف';
+  const setStatus = (id: string, status: AdCampaignRow['status']) => {
+    void updateAdCampaignInSupabase(id, {
+      status,
+      startsAt: status === 'active' ? new Date().toISOString() : undefined,
+    }).then((ok) => {
+      showToast(ok ? 'تم تحديث الحملة' : 'تعذر التحديث', ok ? 'success' : 'danger');
+      if (ok) reload();
+    });
+  };
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-extrabold text-[#252A28]">الحملات الإعلانية والرصيد</h1>
+
+      <section className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2.5">
+        <h2 className="text-sm font-extrabold text-[#153D35]">تسجيل شحن رصيد إعلاني (يدوي عبر واتساب)</h2>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+          <select
+            value={creditStoreId}
+            onChange={(e) => setCreditStoreId(e.target.value)}
+            className="rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] p-2 text-xs cursor-pointer"
+          >
+            <option value="">اختر المتجر</option>
+            {stores.filter((st) => st.status === 'approved').map((st) => (
+              <option key={st.id} value={st.id}>{st.name}</option>
+            ))}
+          </select>
+          <TextInput label="" type="number" value={creditAmount} onChange={(e) => setCreditAmount(e.target.value)} placeholder="المبلغ ₪" />
+          <TextInput label="" value={creditNote} onChange={(e) => setCreditNote(e.target.value)} placeholder="ملاحظة (مثال: حوالة واتساب)" />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy || !creditStoreId || !Number(creditAmount)}
+            onClick={() => {
+              setBusy(true);
+              void recordAdCreditInSupabase(creditStoreId, Number(creditAmount), creditNote.trim() || 'شحن رصيد').then((ok) => {
+                showToast(ok ? 'سُجّل الرصيد' : 'تعذر التسجيل', ok ? 'success' : 'danger');
+                if (ok) {
+                  setCreditAmount('');
+                  setCreditNote('');
+                  reload();
+                }
+              }).finally(() => setBusy(false));
+            }}
+          >
+            تسجيل
+          </Button>
+        </div>
+        <p className="text-[11px] text-[#78827D]">
+          التسعير لم يُحدد بعد: لا يوجد أي خصم تلقائي من الرصيد حالياً.
+        </p>
+        {(ledger ?? []).slice(0, 8).map((r) => (
+          <div key={r.id} className="flex items-center justify-between text-[11px] text-[#78827D] border-t border-[#E4E7E2] pt-1.5">
+            <span>{storeName(r.storeId)} · {r.note}</span>
+            <span className="font-bold tabular-nums">{r.amount > 0 ? `+${r.amount}` : r.amount} ₪ · {r.createdAt.slice(0, 10)}</span>
+          </div>
+        ))}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-extrabold text-[#252A28]">الحملات</h2>
+        {!campaigns || campaigns.length === 0 ? (
+          <p className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
+            لا توجد حملات إعلانية بعد.
+          </p>
+        ) : (
+          campaigns.map((c) => (
+            <div key={c.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-sm font-bold text-[#252A28]">{c.title}</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">
+                  {AD_CAMPAIGN_STATUS_LABELS[c.status] ?? c.status}
+                </span>
+              </div>
+              <p className="text-xs text-[#78827D]">
+                المتجر: {storeName(c.storeId)}{c.productId ? ' · إعلان منتج محدد' : ' · إعلان متجر كامل'}
+              </p>
+              <div className="flex items-center gap-2 flex-wrap">
+                {c.status === 'pending' && (
+                  <>
+                    <Button variant="secondary" size="sm" onClick={() => setStatus(c.id, 'active')}>موافقة وتفعيل</Button>
+                    <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'rejected')}>رفض</Button>
+                  </>
+                )}
+                {(c.status === 'active' || c.status === 'paused') && (
+                  <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'ended')}>إنهاء الحملة</Button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </section>
+    </div>
+  );
+}
 
 export function AdminApp() {
   const {
@@ -1265,6 +1396,10 @@ export function AdminApp() {
             </div>
           </div>
         );
+
+      // 7b. AD CAMPAIGNS
+      case 'ads':
+        return <AdminAdsPanel stores={stores} />;
 
       // 8. REPORTS
       case 'reports':

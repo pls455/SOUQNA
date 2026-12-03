@@ -319,6 +319,7 @@ export function ProductCard({
   onOpenProduct,
   onOpenStore,
   onQuickAdd,
+  sponsored = false,
 }: {
   product: Product;
   store?: Store;
@@ -327,6 +328,8 @@ export function ProductCard({
   onOpenProduct: () => void;
   onOpenStore?: () => void;
   onQuickAdd?: () => void;
+  /** Active paid campaign: show the "إعلان ممول" disclosure badge. */
+  sponsored?: boolean;
 }) {
   const [justAdded, setJustAdded] = useState(false);
 
@@ -359,6 +362,12 @@ export function ProductCard({
             fallbackTitle={product.name}
           />
         </button>
+
+        {sponsored && (
+          <span className="absolute top-2.5 right-2.5 px-2 py-1 rounded-lg bg-[#153D35]/90 text-white text-[10px] font-bold">
+            إعلان ممول
+          </span>
+        )}
 
         <motion.button
           type="button"

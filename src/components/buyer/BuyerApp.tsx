@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
@@ -113,6 +113,10 @@ export function BuyerApp() {
     markNotificationRead,
     notificationPrefs,
     setNotificationPref,
+    activeAdCampaigns,
+    recordAdEvent,
+    myReferralCode,
+    myReferralCount,
     clearCompare,
     toggleFavorite,
     searchHistory,
@@ -265,6 +269,45 @@ export function BuyerApp() {
   const [guestNotes, setGuestNotes] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
+
+  // Phase 9: promoted products/stores from active ad campaigns.
+  const sponsoredByProduct = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of activeAdCampaigns) {
+      if (c.productId) map.set(c.productId, c.id);
+    }
+    return map;
+  }, [activeAdCampaigns]);
+  const sponsoredByStore = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of activeAdCampaigns) {
+      if (!c.productId) map.set(c.storeId, c.id);
+    }
+    return map;
+  }, [activeAdCampaigns]);
+  const sponsoredCampaignFor = useCallback(
+    (p: { id: string; storeId: string }) => sponsoredByProduct.get(p.id) ?? sponsoredByStore.get(p.storeId) ?? null,
+    [sponsoredByProduct, sponsoredByStore]
+  );
+
+  const openProductTracked = useCallback(
+    (productId: string) => {
+      const pr = products.find((x) => x.id === productId);
+      const cid = pr ? sponsoredCampaignFor(pr) : null;
+      if (cid) recordAdEvent(cid, 'click');
+      openProduct(productId);
+    },
+    [products, sponsoredCampaignFor, recordAdEvent, openProduct]
+  );
+
+  // Record one impression per session for each promoted product shown on home.
+  useEffect(() => {
+    for (const pr of products) {
+      const cid = sponsoredCampaignFor(pr);
+      if (cid) recordAdEvent(cid, 'impression');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [products, sponsoredCampaignFor]);
   const [couponInput, setCouponInput] = useState('');
   const [couponBusy, setCouponBusy] = useState(false);
   const [couponError, setCouponError] = useState<string | null>(null);
@@ -614,10 +657,11 @@ export function BuyerApp() {
                   <ProductCard
                     key={p.id}
                     product={p}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
                     store={st}
                     isFavorite={favorites.includes(p.id)}
                     onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
                     onOpenStore={() => st && openStore(st.id)}
                     onQuickAdd={() => addToCart(quickAddPayload(p))}
                   />
@@ -641,11 +685,12 @@ export function BuyerApp() {
                 return (
                   <ProductCard
                     key={`mv-${p.id}`}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
                     product={p}
                     store={st}
                     isFavorite={favorites.includes(p.id)}
                     onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
                     onOpenStore={() => st && openStore(st.id)}
                   />
                 );
@@ -670,11 +715,12 @@ export function BuyerApp() {
                 return (
                   <ProductCard
                     key={`bs-${p.id}`}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
                     product={p}
                     store={st}
                     isFavorite={favorites.includes(p.id)}
                     onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
                     onOpenStore={() => st && openStore(st.id)}
                   />
                 );
@@ -697,11 +743,12 @@ export function BuyerApp() {
                 return (
                   <ProductCard
                     key={`rv-${p.id}`}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
                     product={p}
                     store={st}
                     isFavorite={favorites.includes(p.id)}
                     onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
                     onOpenStore={() => st && openStore(st.id)}
                   />
                 );
@@ -928,10 +975,11 @@ export function BuyerApp() {
                 <ProductCard
                   key={p.id}
                   product={p}
+                  sponsored={Boolean(sponsoredCampaignFor(p))}
                   store={st}
                   isFavorite={favorites.includes(p.id)}
                   onToggleFavorite={() => toggleFavorite(p.id)}
-                  onOpenProduct={() => openProduct(p.id)}
+                  onOpenProduct={() => openProductTracked(p.id)}
                   onOpenStore={() => st && openStore(st.id)}
                   onQuickAdd={() =>
                     addToCart(quickAddPayload(p))
@@ -1217,10 +1265,11 @@ export function BuyerApp() {
                   <ProductCard
                     key={p.id}
                     product={p}
+                    sponsored={Boolean(sponsoredCampaignFor(p))}
                     store={st}
                     isFavorite={favorites.includes(p.id)}
                     onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProduct(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
                     onOpenStore={() => st && openStore(st.id)}
                   />
                 );
@@ -1740,6 +1789,7 @@ export function BuyerApp() {
                   <ProductCard
                     key={sp.id}
                     product={sp}
+                    sponsored={Boolean(sponsoredCampaignFor(sp))}
                     store={storeMap.get(sp.storeId)}
                     isFavorite={favorites.includes(sp.id)}
                     onToggleFavorite={() => toggleFavorite(sp.id)}
@@ -1971,10 +2021,11 @@ export function BuyerApp() {
               <ProductCard
                 key={p.id}
                 product={p}
+                sponsored={Boolean(sponsoredCampaignFor(p))}
                 store={store}
                 isFavorite={favorites.includes(p.id)}
                 onToggleFavorite={() => toggleFavorite(p.id)}
-                onOpenProduct={() => openProduct(p.id)}
+                onOpenProduct={() => openProductTracked(p.id)}
                 onQuickAdd={() => addToCart(quickAddPayload(p))}
               />
             ))}
@@ -2854,6 +2905,36 @@ export function BuyerApp() {
         )}
 
         {/* Account tabs */}
+        {buyerAccount.signedIn && myReferralCode && (
+          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-extrabold text-[#252A28]">كود الإحالة الخاص بك</h3>
+              <span className="text-[11px] text-[#78827D] tabular-nums">أحلت {myReferralCount}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 text-center rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] py-2 text-sm font-extrabold tracking-widest text-[#153D35]">
+                {myReferralCode}
+              </code>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const url = `${window.location.origin}/?ref=${myReferralCode}`;
+                  navigator.clipboard
+                    ?.writeText(url)
+                    .then(() => showToast('نُسخ رابط الإحالة', 'success'))
+                    .catch(() => showToast(url, 'info'));
+                }}
+              >
+                نسخ الرابط
+              </Button>
+            </div>
+            <p className="text-[10px] text-[#78827D]">
+              شارك الرابط مع أصدقائك — يُسجَّل انضمامهم عبرك. برنامج المكافآت سيُعلن لاحقاً.
+            </p>
+          </div>
+        )}
+
         <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
           {[
             { id: 'orders', label: 'الطلبات' },
@@ -2921,10 +3002,11 @@ export function BuyerApp() {
                 <ProductCard
                   key={p.id}
                   product={p}
+                  sponsored={Boolean(sponsoredCampaignFor(p))}
                   store={storeMap.get(p.storeId)}
                   isFavorite={true}
                   onToggleFavorite={() => toggleFavorite(p.id)}
-                  onOpenProduct={() => openProduct(p.id)}
+                  onOpenProduct={() => openProductTracked(p.id)}
                 />
               ))}
             </div>

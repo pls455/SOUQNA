@@ -1,5 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  attributeReferralInSupabase,
+  ensureMyReferralCodeFromSupabase,
+  fetchActiveAdCampaignsFromSupabase,
+  fetchMyReferralCountFromSupabase,
+  recordAdEventInSupabase,
+  type AdCampaignRow,
   fetchMyNotificationPrefsFromSupabase,
   fetchMyNotificationsFromSupabase,
   markNotificationReadInSupabase,
@@ -247,6 +253,11 @@ interface MarketplaceContextValue {
   refreshNotifications: () => Promise<void>;
   notificationPrefs: NotificationPrefs;
   setNotificationPref: (key: keyof NotificationPrefs, value: boolean) => void;
+  /** Active ad campaigns (public). Used for the "إعلان ممول" badge. */
+  activeAdCampaigns: AdCampaignRow[];
+  recordAdEvent: (campaignId: string, kind: 'impression' | 'click') => void;
+  myReferralCode: string | null;
+  myReferralCount: number;
   submitStoreRating: (
     orderId: string,
     rating: number,
@@ -332,6 +343,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   });
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [activeAdCampaigns, setActiveAdCampaigns] = useState<AdCampaignRow[]>([]);
+  const [myReferralCode, setMyReferralCode] = useState<string | null>(null);
+  const [myReferralCount, setMyReferralCount] = useState(0);
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>({ ...DEFAULT_NOTIFICATION_PREFS });
   const [searchHistory, setSearchHistory] = useState<string[]>(initialSnap.searchHistory);
   const [cartsByStore, setCartsByStore] = useState<Record<string, CartItem[]>>(initialSnap.cartsByStore);
@@ -1886,6 +1900,67 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     void refreshNotifications();
   }, [refreshNotifications]);
 
+  // Active ad campaigns drive the public "إعلان ممول" badge.
+  useEffect(() => {
+    void fetchActiveAdCampaignsFromSupabase().then((rows) => {
+      if (rows) setActiveAdCampaigns(rows);
+    });
+  }, []);
+
+  // Ad event recording, deduped per session per campaign+kind.
+  const recordAdEvent = useCallback((campaignId: string, kind: 'impression' | 'click') => {
+    try {
+      const key = `souqna_ad_ev_${kind}_${campaignId}`;
+      if (window.sessionStorage.getItem(key)) return;
+      window.sessionStorage.setItem(key, '1');
+    } catch {
+      /* ignore storage errors */
+    }
+    void recordAdEventInSupabase(campaignId, kind);
+  }, []);
+
+  // Referral: capture ?ref= once, attribute after sign-in, load my code.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const code = new URLSearchParams(window.location.search).get('ref');
+    if (code) {
+      try {
+        window.localStorage.setItem('souqna_ref', code);
+      } catch {
+        /* ignore */
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!buyerAccount.signedIn) {
+      setMyReferralCode(null);
+      setMyReferralCount(0);
+      return;
+    }
+    void ensureMyReferralCodeFromSupabase().then((code) => setMyReferralCode(code));
+    void fetchMyReferralCountFromSupabase().then((count) => {
+      if (count !== null) setMyReferralCount(count);
+    });
+    let pending: string | null = null;
+    try {
+      pending = window.localStorage.getItem('souqna_ref');
+    } catch {
+      /* ignore */
+    }
+    if (pending) {
+      void attributeReferralInSupabase(pending).then((res) => {
+        if (res.ok || res.error === 'already_attributed') {
+          try {
+            window.localStorage.removeItem('souqna_ref');
+          } catch {
+            /* ignore */
+          }
+        }
+      });
+    }
+  }, [buyerAccount.signedIn]);
+
   const markNotificationRead = (notificationId: string) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === notificationId ? { ...n, readAt: new Date().toISOString() } : n))
@@ -2053,6 +2128,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         refreshNotifications,
         notificationPrefs,
         setNotificationPref,
+        activeAdCampaigns,
+        recordAdEvent,
+        myReferralCode,
+        myReferralCount,
         submitStoreRating,
         ratedOrderIds,
         updateOrderStatus,

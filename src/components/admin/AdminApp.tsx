@@ -66,6 +66,7 @@ import {
   TextInput,
   VerifiedBadge,
 } from '../ui/DesignSystemKit';
+import { StoreDetail } from './StoreDetail';
 import { PageTransition, SmoothMenuOverlay } from '../ui/MotionPrimitives';
 import { getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail } from '../../lib/supabaseClient';
 import { uploadMediaImage } from '../../services/cloudflareMedia';
@@ -198,6 +199,7 @@ export function AdminApp() {
   const STORES_PAGE_SIZE = 10;
   const [storeFilter, setStoreFilter] = useState<'all' | 'verified' | 'unverified' | 'suspended'>('all');
   const [storePage, setStorePage] = useState(1);
+  const [detailStoreId, setDetailStoreId] = useState<string | null>(null);
 
   // Categories & Coupons forms
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -732,6 +734,34 @@ export function AdminApp() {
 
       // 5. STORES MANAGEMENT (VERIFIED vs UNVERIFIED + EXPLICIT CONFIRMATION)
       case 'stores': {
+        const detailStore = detailStoreId ? stores.find((x) => x.id === detailStoreId) : undefined;
+        if (detailStore) {
+          return (
+            <StoreDetail
+              store={detailStore}
+              products={products}
+              orders={orders}
+              reports={reports}
+              problemReports={problemReports}
+              complaints={complaints}
+              payments={payments}
+              auditLogs={auditLogs}
+              onBack={() => setDetailStoreId(null)}
+              onToggleVerified={() => toggleStoreVerification(detailStore.id)}
+              onSuspend={() => {
+                setStoreActionReason('');
+                setStoreActionModal({ store: detailStore, nextStatus: 'suspended' });
+              }}
+              onArchive={() => {
+                setStoreActionReason('');
+                setStoreActionModal({ store: detailStore, nextStatus: 'archived' });
+              }}
+              onReactivate={() => updateStoreStatus(detailStore.id, 'approved', 'إعادة تفعيل المتجر من الإدارة')}
+              onToggleProductHidden={(p) => updateProduct(p.id, { archived: !p.archived })}
+              onOpenReports={() => setAdminScreen('reports')}
+            />
+          );
+        }
         const filteredStores = stores.filter((s) => {
           if (storeFilter === 'verified' && !s.verified) return false;
           if (storeFilter === 'unverified' && s.verified) return false;
@@ -806,7 +836,13 @@ export function AdminApp() {
                   {paginate(filteredStores, storePage, STORES_PAGE_SIZE).map((st) => (
                     <tr key={st.id}>
                       <td className="py-3 px-4">
-                        <div className="font-bold text-[#252A28]">{st.name}</div>
+                        <button
+                          type="button"
+                          onClick={() => setDetailStoreId(st.id)}
+                          className="font-bold text-[#153D35] underline-offset-2 hover:underline cursor-pointer text-right"
+                        >
+                          {st.name}
+                        </button>
                         <div className="text-[11px] text-[#78827D]" dir="ltr">
                           @{st.username}
                         </div>
@@ -838,6 +874,9 @@ export function AdminApp() {
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex flex-wrap gap-1.5">
+                          <Button size="sm" variant="primary" onClick={() => setDetailStoreId(st.id)}>
+                            التفاصيل
+                          </Button>
                           <Button
                             size="sm"
                             variant="secondary"

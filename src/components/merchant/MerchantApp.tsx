@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { GAZA_REGIONS } from '../../data/seedData';
 import { uploadMediaImage } from '../../services/cloudflareMedia';
+import { ImageCropper } from '../ui/ImageCropper';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import type { GazaRegion, OrderStatus, PlanTier, Product } from '../../types/marketplace';
 import { buildStoreAnalyticsSeries } from '../../utils/analytics';
@@ -217,12 +218,12 @@ export function MerchantApp() {
   const [latestSubmittedAppId, setLatestSubmittedAppId] = useState<string>('');
   const [uploadingImage, setUploadingImage] = useState(false);
 
-  const handleImageFileSelect = async (
-    file: File | undefined,
-    folder: 'products' | 'stores' | 'proofs',
+  type UploadFolder = 'products' | 'stores' | 'proofs';
+  const doImageUpload = async (
+    file: File,
+    folder: UploadFolder,
     onLoaded: (url: string, fileName: string) => void
   ) => {
-    if (!file) return;
     setUploadingImage(true);
     const result = await uploadMediaImage(file, folder);
     setUploadingImage(false);
@@ -237,6 +238,29 @@ export function MerchantApp() {
         : 'تم تجهيز الصورة للمعاينة (اربط Cloudflare R2 للنشر السحابي)',
       'success'
     );
+  };
+
+  // Images pass through a crop step first (aspect = how customers will see it).
+  const [cropRequest, setCropRequest] = useState<{
+    file: File;
+    aspect: number;
+    title: string;
+    folder: UploadFolder;
+    onLoaded: (url: string, fileName: string) => void;
+  } | null>(null);
+
+  const handleImageFileSelect = async (
+    file: File | undefined,
+    folder: UploadFolder,
+    onLoaded: (url: string, fileName: string) => void,
+    crop?: { aspect: number; title: string }
+  ) => {
+    if (!file) return;
+    if (crop && file.type.startsWith('image/') && file.type !== 'image/gif') {
+      setCropRequest({ file, folder, onLoaded, ...crop });
+      return;
+    }
+    await doImageUpload(file, folder, onLoaded);
   };
 
   // Product management states
@@ -703,13 +727,20 @@ export function MerchantApp() {
                   type="file"
                   accept="image/*"
                   className="hidden"
-                  onChange={(e) =>
-                    void handleImageFileSelect(e.target.files?.[0], 'stores', (dataUrl) => {
-                      setAppLogoPreview(dataUrl);
-                      setAppLogoUploaded(true);
-                      showToast('تم تحميل شعار المتجر', 'success');
-                    })
-                  }
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleImageFileSelect(
+                      f,
+                      'stores',
+                      (dataUrl) => {
+                        setAppLogoPreview(dataUrl);
+                        setAppLogoUploaded(true);
+                        showToast('تم تحميل شعار المتجر', 'success');
+                      },
+                      { aspect: 1, title: 'اضبط شعار المتجر (مربع)' }
+                    );
+                  }}
                 />
                 {appLogoPreview ? (
                   <img src={appLogoPreview} alt="معاينة الشعار" className="w-9 h-9 rounded-lg object-cover border border-[#E4E7E2]" />
@@ -728,13 +759,20 @@ export function MerchantApp() {
                   type="file"
                   accept="image/*"
                   className="hidden"
-                  onChange={(e) =>
-                    void handleImageFileSelect(e.target.files?.[0], 'stores', (dataUrl) => {
-                      setAppCoverPreview(dataUrl);
-                      setAppCoverUploaded(true);
-                      showToast('تم تحميل صورة الغلاف', 'success');
-                    })
-                  }
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleImageFileSelect(
+                      f,
+                      'stores',
+                      (dataUrl) => {
+                        setAppCoverPreview(dataUrl);
+                        setAppCoverUploaded(true);
+                        showToast('تم تحميل صورة الغلاف', 'success');
+                      },
+                      { aspect: 16 / 9, title: 'اضبط صورة الغلاف (عريضة)' }
+                    );
+                  }}
                 />
                 {appCoverPreview ? (
                   <img src={appCoverPreview} alt="معاينة الغلاف" className="w-14 h-9 rounded-lg object-cover border border-[#E4E7E2]" />
@@ -2290,6 +2328,24 @@ export function MerchantApp() {
 
   return (
     <div className="min-h-[100dvh] flex flex-col justify-between bg-[#F6F4EE] max-w-5xl mx-auto w-full">
+      {cropRequest && (
+        <ImageCropper
+          file={cropRequest.file}
+          aspect={cropRequest.aspect}
+          title={cropRequest.title}
+          onCancel={() => setCropRequest(null)}
+          onSkip={() => {
+            const r = cropRequest;
+            setCropRequest(null);
+            void doImageUpload(r.file, r.folder, r.onLoaded);
+          }}
+          onConfirm={(cropped) => {
+            const r = cropRequest;
+            setCropRequest(null);
+            void doImageUpload(cropped, r.folder, r.onLoaded);
+          }}
+        />
+      )}
       {isOffline && (
         <div className="p-3 pb-0">
           <OfflineBanner onReconnect={() => window.location.reload()} />
@@ -2499,15 +2555,22 @@ export function MerchantApp() {
                     accept="image/jpeg,image/png,image/webp,image/avif"
                     disabled={uploadingImage}
                     className="hidden"
-                    onChange={(e) =>
-                      void handleImageFileSelect(e.target.files?.[0], 'products', (url) => {
-                        setProdForm((prev) =>
-                          prev.images.length < planLimits.maxImagesPerProduct
-                            ? { ...prev, images: [...prev.images, url] }
-                            : prev
-                        );
-                      })
-                    }
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleImageFileSelect(
+                        f,
+                        'products',
+                        (url) => {
+                          setProdForm((prev) =>
+                            prev.images.length < planLimits.maxImagesPerProduct
+                              ? { ...prev, images: [...prev.images, url] }
+                              : prev
+                          );
+                        },
+                        { aspect: 4 / 3, title: 'اضبط صورة المنتج (كما تظهر للزبون)' }
+                      );
+                    }}
                   />
                 </label>
               </>

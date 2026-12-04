@@ -77,7 +77,7 @@ import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitiv
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
 import { MerchantStartCards } from './MerchantStartCards';
 import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
-import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
+import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, isRecoveryPending, requestPasswordReset, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import {
   fetchPlanChangeQuote,
@@ -385,7 +385,7 @@ export function MerchantApp() {
     }
     let active = true;
     void client.auth.getUser().then(({ data }) => {
-      if (active) setNeedsPassword(data.user?.user_metadata?.needs_password === true);
+      if (active) setNeedsPassword(data.user?.user_metadata?.needs_password === true || isRecoveryPending());
     });
     return () => {
       active = false;
@@ -422,6 +422,8 @@ export function MerchantApp() {
   const [loginLoading, setLoginLoading] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState('');
 
   // Onboarding form
   const [appStoreName, setAppStoreName] = useState('');
@@ -910,16 +912,25 @@ export function MerchantApp() {
             />
             {forgotSent && (
               <div className="bg-[#E6EFEA] text-[#153D35] rounded-xl p-3 text-xs font-semibold">
-                تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.
+                إن كان هذا البريد مسجلاً لدينا فسيصلك رابط استعادة كلمة المرور خلال دقائق. تحقق أيضاً من البريد المزعج.
               </div>
             )}
             <Button
               variant="primary"
               className="w-full"
-              onClick={() => setForgotSent(true)}
+              disabled={forgotLoading || !forgotEmail.trim()}
+              onClick={async () => {
+                setForgotLoading(true);
+                setForgotError('');
+                const res = await requestPasswordReset(forgotEmail);
+                setForgotLoading(false);
+                if (res.ok) setForgotSent(true);
+                else setForgotError(res.error || 'تعذر إرسال الرابط.');
+              }}
             >
-              إرسال رابط الاستعادة
+              {forgotLoading ? 'جارٍ الإرسال...' : 'إرسال رابط الاستعادة'}
             </Button>
+            {forgotError && <div className="text-xs font-semibold text-[#B54747]">{forgotError}</div>}
           </div>
         )}
 
@@ -3895,7 +3906,7 @@ export function MerchantApp() {
         </div>
       )}
 
-      <ModalDialog open={needsPassword} title="عيّن كلمة مرور حسابك" onClose={() => undefined}>
+      <ModalDialog open={needsPassword} title={isRecoveryPending() ? 'اختر كلمة مرور جديدة' : 'عيّن كلمة مرور حسابك'} onClose={() => undefined}>
         <form
           className="space-y-3"
           onSubmit={async (e) => {
@@ -3916,7 +3927,7 @@ export function MerchantApp() {
             showToast('تم حفظ كلمة المرور. يمكنك الدخول بها لاحقاً.', 'success');
           }}
         >
-          <p className="text-xs text-[#78827D]">تمت دعوتك للانضمام إلى فريق المتجر. اختر كلمة مرور لتسجيل الدخول بها لاحقاً.</p>
+          <p className="text-xs text-[#78827D]">{isRecoveryPending() ? 'اختر كلمة مرور جديدة لحسابك.' : 'تمت دعوتك للانضمام إلى فريق المتجر. اختر كلمة مرور لتسجيل الدخول بها لاحقاً.'}</p>
           <TextInput label="كلمة المرور الجديدة" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
           <Button variant="primary" type="submit" className="w-full" disabled={passwordSaving}>
             {passwordSaving ? 'جارٍ الحفظ...' : 'حفظ كلمة المرور'}

@@ -78,6 +78,7 @@ import {
   StatusBadge,
   StoreCard,
   TextInput,
+  PasswordInput,
   VerifiedBadge,
 } from '../ui/DesignSystemKit';
 import {
@@ -200,6 +201,7 @@ export function BuyerApp() {
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
+  const [authPassword2, setAuthPassword2] = useState('');
   const [authName, setAuthName] = useState('');
   const [authPhone, setAuthPhone] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
@@ -214,6 +216,10 @@ export function BuyerApp() {
     }
     if (authMode === 'signup' && !authName.trim()) {
       setAuthError('أدخل الاسم الكامل.');
+      return;
+    }
+    if (authMode === 'signup' && authPassword !== authPassword2) {
+      setAuthError('كلمتا المرور غير متطابقتين.');
       return;
     }
     setAuthBusy(true);
@@ -2896,14 +2902,23 @@ export function BuyerApp() {
               placeholder="البريد الإلكتروني"
               className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
             />
-            <input
-              type="password"
+            <PasswordInput
               dir="ltr"
               value={authPassword}
               onChange={(e) => setAuthPassword(e.target.value)}
               placeholder="كلمة المرور"
               className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
             />
+            {authMode === 'signup' && (
+              <PasswordInput
+                dir="ltr"
+                value={authPassword2}
+                onChange={(e) => setAuthPassword2(e.target.value)}
+                placeholder="تأكيد كلمة المرور"
+                autoComplete="new-password"
+                className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
+              />
+            )}
             {authMode === 'signup' && (
               <input
                 type="tel"

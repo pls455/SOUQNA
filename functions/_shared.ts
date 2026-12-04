@@ -265,3 +265,16 @@ export async function createSubscriptionPayment(
     },
   };
 }
+
+/** Sends one plain-text email through Resend. Returns false when mail is not configured or fails. */
+export async function sendMail(env: Env, to: string[], subject: string, text: string): Promise<boolean> {
+  const apiKey = env.RESEND_API_KEY?.trim() || '';
+  const from = env.MAIL_FROM?.trim() || '';
+  if (env.MAIL_PROVIDER?.trim().toLowerCase() !== 'resend' || !apiKey || !from) return false;
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to, subject: subject.replace(/[\r\n]+/g, ' ').slice(0, 140), text }),
+  }).catch(() => null);
+  return !!res && res.ok;
+}

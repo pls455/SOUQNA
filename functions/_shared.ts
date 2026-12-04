@@ -1,9 +1,4 @@
 export type Env = {
-  KARAM_PAY_API_URL?: string;
-  KARAM_PAY_ENABLED?: string;
-  KARAM_PAY_API_KEY?: string;
-  KARAM_PAY_WEBHOOK_SECRET?: string;
-  PAYUNIT_ACTIVATION_SECRET?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   PUSH_SEND_SECRET?: string;
@@ -30,10 +25,6 @@ export function json(data: unknown, status = 200, headers: HeadersInit = {}) {
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers },
   });
-}
-
-export function envFlag(value: string | undefined) {
-  return value?.trim().toLowerCase() === 'true';
 }
 
 export function appBaseUrl(ctx: PagesContext) {

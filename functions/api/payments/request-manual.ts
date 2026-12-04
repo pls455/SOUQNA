@@ -1,4 +1,4 @@
-import { checkRateLimit, createSubscriptionPayment, envFlag, json, PagesContext, parseBillingPeriod, verifySupabaseBearer } from '../../_shared';
+import { checkRateLimit, createSubscriptionPayment, json, PagesContext, parseBillingPeriod, verifySupabaseBearer } from '../../_shared';
 
 /**
  * Manual (WhatsApp) plan payment request.
@@ -43,6 +43,5 @@ export const onRequestPost = async (ctx: PagesContext) => {
     kind: p.kind,
     ...(p.kind === 'upgrade' ? { remainingDays: p.remaining_days, totalDays: p.total_days, endDate: p.current_end_date } : {}),
     ...(p.discount_percent ? { discountPercent: p.discount_percent, discountSource: p.discount_source, discountMonths: p.discount_months } : {}),
-    karamPayEnabled: envFlag(ctx.env.KARAM_PAY_ENABLED),
   });
 };

@@ -28,7 +28,6 @@ export interface ManualPlanPaymentResponse {
   endDate?: string;
   discountPercent?: number;
   discountMonths?: number;
-  karamPayEnabled: boolean;
   error?: string;
 }
 

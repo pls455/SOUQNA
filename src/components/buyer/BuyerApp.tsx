@@ -2944,36 +2944,6 @@ export function BuyerApp() {
         )}
 
         {/* Account tabs */}
-        {buyerAccount.signedIn && myReferralCode && (
-          <div className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-extrabold text-[#252A28]">كود الإحالة الخاص بك</h3>
-              <span className="text-[11px] text-[#78827D] tabular-nums">أحلت {myReferralCount}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 text-center rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] py-2 text-sm font-extrabold tracking-widest text-[#153D35]">
-                {myReferralCode}
-              </code>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  const url = `${window.location.origin}/?ref=${myReferralCode}`;
-                  navigator.clipboard
-                    ?.writeText(url)
-                    .then(() => showToast('نُسخ رابط الإحالة', 'success'))
-                    .catch(() => showToast(url, 'info'));
-                }}
-              >
-                نسخ الرابط
-              </Button>
-            </div>
-            <p className="text-[10px] text-[#78827D]">
-              شارك الرابط مع أصدقائك، ويُسجَّل انضمامهم عبرك.
-            </p>
-          </div>
-        )}
-
         <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
           {[
             { id: 'orders', label: 'الطلبات' },

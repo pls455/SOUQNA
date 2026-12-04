@@ -1030,22 +1030,27 @@ export function AdminApp() {
                   <Button
                     variant="gold"
                     className="w-full"
-                    onClick={() =>
-                      reviewStoreApplication(app.id, 'needs_info', {
-                        reason: decisionNote || 'يرجى استكمال بيانات المتجر.',
-                      })
-                    }
+                    onClick={() => {
+                      if (!decisionNote.trim()) {
+                        showToast('اكتب ما المطلوب من صاحب المتجر قبل الإرسال', 'danger');
+                        return;
+                      }
+                      reviewStoreApplication(app.id, 'needs_info', { reason: decisionNote.trim() });
+                    }}
                   >
                     طلب استكمال البيانات
                   </Button>
                   <Button
                     variant="danger"
                     className="w-full"
-                    onClick={() =>
-                      reviewStoreApplication(app.id, 'rejected', {
-                        reason: decisionNote || 'البيانات المقدّمة غير كافية.',
-                      })
-                    }
+                    onClick={() => {
+                      if (!decisionNote.trim()) {
+                        showToast('اكتب سبب الرفض أولاً، سيصل لصاحب الطلب', 'danger');
+                        return;
+                      }
+                      if (!window.confirm(`رفض طلب متجر "${app.storeName}"؟\n\nالسبب: ${decisionNote.trim()}\n\nسيصل السبب لصاحب الطلب بالبريد.`)) return;
+                      reviewStoreApplication(app.id, 'rejected', { reason: decisionNote.trim() });
+                    }}
                   >
                     رفض الطلب
                   </Button>

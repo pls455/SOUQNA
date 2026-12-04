@@ -68,17 +68,18 @@ export const onRequestPost = async (ctx: PagesContext) => {
     'Content-Type': 'application/json',
   };
 
-  const invite = await fetch(`${supabaseUrl}/auth/v1/invite`, {
+  const invite = await fetch(`${supabaseUrl}/auth/v1/admin/generate_link`, {
     method: 'POST',
     headers: admin,
     body: JSON.stringify({
+      type: 'invite',
       email,
       data: { full_name: name, needs_password: true, invited_to_store: storeId },
       redirect_to: `${appBaseUrl(ctx)}/seller`,
     }),
   });
-  const invited = (await invite.json().catch(() => ({}))) as { id?: string; msg?: string; message?: string; error_description?: string };
-  if (!invite.ok || !invited.id) {
+  const invited = (await invite.json().catch(() => ({}))) as { id?: string; hashed_token?: string; msg?: string; message?: string; error_description?: string };
+  if (!invite.ok || !invited.id || !invited.hashed_token) {
     const msg = `${invited.msg || invited.message || invited.error_description || ''}`.toLowerCase();
     if (msg.includes('already') || msg.includes('registered') || msg.includes('exists')) {
       return json({ ok: false, error: 'هذا البريد مسجّل مسبقاً في سوقنا. استخدم بريداً جديداً للموظف.' }, 409);
@@ -105,20 +106,26 @@ export const onRequestPost = async (ctx: PagesContext) => {
     const dup = insert.status === 409;
     return json({ ok: false, error: dup ? 'هذا الموظف مضاف مسبقاً.' : 'تعذر حفظ الموظف.' }, dup ? 409 : 500);
   }
-  // Arabic heads-up (the Supabase invite email carries the sign-in link).
+  // One single email: who added you, your role, and the link to set a password.
   const storeName = (await supabaseRest(ctx, `stores?id=eq.${storeId}&select=name`))?.data as Array<{ name?: string }> | undefined;
+  const link = `${appBaseUrl(ctx)}/auth/confirm?token_hash=${encodeURIComponent(invited.hashed_token)}&type=invite&next=${encodeURIComponent('/seller')}`;
   const teamMail = renderEmail({
     preheader: 'تمت إضافتك إلى فريق متجر في سوقنا.',
     title: 'تمت إضافتك إلى فريق متجر',
     greeting: `مرحباً ${name}،`,
     paragraphs: [
       `تمت إضافتك بصفة "${role}" في متجر "${storeName?.[0]?.name || ''}" على سوقنا.`,
-      'ستصلك رسالة منفصلة فيها رابط لتعيين كلمة المرور. بعدها ادخل إلى لوحة التاجر من الزر أدناه.',
+      'اضغط الزر لتعيين كلمة المرور والدخول إلى لوحة التاجر.',
     ],
-    button: { label: 'فتح لوحة التاجر', url: `${appBaseUrl(ctx)}/seller` },
+    button: { label: 'تعيين كلمة المرور والدخول', url: link },
     note: 'إذا لم تكن تتوقع هذه الدعوة، تجاهل هذه الرسالة.',
   });
-  await sendMail(ctx.env, [email], 'تمت إضافتك كموظف في متجر على سوقنا', teamMail.text, teamMail.html);
+  const mailed = await sendMail(ctx.env, [email], 'تمت إضافتك كموظف في متجر على سوقنا', teamMail.text, teamMail.html);
+  if (!mailed) {
+    await fetch(`${supabaseUrl}/rest/v1/staff_members?user_id=eq.${invited.id}`, { method: 'DELETE', headers: admin }).catch(() => null);
+    await fetch(`${supabaseUrl}/auth/v1/admin/users/${invited.id}`, { method: 'DELETE', headers: admin }).catch(() => null);
+    return json({ ok: false, error: 'تعذر إرسال بريد الدعوة.' }, 502);
+  }
   const saved = (await insert.json().catch(() => [])) as Array<{ id?: string }>;
   return json({ ok: true, staffId: saved[0]?.id ?? null });
 };

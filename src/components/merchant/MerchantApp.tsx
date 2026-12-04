@@ -698,7 +698,7 @@ export function MerchantApp() {
   const emptyCouponForm = {
     code: '',
     discountType: 'percent' as 'percent' | 'fixed',
-    discountPercent: '10',
+    discountPercent: '',
     discountValue: '',
     scope: 'store' as 'store' | 'product' | 'category',
     targetId: '',
@@ -3190,6 +3190,7 @@ export function MerchantApp() {
               <TextInput
                 label="النسبة (%)"
                 type="number"
+                placeholder="مثال: 10"
                 value={couponForm.discountPercent}
                 onChange={(e) => setCouponForm({ ...couponForm, discountPercent: e.target.value })}
               />

@@ -1001,6 +1001,23 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       )
     );
     await updateStoreApplicationStatusInSupabase(appId, decision, options?.reason);
+    // Email the applicant about the decision (best effort, never blocks the admin).
+    if (isSupabaseConfigured) {
+      void (async () => {
+        try {
+          const { data } = (await getSupabaseClient()?.auth.getSession()) || { data: null };
+          const token = data?.session?.access_token;
+          if (!token) return;
+          await fetch('/api/application-decision', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ applicationId: appId }),
+          });
+        } catch {
+          /* email is best effort */
+        }
+      })();
+    }
 
     if (decision === 'approved') {
       const existing = stores.find(

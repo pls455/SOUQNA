@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  AlertTriangle,
   BadgeCheck,
   Check,
   ChevronLeft,
@@ -10,10 +9,8 @@ import {
   Heart,
   Inbox,
   Package,
-  RefreshCw,
   Search,
   ShieldAlert,
-  Store as StoreIcon,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -526,28 +523,6 @@ export function StoreCard({
 }
 
 /* 10. Loading, Empty, Error, Offline States */
-export function LoadingSkeletonList({ rows = 3 }: { rows?: number }) {
-  return (
-    <div className="space-y-3" aria-busy="true" aria-label="جاري التحميل">
-      {Array.from({ length: rows }).map((_, idx) => (
-        <div
-          key={idx}
-          className="bg-white border border-[#E4E7E2] rounded-2xl p-4 animate-pulse space-y-3"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-[#E4E7E2]" />
-            <div className="flex-1 space-y-2">
-              <div className="h-3.5 w-2/3 bg-[#E4E7E2] rounded" />
-              <div className="h-3 w-1/3 bg-[#F6F4EE] rounded" />
-            </div>
-          </div>
-          <div className="h-3 w-full bg-[#F6F4EE] rounded" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export function EmptyState({
   title,
   description,
@@ -573,34 +548,6 @@ export function EmptyState({
       {actionLabel && onAction && (
         <Button variant="secondary" size="sm" onClick={onAction}>
           {actionLabel}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-export function ErrorState({
-  title = 'تعذر تحميل البيانات',
-  description = 'حدث خطأ مؤقت أثناء جلب المعلومات، يرجى المحاولة مجدداً.',
-  onRetry,
-}: {
-  title?: string;
-  description?: string;
-  onRetry?: () => void;
-}) {
-  return (
-    <div className="bg-white border border-[#B54747]/30 rounded-2xl p-6 text-center flex flex-col items-center gap-3">
-      <div className="w-11 h-11 rounded-2xl bg-[#B54747]/10 text-[#B54747] flex items-center justify-center">
-        <AlertTriangle className="w-5 h-5" />
-      </div>
-      <div className="space-y-1 max-w-xs">
-        <h3 className="text-sm font-bold text-[#252A28]">{title}</h3>
-        <p className="text-xs text-[#78827D]">{description}</p>
-      </div>
-      {onRetry && (
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          <RefreshCw className="w-3.5 h-3.5" />
-          إعادة المحاولة
         </Button>
       )}
     </div>
@@ -743,10 +690,3 @@ export function Pagination({
   );
 }
 
-export function StoreIconBadge() {
-  return (
-    <span className="w-8 h-8 rounded-lg bg-[#E6EFEA] text-[#153D35] flex items-center justify-center">
-      <StoreIcon className="w-4 h-4" />
-    </span>
-  );
-}

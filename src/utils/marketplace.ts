@@ -266,10 +266,6 @@ export function canAddProductForPlan(plan: PlanTier, activeAndArchivedCount: num
   return activeAndArchivedCount < limit;
 }
 
-export function getPlanRemainingProducts(plan: PlanTier, usedCount: number): number {
-  return Math.max(0, PLAN_LIMITS[plan].maxProducts - usedCount);
-}
-
 /**
  * Normalize Arabic text for search: unifies hamza forms, taa marbuta, alef
  * maqsura, strips diacritics and tatweel so "أحذيه" matches "احذية" etc.

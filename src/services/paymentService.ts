@@ -9,23 +9,6 @@ export type PaymentStatus =
   | 'expired'
   | 'refunded';
 
-export interface CreatePlatformPaymentInput {
-  storeId: string;
-  service: 'subscription' | 'product_promotion' | 'store_feature' | 'advertisement';
-  planId?: 'pro' | 'business' | 'ultra';
-  serviceId?: string;
-  inviteCode?: string;
-  billingPeriod?: 'monthly' | 'yearly';
-}
-
-export interface PlatformPaymentResponse {
-  ok: boolean;
-  paymentId: string;
-  status: PaymentStatus;
-  checkoutUrl?: string;
-  error?: string;
-}
-
 async function authHeaders(): Promise<Record<string, string>> {
   const token = await getSupabaseAccessToken();
   return token ? { Authorization: `Bearer ${token}` } : {};

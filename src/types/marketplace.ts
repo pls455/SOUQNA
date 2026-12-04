@@ -46,8 +46,6 @@ export type AdminScreenId =
   | 'settings'
   | 'audit-log';
 
-export type SimulationState = 'normal' | 'loading' | 'empty' | 'error' | 'offline';
-
 export type GazaRegion =
   | 'مدينة غزة'
   | 'شمال غزة'

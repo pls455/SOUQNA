@@ -19,50 +19,6 @@ const ScrollContainerContext = createContext<ScrollContainerCtxValue>({
   isFrameScrollable: false,
 });
 
-export function ScrollContainerProvider({
-  containerRef,
-  enabled,
-  children,
-}: {
-  containerRef: React.RefObject<HTMLDivElement | null>;
-  enabled: boolean;
-  children: React.ReactNode;
-}) {
-  const [isFrameScrollable, setIsFrameScrollable] = useState(false);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!enabled || !el) {
-      setIsFrameScrollable(false);
-      return;
-    }
-
-    const check = () => {
-      const style = window.getComputedStyle(el);
-      const overflows =
-        (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
-        el.clientHeight > 0 &&
-        el.scrollHeight > el.clientHeight + 2;
-      setIsFrameScrollable(overflows);
-    };
-
-    check();
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    window.addEventListener('resize', check);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', check);
-    };
-  }, [containerRef, enabled]);
-
-  return (
-    <ScrollContainerContext.Provider value={{ containerRef, isFrameScrollable }}>
-      {children}
-    </ScrollContainerContext.Provider>
-  );
-}
-
 export function useScrollContainer() {
   return useContext(ScrollContainerContext);
 }

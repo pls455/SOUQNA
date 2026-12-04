@@ -1355,17 +1355,6 @@ function mapCouponRow(row: Record<string, unknown>): Coupon {
   };
 }
 
-export async function fetchStoreCouponsFromSupabase(storeId: string): Promise<Coupon[] | null> {
-  const client = getSupabaseClient();
-  if (!isSupabaseConfigured || !client) return null;
-  const { data, error } = await client
-    .from('coupons')
-    .select('*')
-    .eq('store_id', storeId);
-  if (error) return null;
-  return (data || []).map((row) => mapCouponRow(row as Record<string, unknown>));
-}
-
 // ---- Store follows & account wishlist (Phase 6) ----
 
 export async function fetchMyStoreFollows(): Promise<string[] | null> {

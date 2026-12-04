@@ -434,6 +434,7 @@ export function MerchantApp() {
   // Invited staff arrive signed in with no password: ask them to set one.
   const [needsPassword, setNeedsPassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
+  const [newPasswordConfirm, setNewPasswordConfirm] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
   useEffect(() => {
     const client = getSupabaseClient();
@@ -3977,6 +3978,10 @@ export function MerchantApp() {
               showToast('كلمة المرور 8 أحرف على الأقل', 'danger');
               return;
             }
+            if (newPassword !== newPasswordConfirm) {
+              showToast('كلمتا المرور غير متطابقتين', 'danger');
+              return;
+            }
             setPasswordSaving(true);
             const res = await setOwnPassword(newPassword);
             setPasswordSaving(false);
@@ -3985,12 +3990,21 @@ export function MerchantApp() {
               return;
             }
             setNewPassword('');
+            setNewPasswordConfirm('');
             setNeedsPassword(false);
             showToast('تم حفظ كلمة المرور. يمكنك الدخول بها لاحقاً.', 'success');
           }}
         >
           <p className="text-xs text-[#78827D]">{isRecoveryPending() ? 'اختر كلمة مرور جديدة لحسابك.' : 'تمت دعوتك للانضمام إلى فريق المتجر. اختر كلمة مرور لتسجيل الدخول بها لاحقاً.'}</p>
-          <TextInput label="كلمة المرور الجديدة" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+          <TextInput label="كلمة المرور الجديدة" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} hint="8 أحرف على الأقل" />
+          <TextInput
+            label="تأكيد كلمة المرور"
+            type="password"
+            autoComplete="new-password"
+            value={newPasswordConfirm}
+            onChange={(e) => setNewPasswordConfirm(e.target.value)}
+            error={newPasswordConfirm && newPassword !== newPasswordConfirm ? 'كلمتا المرور غير متطابقتين' : undefined}
+          />
           <Button variant="primary" type="submit" className="w-full" disabled={passwordSaving}>
             {passwordSaving ? 'جارٍ الحفظ...' : 'حفظ كلمة المرور'}
           </Button>

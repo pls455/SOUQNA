@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -74,6 +75,28 @@ export function Button({
 }
 
 /* 3. Form Input & Select */
+/** Password field with a show/hide (eye) toggle. */
+export const PasswordInput = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
+  function PasswordInput({ className = '', ...props }, ref) {
+    const [visible, setVisible] = useState(false);
+    return (
+      <div className="relative w-full">
+        <input ref={ref} {...props} type={visible ? 'text' : 'password'} className={`${className} pl-11`} />
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={() => setVisible((v) => !v)}
+          aria-label={visible ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+          aria-pressed={visible}
+          className="absolute inset-y-0 left-1 w-10 flex items-center justify-center text-[#78827D] hover:text-[#153D35] cursor-pointer"
+        >
+          {visible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+        </button>
+      </div>
+    );
+  }
+);
+
 export function TextInput({
   label,
   error,
@@ -94,13 +117,16 @@ export function TextInput({
           {label}
         </label>
       )}
-      <input
-        id={inputId}
-        className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-white border text-sm text-[#252A28] placeholder:text-[#78827D] focus:outline-none focus:ring-2 focus:ring-[#153D35]/20 focus:border-[#153D35] transition-colors ${
+      {(() => {
+        const cls = `w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-white border text-sm text-[#252A28] placeholder:text-[#78827D] focus:outline-none focus:ring-2 focus:ring-[#153D35]/20 focus:border-[#153D35] transition-colors ${
           error ? 'border-[#B54747]' : 'border-[#E4E7E2]'
-        } ${className}`}
-        {...props}
-      />
+        } ${className}`;
+        return props.type === 'password' ? (
+          <PasswordInput id={inputId} className={cls} {...props} />
+        ) : (
+          <input id={inputId} className={cls} {...props} />
+        );
+      })()}
       {error && <p className="text-xs font-medium text-[#B54747]">{error}</p>}
       {!error && hint && <p className="text-xs text-[#78827D]">{hint}</p>}
     </div>

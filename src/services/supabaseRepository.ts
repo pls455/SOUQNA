@@ -50,6 +50,8 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
   if (!isSupabaseConfigured || !client) return null;
 
   try {
+    // Owner details are only returned to signed-in owners/admins; skip the call for guests (it would just 401).
+    const hasSession = Boolean((await client.auth.getSession()).data.session);
     const [catRes, storeRes, prodRes, planRes, settingsRes, appRes, payRes, ordRes, revRes, privRes] = await Promise.all([
       client.from('categories').select('*').order('sort_order', { ascending: true }),
       client.from('stores').select(PUBLIC_STORE_COLUMNS).order('created_at', { ascending: false }),
@@ -61,7 +63,7 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
       client.from('orders').select('*').order('created_at', { ascending: false }).limit(200),
       client.from('product_reviews').select('*').order('created_at', { ascending: false }).limit(500),
       // Owner id/name/email are not public: the database returns them only to the owner and admins.
-      client.rpc('get_store_private'),
+      hasSession ? client.rpc('get_store_private') : Promise.resolve({ data: null, error: null }),
     ]);
 
     // Kept out of the Promise.all above: its tuple inference stops at 10 entries.
@@ -1359,8 +1361,7 @@ export async function fetchStoreCouponsFromSupabase(storeId: string): Promise<Co
   const { data, error } = await client
     .from('coupons')
     .select('*')
-    .eq('store_id', storeId)
-    .order('created_at', { ascending: false });
+    .eq('store_id', storeId);
   if (error) return null;
   return (data || []).map((row) => mapCouponRow(row as Record<string, unknown>));
 }
@@ -1423,7 +1424,7 @@ export async function removeFromWishlistInSupabase(productId: string): Promise<b
 export async function fetchAllCouponsFromSupabase(): Promise<Coupon[] | null> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return null;
-  const { data, error } = await client.from('coupons').select('*').order('created_at', { ascending: false });
+  const { data, error } = await client.from('coupons').select('*');
   if (error) return null;
   return (data || []).map((row) => mapCouponRow(row as Record<string, unknown>));
 }

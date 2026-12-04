@@ -4,6 +4,32 @@
 -- Rollback: drop the three functions below, drop column campaign_id, drop table ad_internal_key, restore the old kind check and
 -- the "Admins record ad credit" insert policy, restore ad_campaigns_guard_update from 20261213000000.
 
+-- Ad durations (days) per ad type, editable by the admin next to the prices.
+alter table public.platform_settings
+  add column if not exists ad_days_product_day integer not null default 1,
+  add column if not exists ad_days_product_week integer not null default 7,
+  add column if not exists ad_days_store_week integer not null default 7,
+  add column if not exists ad_days_banner_week integer not null default 7;
+alter table public.platform_settings drop constraint if exists platform_settings_ad_days_check;
+alter table public.platform_settings add constraint platform_settings_ad_days_check check (
+  ad_days_product_day between 1 and 365 and ad_days_product_week between 1 and 365
+  and ad_days_store_week between 1 and 365 and ad_days_banner_week between 1 and 365
+);
+create or replace function public.ad_duration_days(p_kind text, p_period text)
+returns integer
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select case
+    when p_kind = 'product' and p_period = 'day' then ad_days_product_day
+    when p_kind = 'product' then ad_days_product_week
+    when p_kind = 'store' then ad_days_store_week
+    else ad_days_banner_week
+  end from public.platform_settings limit 1;
+$$;
+
 alter table public.ad_credit_transactions drop constraint if exists ad_credit_transactions_kind_check;
 alter table public.ad_credit_transactions
   add constraint ad_credit_transactions_kind_check
@@ -44,7 +70,7 @@ begin
     end if;
     if new.status = 'active' and (new.starts_at is null or new.ends_at is null) then
       new.starts_at := coalesce(new.starts_at, now());
-      new.ends_at := coalesce(new.ends_at, new.starts_at + case new.period when 'day' then interval '1 day' else interval '7 days' end);
+      new.ends_at := coalesce(new.ends_at, new.starts_at + make_interval(days => coalesce(public.ad_duration_days(new.kind, new.period), 7)));
     end if;
     new.updated_at := now();
     return new;
@@ -157,7 +183,7 @@ begin
   update public.ad_campaigns
   set payment_status = 'paid', paid_at = now(), payment_note = 'من رصيد الإعلانات',
       status = 'active', starts_at = now(),
-      ends_at = now() + case c.period when 'day' then interval '1 day' else interval '7 days' end
+      ends_at = now() + make_interval(days => coalesce(public.ad_duration_days(c.kind, c.period), 7))
   where id = c.id;
   perform set_config('souqna.ad_internal', '', true);
   insert into public.ad_credit_transactions (store_id, amount, kind, note, campaign_id, recorded_by)
@@ -167,3 +193,34 @@ end;
 $$;
 revoke all on function public.request_ad_with_balance(uuid, text, text, text, uuid) from public, anon;
 grant execute on function public.request_ad_with_balance(uuid, text, text, text, uuid) to authenticated;
+
+-- Admin: the WhatsApp payment arrived. Records it and starts the ad (duration from settings).
+create or replace function public.admin_confirm_ad_payment(p_id uuid, p_note text default '')
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c public.ad_campaigns%rowtype;
+begin
+  if not coalesce(public.is_platform_admin(), false) then
+    raise exception 'not_admin' using errcode = '42501';
+  end if;
+  select * into c from public.ad_campaigns where id = p_id for update;
+  if not found then
+    return json_build_object('ok', false, 'error', 'not_found');
+  end if;
+  if c.status <> 'pending' then
+    return json_build_object('ok', false, 'error', 'not_pending');
+  end if;
+  update public.ad_campaigns
+  set payment_status = 'paid', paid_at = now(), payment_note = left(coalesce(p_note, ''), 300),
+      status = 'active', starts_at = now(),
+      ends_at = now() + make_interval(days => coalesce(public.ad_duration_days(c.kind, c.period), 7))
+  where id = p_id;
+  return json_build_object('ok', true);
+end;
+$$;
+revoke all on function public.admin_confirm_ad_payment(uuid, text) from public, anon;
+grant execute on function public.admin_confirm_ad_payment(uuid, text) to authenticated;

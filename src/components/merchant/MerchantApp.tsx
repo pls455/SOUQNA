@@ -83,7 +83,7 @@ import { MerchantStartCards } from './MerchantStartCards';
 import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
 import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, isRecoveryPending, requestPasswordReset, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { LearnMoreLink } from '../help/HelpPage';
-import { AD_KIND_LABELS, AD_PERIOD_LABELS, AD_PERIODS, adPriceOf } from '../../utils/adPricing';
+import { AD_KIND_LABELS, AD_PERIOD_LABELS, AD_PERIODS, adDaysOf, adPriceOf } from '../../utils/adPricing';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import {
   fetchPlanChangeQuote,
@@ -265,7 +265,7 @@ function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Pr
           </label>
         )}
         <p className="text-sm font-extrabold text-[#153D35] tabular-nums">
-          السعر: {price} ₪ / {AD_PERIOD_LABELS[period]}
+          السعر: {price} ₪ لمدة {adDaysOf(platformSettings, kind, period)} {adDaysOf(platformSettings, kind, period) === 1 ? 'يوم' : 'أيام'}
         </p>
         <Button
           variant="secondary"

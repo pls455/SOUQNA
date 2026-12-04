@@ -235,6 +235,10 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
           adPriceProductWeek: settingsRes.data.ad_price_product_week != null ? Number(settingsRes.data.ad_price_product_week) : undefined,
           adPriceStoreWeek: settingsRes.data.ad_price_store_week != null ? Number(settingsRes.data.ad_price_store_week) : undefined,
           adPriceBannerWeek: settingsRes.data.ad_price_banner_week != null ? Number(settingsRes.data.ad_price_banner_week) : undefined,
+          adDaysProductDay: settingsRes.data.ad_days_product_day != null ? Number(settingsRes.data.ad_days_product_day) : undefined,
+          adDaysProductWeek: settingsRes.data.ad_days_product_week != null ? Number(settingsRes.data.ad_days_product_week) : undefined,
+          adDaysStoreWeek: settingsRes.data.ad_days_store_week != null ? Number(settingsRes.data.ad_days_store_week) : undefined,
+          adDaysBannerWeek: settingsRes.data.ad_days_banner_week != null ? Number(settingsRes.data.ad_days_banner_week) : undefined,
         }
       : null;
 
@@ -466,6 +470,10 @@ export async function persistPlatformSettingsToSupabase(
       ...(settings.adPriceProductDay != null ? { ad_price_product_day: Math.max(1, Number(settings.adPriceProductDay) || 10) } : {}),
       ...(settings.adPriceProductWeek != null ? { ad_price_product_week: Math.max(1, Number(settings.adPriceProductWeek) || 49) } : {}),
       ...(settings.adPriceStoreWeek != null ? { ad_price_store_week: Math.max(1, Number(settings.adPriceStoreWeek) || 25) } : {}),
+      ...(settings.adDaysProductDay != null ? { ad_days_product_day: Math.min(365, Math.max(1, Math.round(Number(settings.adDaysProductDay)) || 1)) } : {}),
+      ...(settings.adDaysProductWeek != null ? { ad_days_product_week: Math.min(365, Math.max(1, Math.round(Number(settings.adDaysProductWeek)) || 7)) } : {}),
+      ...(settings.adDaysStoreWeek != null ? { ad_days_store_week: Math.min(365, Math.max(1, Math.round(Number(settings.adDaysStoreWeek)) || 7)) } : {}),
+      ...(settings.adDaysBannerWeek != null ? { ad_days_banner_week: Math.min(365, Math.max(1, Math.round(Number(settings.adDaysBannerWeek)) || 7)) } : {}),
       ...(settings.adPriceBannerWeek != null ? { ad_price_banner_week: Math.max(1, Number(settings.adPriceBannerWeek) || 79) } : {}),
     })
     .eq('id', 1);

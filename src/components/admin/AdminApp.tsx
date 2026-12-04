@@ -54,7 +54,7 @@ import {
   type AdminTeamMember,
   type PlatformAnalytics,
 } from '../../services/supabaseRepository';
-import { AD_KIND_LABELS, AD_PERIOD_LABELS, adPriceOf } from '../../utils/adPricing';
+import { AD_KIND_LABELS, AD_PERIOD_LABELS, adDaysOf, adPriceOf } from '../../utils/adPricing';
 import type { AdminScreenId, PlanTier, Store, StoreStatus } from '../../types/marketplace';
 import {
   addPlanMonths,
@@ -153,7 +153,7 @@ function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const { showToast, platformSettings, updatePlatformSettings } = useMarketplace();
   const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const [prices, setPrices] = useState({ pd: '', pw: '', sw: '', bw: '' });
+  const [prices, setPrices] = useState({ pd: '', pw: '', sw: '', bw: '', dpd: '', dpw: '', dsw: '', dbw: '' });
   const [priceBusy, setPriceBusy] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
@@ -246,28 +246,39 @@ function AdminAdsPanel({ stores }: { stores: Store[] }) {
       </section>
 
       <section className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2.5">
-        <h2 className="text-sm font-extrabold text-[#153D35]">أسعار الإعلانات (₪)</h2>
+        <h2 className="text-sm font-extrabold text-[#153D35]">أسعار ومدد الإعلانات</h2>
+        <p className="text-[11px] text-[#78827D]">السعر بالشيكل والمدة بالأيام. القيمة الحالية بين قوسين. التغيير يسري على الطلبات الجديدة.</p>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
           <TextInput label={`منتج / يوم (${cur('product', 'day')})`} type="number" value={prices.pd} onChange={(e) => setPrices({ ...prices, pd: e.target.value })} />
           <TextInput label={`منتج / أسبوع (${cur('product', 'week')})`} type="number" value={prices.pw} onChange={(e) => setPrices({ ...prices, pw: e.target.value })} />
           <TextInput label={`متجر / أسبوع (${cur('store', 'week')})`} type="number" value={prices.sw} onChange={(e) => setPrices({ ...prices, sw: e.target.value })} />
           <TextInput label={`بانر / أسبوع (${cur('banner', 'week')})`} type="number" value={prices.bw} onChange={(e) => setPrices({ ...prices, bw: e.target.value })} />
         </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <TextInput label={`مدة منتج/يوم (${adDaysOf(platformSettings, 'product', 'day')})`} type="number" value={prices.dpd} onChange={(e) => setPrices({ ...prices, dpd: e.target.value })} />
+          <TextInput label={`مدة منتج/أسبوع (${adDaysOf(platformSettings, 'product', 'week')})`} type="number" value={prices.dpw} onChange={(e) => setPrices({ ...prices, dpw: e.target.value })} />
+          <TextInput label={`مدة متجر (${adDaysOf(platformSettings, 'store', 'week')})`} type="number" value={prices.dsw} onChange={(e) => setPrices({ ...prices, dsw: e.target.value })} />
+          <TextInput label={`مدة بانر (${adDaysOf(platformSettings, 'banner', 'week')})`} type="number" value={prices.dbw} onChange={(e) => setPrices({ ...prices, dbw: e.target.value })} />
+        </div>
         <Button
           variant="secondary"
           size="sm"
-          disabled={priceBusy || !(prices.pd || prices.pw || prices.sw || prices.bw)}
+          disabled={priceBusy || !Object.values(prices).some(Boolean)}
           onClick={() => {
             const patch: Record<string, number> = {};
             if (Number(prices.pd) > 0) patch.adPriceProductDay = Number(prices.pd);
             if (Number(prices.pw) > 0) patch.adPriceProductWeek = Number(prices.pw);
             if (Number(prices.sw) > 0) patch.adPriceStoreWeek = Number(prices.sw);
             if (Number(prices.bw) > 0) patch.adPriceBannerWeek = Number(prices.bw);
+            if (Number(prices.dpd) >= 1) patch.adDaysProductDay = Number(prices.dpd);
+            if (Number(prices.dpw) >= 1) patch.adDaysProductWeek = Number(prices.dpw);
+            if (Number(prices.dsw) >= 1) patch.adDaysStoreWeek = Number(prices.dsw);
+            if (Number(prices.dbw) >= 1) patch.adDaysBannerWeek = Number(prices.dbw);
             setPriceBusy(true);
             void updatePlatformSettings(patch)
               .then(() => {
-                showToast('حُفظت الأسعار. تنطبق على الطلبات الجديدة', 'success');
-                setPrices({ pd: '', pw: '', sw: '', bw: '' });
+                showToast('حُفظت الأسعار والمدد. تنطبق على الطلبات الجديدة', 'success');
+                setPrices({ pd: '', pw: '', sw: '', bw: '', dpd: '', dpw: '', dsw: '', dbw: '' });
               })
               .finally(() => setPriceBusy(false));
           }}

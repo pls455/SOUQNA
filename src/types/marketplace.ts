@@ -419,6 +419,11 @@ export interface PlatformSettings {
   adPriceProductWeek?: number;
   adPriceStoreWeek?: number;
   adPriceBannerWeek?: number;
+  /** Ad durations in days, set by the admin. */
+  adDaysProductDay?: number;
+  adDaysProductWeek?: number;
+  adDaysStoreWeek?: number;
+  adDaysBannerWeek?: number;
 }
 
 export type ProblemTypeKey =

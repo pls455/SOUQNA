@@ -467,12 +467,6 @@ export function AdminApp() {
     setReferralCapDraft(String(platformSettings.referralMonthlyCap));
   }, [platformSettings.referralRewardPercent, platformSettings.referralMonthlyCap]);
 
-  const refreshReferrals = async () => {
-    const client = getSupabaseClient();
-    if (!client) return;
-    const { data } = await client.rpc('admin_list_referrals');
-    setReferralRows(Array.isArray(data) ? (data as AdminReferralRow[]) : []);
-  };
   const revokeReferralReward = async (id: string) => {
     const client = getSupabaseClient();
     if (!client) return;
@@ -482,7 +476,6 @@ export function AdminApp() {
       return;
     }
     showToast('أُلغيت المكافأة', 'success');
-    refreshReferrals();
   };
 
   const refreshInviteCodes = async () => {
@@ -498,7 +491,6 @@ export function AdminApp() {
 
   useEffect(() => {
     refreshInviteCodes();
-    refreshReferrals();
   }, []);
 
   const createAdminInviteCode = async () => {
@@ -2113,7 +2105,7 @@ export function AdminApp() {
                           onClick={() => {
                             const id = pay.id;
                             setConfirmPaymentId(null);
-                            void adminActivatePlanPayment(id).then(() => { refreshReferrals(); refreshInviteCodes(); });
+                            void adminActivatePlanPayment(id).then(() => { refreshInviteCodes(); });
                           }}
                         >
                           استلمت المبلغ، فعّل

@@ -31,22 +31,6 @@ async function authHeaders(): Promise<Record<string, string>> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export async function createPlatformPayment(
-  input: CreatePlatformPaymentInput,
-  idempotencyKey = crypto.randomUUID()
-): Promise<PlatformPaymentResponse> {
-  const response = await fetch('/api/payments/create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, ...(await authHeaders()) },
-    body: JSON.stringify(input),
-  });
-  const data = (await response.json()) as PlatformPaymentResponse;
-  if (!response.ok || !data.ok) {
-    throw new Error(data.error || 'تعذر إنشاء عملية الدفع');
-  }
-  return data;
-}
-
 export interface ManualPlanPaymentResponse {
   ok: boolean;
   paymentId: string;
@@ -134,19 +118,6 @@ export async function previewSubscriptionPayment(
 
 let karamPayEnabledCache: boolean | null = null;
 
-/** Server-reported flag: PayUnit is fully configured and accepting payments. */
-export async function isKaramPayEnabled(): Promise<boolean> {
-  if (karamPayEnabledCache !== null) return karamPayEnabledCache;
-  try {
-    const response = await fetch('/api/health', { cache: 'no-store' });
-    const data = (await response.json()) as { karamPayConfigured?: boolean };
-    karamPayEnabledCache = Boolean(data.karamPayConfigured);
-  } catch {
-    karamPayEnabledCache = false;
-  }
-  return karamPayEnabledCache;
-}
-
 export async function getPlatformPaymentStatus(paymentId: string) {
   const response = await fetch(`/api/payments/${encodeURIComponent(paymentId)}`, {
     cache: 'no-store',
@@ -203,24 +174,3 @@ export async function schedulePlanChange(storeId: string, planId: string | null)
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
-/**
- * Ad credit top-up via PayUnit. The server prices it from the admin-set
- * platform setting and returns the hosted checkout URL. Fails with a clear
- * error while the gateway stays disabled.
- */
-export async function createAdCreditPayment(
-  storeId: string,
-  credits: number,
-  idempotencyKey = crypto.randomUUID()
-): Promise<PlatformPaymentResponse> {
-  const response = await fetch('/api/payments/create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, ...(await authHeaders()) },
-    body: JSON.stringify({ service: 'ad_credit', storeId, credits }),
-  });
-  const data = (await response.json()) as PlatformPaymentResponse;
-  if (!response.ok || !data.ok) {
-    throw new Error(data.error || 'تعذر إنشاء عملية شحن الرصيد');
-  }
-  return data;
-}

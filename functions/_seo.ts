@@ -95,7 +95,7 @@ export function applyMeta(shell: string, m: Meta): string {
     .replace(/<meta\s+property="og:[a-z_:]+"[\s\S]*?\/>\s*/g, '')
     .replace(/<meta\s+name="twitter:card"[^>]*>\s*/g, '');
   html = html.replace('</head>', `    ${tags}\n  </head>`);
-  if (m.body) html = html.replace('<div id="root"></div>', `<div id="root">${m.body}</div>`);
+  if (m.body) html = html.replace('<div id="root"></div>', `<div id="root"><div id="seo-static" style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap">${m.body}</div></div>`);
   return html;
 }
 

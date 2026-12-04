@@ -231,7 +231,7 @@ export function GlobalGreenCurtain({ transitionKey }: { transitionKey: string })
           >
             <span className="w-16 h-16 rounded-2xl bg-white p-1.5 shadow-lg flex items-center justify-center">
               <img
-                src="/assets/aistudio/e2311750-ea74-11f1-9078-8df5825b4959_6a8ff055.png"
+                src="/assets/aistudio/e2311750-ea74-11f1-9078-8df5825b4959_6a8ff055.webp"
                 alt=""
                 className="w-full h-full object-contain"
               />

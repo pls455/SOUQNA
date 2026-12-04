@@ -22,7 +22,7 @@ import { thumbUrlFor } from '../../services/cloudflareMedia';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
 
 export const BRAND_ICON_SRC =
-  '/assets/aistudio/e2311750-ea74-11f1-9078-8df5825b4959_6a8ff055.png';
+  '/assets/aistudio/e2311750-ea74-11f1-9078-8df5825b4959_6a8ff055.webp';
 
 /* 1. Brand Mark */
 export function BrandLogo({ compact = false }: { compact?: boolean }) {

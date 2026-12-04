@@ -2737,8 +2737,8 @@ export function AdminApp() {
       </aside>
 
       {/* Mobile Admin Header Bar */}
-      <div className="lg:hidden bg-white border-b border-[#E4E7E2] px-4 py-3 flex items-center justify-between">
-        <BrandLogo />
+      <div className="lg:hidden bg-white border-b border-[#E4E7E2] px-4 py-2 flex items-center justify-between">
+        <span className="text-sm font-extrabold text-[#153D35]">لوحة الإدارة</span>
         <button
           type="button"
           onClick={() => setMobileNavOpen((v) => !v)}

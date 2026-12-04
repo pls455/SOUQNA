@@ -447,7 +447,7 @@ function WorkspaceShell() {
 }
 
 function helpTopicFromPath(): HelpTopic | null {
-  const m = window.location.pathname.match(/^\/help\/(ads|points|invite)\/?$/);
+  const m = window.location.pathname.match(/^\/help\/(ads)\/?$/);
   return m ? (m[1] as HelpTopic) : null;
 }
 

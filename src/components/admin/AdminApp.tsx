@@ -41,7 +41,6 @@ import { useMarketplace } from '../../store/MarketplaceContext';
 import {
   fetchAdCampaignsForManagementFromSupabase,
   adminConfirmAdPaymentInSupabase,
-  fetchAdminPointsOverviewFromSupabase,
   fetchAdminTeam,
   fetchPlatformAnalytics,
   setAdminPermission,
@@ -150,7 +149,6 @@ const AD_CAMPAIGN_STATUS_LABELS: Record<string, string> = {
 function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const { showToast, platformSettings, updatePlatformSettings } = useMarketplace();
   const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
-  const [points, setPoints] = useState<Awaited<ReturnType<typeof fetchAdminPointsOverviewFromSupabase>>>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [prices, setPrices] = useState({ pd: '', pw: '', sw: '', bw: '' });
   const [priceBusy, setPriceBusy] = useState(false);
@@ -158,7 +156,6 @@ function AdminAdsPanel({ stores }: { stores: Store[] }) {
 
   const reload = useCallback(() => {
     void fetchAdCampaignsForManagementFromSupabase().then(setCampaigns);
-    void fetchAdminPointsOverviewFromSupabase().then(setPoints);
   }, []);
 
   useEffect(() => {
@@ -185,7 +182,7 @@ function AdminAdsPanel({ stores }: { stores: Store[] }) {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-extrabold text-[#252A28]">الإعلانات والنقاط</h1>
+      <h1 className="text-xl font-extrabold text-[#252A28]">الإعلانات</h1>
 
       <section className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2.5">
         <h2 className="text-sm font-extrabold text-[#153D35]">أسعار الإعلانات (₪)</h2>
@@ -247,28 +244,6 @@ function AdminAdsPanel({ stores }: { stores: Store[] }) {
             </div>
           ))
         )}
-      </section>
-
-      <section className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-1.5">
-        <h2 className="text-sm font-extrabold text-[#153D35]">نقاط الزبائن (تحمّلها سوقنا)</h2>
-        {points ? (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-center">
-            {[
-              ['نقاط قائمة', `${points.outstandingPoints}`],
-              ['قيمتها ₪', `${points.outstandingIls}`],
-              ['نقاط مكتسبة', `${points.earnedPoints}`],
-              ['نقاط مستخدمة', `${points.spentPoints}`],
-            ].map(([l, v]) => (
-              <div key={l} className="bg-[#F6F4EE] rounded-xl p-2">
-                <p className="text-lg font-extrabold tabular-nums text-[#252A28]">{v}</p>
-                <p className="text-[10px] text-[#78827D]">{l}</p>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs text-[#78827D]">غير متاحة بعد.</p>
-        )}
-        <p className="text-[11px] text-[#78827D]">كل 10 نقاط تستخدم = 1 ₪ تخصم من سعر الطلب. المتجر يستلم المبلغ المخفّض.</p>
       </section>
     </div>
   );

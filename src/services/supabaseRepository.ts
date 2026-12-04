@@ -235,10 +235,6 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
           adPriceProductWeek: settingsRes.data.ad_price_product_week != null ? Number(settingsRes.data.ad_price_product_week) : undefined,
           adPriceStoreWeek: settingsRes.data.ad_price_store_week != null ? Number(settingsRes.data.ad_price_store_week) : undefined,
           adPriceBannerWeek: settingsRes.data.ad_price_banner_week != null ? Number(settingsRes.data.ad_price_banner_week) : undefined,
-          rewardSpendStep: settingsRes.data.reward_spend_step != null ? Number(settingsRes.data.reward_spend_step) : undefined,
-          rewardPointsPerStep: settingsRes.data.reward_points_per_step != null ? Number(settingsRes.data.reward_points_per_step) : undefined,
-          rewardPointsPerIls: settingsRes.data.reward_points_per_ils != null ? Number(settingsRes.data.reward_points_per_ils) : undefined,
-          rewardReferralBonusPoints: settingsRes.data.reward_referral_bonus_points != null ? Number(settingsRes.data.reward_referral_bonus_points) : undefined,
         }
       : null;
 
@@ -301,8 +297,6 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
       subtotal: Number(row.subtotal || 0),
       discountAmount: Number(row.discount_amount || 0),
       couponCode: row.coupon_code ? String(row.coupon_code) : undefined,
-      pointsUsed: Number(row.points_used || 0),
-      pointsDiscount: Number(row.points_discount || 0),
       deliveryFee: row.delivery_fee != null ? Number(row.delivery_fee) : null,
       total: Number(row.total || 0),
       status: row.status,
@@ -378,7 +372,6 @@ export async function persistOrderToSupabase(
     notes: order.notes ?? null,
     channel: order.channel,
     coupon_code: order.couponCode ?? null,
-    points_used: order.pointsUsed ?? 0,
     is_guest: order.isGuest,
     buyer_id: buyerId ?? null,
     items: order.items,
@@ -1859,77 +1852,4 @@ export async function fetchMyReferralCountFromSupabase(): Promise<number | null>
     .select('id', { count: 'exact', head: true });
   if (error) return null;
   return count ?? 0;
-}
-
-
-// ---------------------------------------------------------------------------
-// Buyer rewards (points + invites)
-// ---------------------------------------------------------------------------
-
-export interface MyPoints {
-  balance: number;
-  pending: number;
-  pointsPerIls: number;
-  spendStep: number;
-  pointsPerStep: number;
-  bonusPoints: number;
-  referralCode: string;
-  invited: number;
-  rewarded: number;
-  items: Array<{ kind: string; points: number; note: string; createdAt: string }>;
-}
-
-export async function fetchMyPointsFromSupabase(): Promise<MyPoints | null> {
-  const client = getSupabaseClient();
-  if (!isSupabaseConfigured || !client) return null;
-  const { data, error } = await client.rpc('get_my_points');
-  const d = data as Record<string, unknown> | null;
-  if (error || !d || d.ok !== true) return null;
-  return {
-    balance: Number(d.balance ?? 0),
-    pending: Number(d.pending ?? 0),
-    pointsPerIls: Number(d.points_per_ils ?? 10),
-    spendStep: Number(d.spend_step ?? 20),
-    pointsPerStep: Number(d.points_per_step ?? 10),
-    bonusPoints: Number(d.bonus_points ?? 50),
-    referralCode: String(d.referral_code || ''),
-    invited: Number(d.invited ?? 0),
-    rewarded: Number(d.rewarded ?? 0),
-    items: Array.isArray(d.items)
-      ? (d.items as Array<Record<string, unknown>>).map((i) => ({
-          kind: String(i.kind || ''),
-          points: Number(i.points ?? 0),
-          note: String(i.note || ''),
-          createdAt: String(i.created_at || ''),
-        }))
-      : [],
-  };
-}
-
-export async function adminAdjustPointsInSupabase(userId: string, points: number, note: string): Promise<boolean> {
-  const client = getSupabaseClient();
-  if (!isSupabaseConfigured || !client) return false;
-  const { data, error } = await client.rpc('admin_adjust_points', { p_user: userId, p_points: points, p_note: note });
-  return !error && Boolean((data as { ok?: boolean } | null)?.ok);
-}
-
-export async function fetchAdminPointsOverviewFromSupabase(): Promise<{
-  outstandingPoints: number;
-  outstandingIls: number;
-  earnedPoints: number;
-  spentPoints: number;
-  users: number;
-} | null> {
-  const client = getSupabaseClient();
-  if (!isSupabaseConfigured || !client) return null;
-  const { data, error } = await client.rpc('admin_points_overview');
-  const d = data as Record<string, unknown> | null;
-  if (error || !d) return null;
-  return {
-    outstandingPoints: Number(d.outstanding_points ?? 0),
-    outstandingIls: Number(d.outstanding_ils ?? 0),
-    earnedPoints: Number(d.earned_points ?? 0),
-    spentPoints: Number(d.spent_points ?? 0),
-    users: Number(d.users ?? 0),
-  };
 }

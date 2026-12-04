@@ -247,9 +247,6 @@ export interface Order {
   /** Order-level saving (coupon or scheduled offer; never both). */
   discountAmount?: number;
   couponCode?: string;
-  /** Points the buyer spent on this order (10 points = 1 ILS off the goods). */
-  pointsUsed?: number;
-  pointsDiscount?: number;
   deliveryFee: number | null;
   total: number;
   status: OrderStatus;
@@ -422,11 +419,6 @@ export interface PlatformSettings {
   adPriceProductWeek?: number;
   adPriceStoreWeek?: number;
   adPriceBannerWeek?: number;
-  /** Buyer rewards (read only for now). */
-  rewardSpendStep?: number;
-  rewardPointsPerStep?: number;
-  rewardPointsPerIls?: number;
-  rewardReferralBonusPoints?: number;
 }
 
 export type ProblemTypeKey =

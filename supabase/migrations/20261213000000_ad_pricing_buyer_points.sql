@@ -242,6 +242,7 @@ declare
   v_per integer;
   v_bal integer;
   v_disc numeric;
+  v_max integer;
 begin
   new.points_discount := 0;
   new.points_used := greatest(coalesce(new.points_used, 0), 0);
@@ -262,9 +263,15 @@ begin
     raise exception 'points_insufficient' using errcode = 'P0001';
   end if;
   v_disc := new.points_used::numeric / v_per;
-  -- Points only cover goods, never delivery, and never more than what is left to pay for them.
-  if v_disc > greatest(new.subtotal - coalesce(new.discount_amount, 0), 0) then
-    raise exception 'points_too_many' using errcode = 'P0001';
+  -- Points only cover goods, never delivery, and never more than what is left to pay for them
+  -- (whole shekels). When the buyer asked for more, the order simply uses fewer points.
+  v_max := floor(greatest(new.subtotal - coalesce(new.discount_amount, 0), 0))::integer;
+  if v_disc > v_max then
+    v_disc := v_max;
+    new.points_used := v_max * v_per;
+  end if;
+  if new.points_used = 0 then
+    return new;
   end if;
   new.points_discount := v_disc;
   new.total := new.total - v_disc;

@@ -90,25 +90,6 @@ import { PageTransition, SmoothMenuOverlay } from '../ui/MotionPrimitives';
 import { getSupabaseClient, getSupabaseProfile, inviteTeamMember, signInSupabaseEmail } from '../../lib/supabaseClient';
 import { uploadMediaImage } from '../../services/cloudflareMedia';
 
-interface AdminReferralRow {
-  id: string;
-  status: 'available' | 'used' | 'capped' | 'blocked' | 'revoked';
-  reward_percent: number;
-  note: string | null;
-  inviter_name: string;
-  invited_name: string;
-  created_at: string;
-  used_at: string | null;
-}
-
-const REFERRAL_STATUS_LABEL: Record<AdminReferralRow['status'], { label: string; tone: 'success' | 'warning' | 'neutral' | 'danger' }> = {
-  available: { label: 'متاحة', tone: 'success' },
-  used: { label: 'مستخدمة', tone: 'neutral' },
-  capped: { label: 'تجاوز السقف', tone: 'warning' },
-  blocked: { label: 'محجوبة', tone: 'danger' },
-  revoked: { label: 'ملغاة', tone: 'neutral' },
-};
-
 interface AdminInviteCode {
   id: string;
   code: string;
@@ -459,24 +440,12 @@ export function AdminApp() {
   const [newInviteUltra, setNewInviteUltra] = useState('0');
   const [newInviteMonths, setNewInviteMonths] = useState('2');
 
-  const [referralRows, setReferralRows] = useState<AdminReferralRow[]>([]);
   const [referralPercentDraft, setReferralPercentDraft] = useState(String(platformSettings.referralRewardPercent));
   const [referralCapDraft, setReferralCapDraft] = useState(String(platformSettings.referralMonthlyCap));
   useEffect(() => {
     setReferralPercentDraft(String(platformSettings.referralRewardPercent));
     setReferralCapDraft(String(platformSettings.referralMonthlyCap));
   }, [platformSettings.referralRewardPercent, platformSettings.referralMonthlyCap]);
-
-  const revokeReferralReward = async (id: string) => {
-    const client = getSupabaseClient();
-    if (!client) return;
-    const { error } = await client.rpc('admin_revoke_referral_reward', { p_id: id });
-    if (error) {
-      showToast(`تعذر إلغاء المكافأة: ${error.message}`, 'danger');
-      return;
-    }
-    showToast('أُلغيت المكافأة', 'success');
-  };
 
   const refreshInviteCodes = async () => {
     const client = getSupabaseClient();
@@ -2314,32 +2283,6 @@ export function AdminApp() {
               >
                 حفظ إعدادات المكافآت
               </Button>
-              <div className="divide-y divide-[#E4E7E2]">
-                {referralRows.map((r) => (
-                  <div key={r.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-bold text-[#252A28] truncate">
-                        {r.inviter_name} ← {r.invited_name}
-                      </div>
-                      <div className="text-[11px] text-[#78827D] tabular-nums">
-                        خصم {r.reward_percent}% · {String(r.created_at).slice(0, 10)}
-                        {r.note ? ` · ${r.note}` : ''}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <StatusBadge tone={REFERRAL_STATUS_LABEL[r.status].tone} label={REFERRAL_STATUS_LABEL[r.status].label} />
-                      {r.status === 'available' && (
-                        <Button size="sm" variant="outline" onClick={() => revokeReferralReward(r.id)}>
-                          إلغاء
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-                {referralRows.length === 0 && (
-                  <p className="py-3 text-[11px] text-[#78827D]">لا توجد مكافآت دعوة بعد.</p>
-                )}
-              </div>
             </div>
           </div>
         );

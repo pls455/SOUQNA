@@ -1591,7 +1591,7 @@ export function MerchantApp() {
 
     return (
       <div className="p-4 space-y-4 pb-24">
-        <div className="flex items-center justify-between gap-2">
+        <div className="space-y-2.5">
           <div>
             <h1 className="text-base font-extrabold text-[#252A28]">إدارة المنتجات</h1>
             <p className="text-[11px] text-[#78827D] tabular-nums">
@@ -1599,7 +1599,21 @@ export function MerchantApp() {
               {currentStore.plan === 'business' ? 'غير محدود' : remaining}
             </p>
           </div>
-          <div className="flex flex-wrap gap-1.5 justify-end">
+          <div className="flex flex-wrap gap-1.5">
+            <Button
+              variant="primary"
+              size="sm"
+              className="flex-1 min-w-[140px]"
+              disabled={!canAdd}
+              onClick={() => {
+                setEditingProductId(null);
+                setProdForm(emptyProdForm);
+                setProductModalOpen(true);
+              }}
+            >
+              <Plus className="w-4 h-4" />
+              منتج جديد
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -1612,19 +1626,6 @@ export function MerchantApp() {
             </Button>
             <Button variant="outline" size="sm" disabled={!canAdd} onClick={() => setCsvOpen(true)}>
               استيراد CSV
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!canAdd}
-              onClick={() => {
-                setEditingProductId(null);
-                setProdForm(emptyProdForm);
-                setProductModalOpen(true);
-              }}
-            >
-              <Plus className="w-4 h-4" />
-              منتج جديد
             </Button>
           </div>
         </div>
@@ -2037,6 +2038,7 @@ export function MerchantApp() {
       <div className="p-4 space-y-4 pb-24">
         <h1 className="text-base font-extrabold text-[#252A28]">إدارة الطلبات</h1>
 
+        <div className="relative">
         <div className="flex gap-1.5 overflow-x-auto pb-1 thin-scroll">
           {[
             { id: 'all', label: 'الكل' },
@@ -2060,6 +2062,8 @@ export function MerchantApp() {
               {t.label}
             </button>
           ))}
+        </div>
+        <div aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-[#F6F4EE] to-transparent md:hidden" />
         </div>
 
         {filtered.length === 0 ? (

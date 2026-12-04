@@ -1975,10 +1975,12 @@ export function BuyerApp() {
                     : 'متجر جديد · لا توجد تقييمات بعد'}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 col-span-2">
-                <Clock className="w-3.5 h-3.5 text-[#153D35]" />
-                <span>{store.workingHours}</span>
-              </div>
+              {store.workingHours?.trim() ? (
+                <div className="flex items-center gap-1.5 col-span-2">
+                  <Clock className="w-3.5 h-3.5 text-[#153D35]" />
+                  <span>{store.workingHours}</span>
+                </div>
+              ) : null}
               <div className="flex items-center gap-1.5 col-span-2">
                 <Phone className="w-3.5 h-3.5 text-[#153D35]" />
                 <span className="tabular-nums">{store.phone}</span>

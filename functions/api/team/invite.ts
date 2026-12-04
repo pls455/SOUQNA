@@ -1,4 +1,4 @@
-import { appBaseUrl, checkRateLimit, json, PagesContext, supabaseRest, verifySupabaseBearer } from '../../_shared';
+import { appBaseUrl, sendMail, checkRateLimit, json, PagesContext, supabaseRest, verifySupabaseBearer } from '../../_shared';
 
 /**
  * Invite a staff member to a store (Business / Ultra only).
@@ -104,6 +104,22 @@ export const onRequestPost = async (ctx: PagesContext) => {
     const dup = insert.status === 409;
     return json({ ok: false, error: dup ? 'هذا الموظف مضاف مسبقاً.' : 'تعذر حفظ الموظف.' }, dup ? 409 : 500);
   }
+  // Arabic heads-up (the Supabase invite email carries the sign-in link).
+  const storeName = (await supabaseRest(ctx, `stores?id=eq.${storeId}&select=name`))?.data as Array<{ name?: string }> | undefined;
+  await sendMail(
+    ctx.env,
+    [email],
+    'تمت إضافتك كموظف في متجر على سوقنا',
+    [
+      `مرحباً ${name}،`,
+      '',
+      `تمت إضافتك بصفة "${role}" في متجر "${storeName?.[0]?.name || ''}" على سوقنا.`,
+      'ستصلك رسالة منفصلة فيها رابط لتعيين كلمة المرور. بعدها ادخل من:',
+      `${appBaseUrl(ctx)}/seller`,
+      '',
+      'فريق سوقنا',
+    ].join('\n')
+  );
   const saved = (await insert.json().catch(() => [])) as Array<{ id?: string }>;
   return json({ ok: true, staffId: saved[0]?.id ?? null });
 };

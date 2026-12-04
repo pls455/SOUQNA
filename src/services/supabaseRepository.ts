@@ -422,6 +422,14 @@ export async function persistStoreApplicationToSupabase(
     proof_summary: app.proofSummary,
     status: app.status,
   });
+  if (!error) {
+    // Fire-and-forget: confirmation to the applicant + alert to the admin inbox.
+    void fetch('/api/application-notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: app.email }),
+    }).catch(() => undefined);
+  }
   return !error;
 }
 

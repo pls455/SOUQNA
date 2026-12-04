@@ -335,6 +335,7 @@ export function BuyerApp() {
     setCouponError(null);
   }, [buyerScreen, checkoutStoreId]);
   const [orderFailedBanner, setOrderFailedBanner] = useState(false);
+  const [confirmCancelOrderId, setConfirmCancelOrderId] = useState<string | null>(null);
 
   // Order tracking lookup
   const [trackingLookup, setTrackingLookup] = useState('');
@@ -2496,13 +2497,6 @@ export function BuyerApp() {
             <MessageCircle className="w-4 h-4" />
             إرسال الطلب عبر واتساب برسالة مجهزة
           </Button>
-          <button
-            type="button"
-            onClick={() => setOrderFailedBanner(true)}
-            className="w-full text-[11px] text-[#78827D] underline py-1 cursor-pointer"
-          >
-            معاينة حالة فشل إرسال الطلب
-          </button>
         </div>
       </div>
     );
@@ -2776,14 +2770,7 @@ export function BuyerApp() {
                 variant="danger"
                 size="sm"
                 className="w-full"
-                onClick={() =>
-                  updateOrderStatus(
-                    order.id,
-                    'cancelled',
-                    'المشتري',
-                    'تم إلغاء الطلب من المشتري قبل التجهيز'
-                  )
-                }
+                onClick={() => setConfirmCancelOrderId(order.id)}
               >
                 <XCircle className="w-4 h-4" />
                 إلغاء الطلب قبل التجهيز
@@ -3279,6 +3266,27 @@ export function BuyerApp() {
           </div>
         </div>
       )}
+
+      <ModalDialog open={Boolean(confirmCancelOrderId)} title="إلغاء الطلب" onClose={() => setConfirmCancelOrderId(null)}>
+        <div className="space-y-4">
+          <p className="text-sm leading-7 text-[#252A28]">هل أنت متأكد من إلغاء الطلب؟ لا يمكن التراجع عن الإلغاء بعد تأكيده.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              variant="danger"
+              onClick={() => {
+                const id = confirmCancelOrderId;
+                setConfirmCancelOrderId(null);
+                if (id) updateOrderStatus(id, 'cancelled', 'المشتري', 'تم إلغاء الطلب من المشتري قبل التجهيز');
+              }}
+            >
+              نعم، إلغاء الطلب
+            </Button>
+            <Button variant="secondary" onClick={() => setConfirmCancelOrderId(null)}>
+              رجوع
+            </Button>
+          </div>
+        </div>
+      </ModalDialog>
 
       <ModalDialog open={compareOpen} title="مقارنة المنتجات" onClose={() => setCompareOpen(false)}>
         {(() => {

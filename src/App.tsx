@@ -101,7 +101,6 @@ function WorkspaceShell() {
     merchantScreen,
     setMerchantScreen,
     adminScreen,
-    setAdminScreen,
     cartsByStore,
     toast,
     authProfile,

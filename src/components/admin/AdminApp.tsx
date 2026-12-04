@@ -488,7 +488,7 @@ export function AdminApp() {
     refreshInviteCodes();
   };
   const [newCouponPercent, setNewCouponPercent] = useState('15');
-  const [newCouponScope, setNewCouponScope] = useState('ترقية الباقات');
+  const [newCouponScope] = useState('ترقية الباقات');
 
   // Plan editor modal
   const [editingPlan, setEditingPlan] = useState<{

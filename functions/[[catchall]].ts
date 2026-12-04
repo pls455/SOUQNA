@@ -2,11 +2,6 @@ import { PagesContext } from './_shared';
 import { legalPage } from './_legal';
 import { renderSeoPage } from './_seo';
 
-type StoreRow = { name?: string; username?: string; description?: string; region?: string; cover_image_url?: string };
-
-function esc(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
 
 /**
  * Catch-all: SPA fallback + share-preview injection.
@@ -50,18 +45,3 @@ export const onRequestGet = async (ctx: PagesContext) => {
   });
 };
 
-async function fetchStore(ctx: PagesContext, username: string): Promise<StoreRow | null> {
-  const supabaseUrl = ctx.env.SUPABASE_URL?.trim().replace(/\/+$/, '');
-  const anonKey = ctx.env.SUPABASE_ANON_KEY?.trim();
-  if (!supabaseUrl || !anonKey) return null;
-  try {
-    const res = await fetch(
-      `${supabaseUrl}/rest/v1/stores?username=ilike.${encodeURIComponent(username)}&status=eq.approved&select=name,username,description,region,cover_image_url&limit=1`,
-      { headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` } }
-    );
-    const rows = (await res.json()) as StoreRow[];
-    return Array.isArray(rows) && rows.length ? rows[0] : null;
-  } catch {
-    return null;
-  }
-}

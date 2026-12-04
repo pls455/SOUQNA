@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, Download } from 'lucide-react';
 
 type BeforeInstallPromptEvent = Event & {

@@ -106,7 +106,6 @@ import {
   appendOrderTimeline,
   addPlanMonth,
   addPlanMonths,
-  appendProductReview,
   localDateString,
   nowStamp,
   removeFromStoreCart,

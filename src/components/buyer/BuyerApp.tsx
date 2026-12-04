@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   ArrowRight,
-  BadgeCheck,
-  Bell,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -23,7 +21,6 @@ import {
   Search,
   Share2,
   ShoppingBag,
-  ShoppingCart,
   SlidersHorizontal,
   Star,
   Store as StoreIcon,
@@ -119,8 +116,6 @@ export function BuyerApp() {
     setNotificationPref,
     activeAdCampaigns,
     recordAdEvent,
-    myReferralCode,
-    myReferralCount,
     clearCompare,
     toggleFavorite,
     searchHistory,

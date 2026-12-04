@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { getSupabaseClient } from '../../lib/supabaseClient';
 
 const TYPES = ['recovery', 'signup', 'invite', 'magiclink', 'email_change', 'email'] as const;

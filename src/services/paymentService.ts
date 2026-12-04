@@ -116,8 +116,6 @@ export async function previewSubscriptionPayment(
   };
 }
 
-let karamPayEnabledCache: boolean | null = null;
-
 export async function getPlatformPaymentStatus(paymentId: string) {
   const response = await fetch(`/api/payments/${encodeURIComponent(paymentId)}`, {
     cache: 'no-store',

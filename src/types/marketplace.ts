@@ -414,6 +414,11 @@ export interface PlatformSettings {
   referralMonthlyCap: number;
   /** Admin-set price (ILS) per ad credit. */
   adCreditPrice: number;
+  /** Fixed ad prices (ILS), set by the admin. Undefined until the database has them. */
+  adPriceProductDay?: number;
+  adPriceProductWeek?: number;
+  adPriceStoreWeek?: number;
+  adPriceBannerWeek?: number;
 }
 
 export type ProblemTypeKey =

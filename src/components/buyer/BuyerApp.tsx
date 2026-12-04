@@ -43,7 +43,10 @@ import {
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import type { CartItem, GazaRegion, OrderStatus, Product } from '../../types/marketplace';
-import { couponRejectionMessage, validateCouponInSupabase } from '../../services/supabaseRepository';
+import {
+  couponRejectionMessage,
+  validateCouponInSupabase,
+} from '../../services/supabaseRepository';
 import {
   activeSalePrice,
   buildWhatsAppOrderMessage,
@@ -274,14 +277,14 @@ export function BuyerApp() {
   const sponsoredByProduct = useMemo(() => {
     const map = new Map<string, string>();
     for (const c of activeAdCampaigns) {
-      if (c.productId) map.set(c.productId, c.id);
+      if (c.productId && c.kind === 'product') map.set(c.productId, c.id);
     }
     return map;
   }, [activeAdCampaigns]);
   const sponsoredByStore = useMemo(() => {
     const map = new Map<string, string>();
     for (const c of activeAdCampaigns) {
-      if (!c.productId) map.set(c.storeId, c.id);
+      if (!c.productId && c.kind === 'store') map.set(c.storeId, c.id);
     }
     return map;
   }, [activeAdCampaigns]);
@@ -415,7 +418,11 @@ export function BuyerApp() {
   const renderHome = () => {
     const recentProducts = visibleProducts.slice(0, 4);
     const mostViewed = [...visibleProducts].sort((a, b) => b.views - a.views).slice(0, 4);
-    const featuredStores = approvedStores.filter((s) => s.featured);
+    const adStoreIds = new Set(activeAdCampaigns.filter((c) => c.kind === 'store').map((c) => c.storeId));
+    const featuredStores = [
+      ...approvedStores.filter((s) => adStoreIds.has(s.id)),
+      ...approvedStores.filter((s) => s.featured && !adStoreIds.has(s.id)),
+    ];
     const topRatedStores = [...approvedStores].filter((s) => s.reviewCount > 0).sort((a, b) => b.rating - a.rating).slice(0, 3);
     const regionStoreIds = new Set(
       approvedStores
@@ -488,6 +495,32 @@ export function BuyerApp() {
             </button>
           </div>
         </div>
+
+        {/* Paid homepage banner (kind = banner) */}
+        {(() => {
+          const banner = activeAdCampaigns.find((c) => c.kind === 'banner');
+          const bStore = banner ? approvedStores.find((st) => st.id === banner.storeId) : null;
+          if (!banner || !bStore) return null;
+          return (
+            <div className="px-4">
+              <button
+                type="button"
+                onClick={() => {
+                  recordAdEvent(banner.id, 'click');
+                  openStore(bStore.id);
+                }}
+                className="relative w-full h-28 md:h-36 rounded-2xl overflow-hidden border border-[#D5A64A]/40 bg-[#153D35] text-right cursor-pointer"
+              >
+                {bStore.coverImage && <img src={bStore.coverImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-45" loading="lazy" />}
+                <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
+                <span className="absolute inset-0 p-4 flex flex-col justify-end text-white">
+                  <span className="text-base md:text-xl font-extrabold">{bStore.name}</span>
+                  <span className="text-[11px] md:text-xs text-white/85 line-clamp-1">{bStore.description}</span>
+                </span>
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Hero Reveal + Parallax Brand Showcase (zero temporary ad slots or mock images) */}
         <HeroReveal className="px-4">
@@ -2200,6 +2233,8 @@ export function BuyerApp() {
     const items = cartsByStore[checkoutStoreId] ?? [];
     const totals = calculateStoreCartTotals(items, store, guestRegion);
 
+    const couponOff = couponApplied?.discountAmount ?? 0;
+
     const showCheckoutError = (msg: string) => {
       setCheckoutError(msg);
       window.setTimeout(() => {
@@ -2229,7 +2264,7 @@ export function BuyerApp() {
         channel,
         deliveryFee: totals.deliveryFee,
         subtotal: totals.subtotal,
-        total: totals.total - (couponApplied?.discountAmount ?? 0),
+        total: totals.total - couponOff,
         couponCode: couponApplied?.code,
       });
 
@@ -2434,7 +2469,7 @@ export function BuyerApp() {
             <div className="flex justify-between text-sm font-extrabold text-[#153D35]">
               <span>الإجمالي التقديري</span>
               <span className="tabular-nums">
-                {totals.total - (couponApplied?.discountAmount ?? 0)} ₪
+                {totals.total - couponOff} ₪
               </span>
             </div>
           </div>
@@ -2930,7 +2965,7 @@ export function BuyerApp() {
               </Button>
             </div>
             <p className="text-[10px] text-[#78827D]">
-              شارك الرابط مع أصدقائك — يُسجَّل انضمامهم عبرك. برنامج المكافآت سيُعلن لاحقاً.
+              شارك الرابط مع أصدقائك، ويُسجَّل انضمامهم عبرك.
             </p>
           </div>
         )}

@@ -40,17 +40,18 @@ import {
 import { useMarketplace } from '../../store/MarketplaceContext';
 import {
   fetchAdCampaignsForManagementFromSupabase,
-  fetchAdCreditFromSupabase,
+  adminConfirmAdPaymentInSupabase,
   fetchAdminTeam,
   fetchPlatformAnalytics,
-  recordAdCreditInSupabase,
   setAdminPermission,
   updateAdCampaignInSupabase,
   type AdCampaignRow,
-  type AdCreditRow,
+  type AdKind,
+  type AdPeriod,
   type AdminTeamMember,
   type PlatformAnalytics,
 } from '../../services/supabaseRepository';
+import { AD_KIND_LABELS, AD_PERIOD_LABELS, adPriceOf } from '../../utils/adPricing';
 import type { AdminScreenId, PlanTier, Store, StoreStatus } from '../../types/marketplace';
 import {
   addPlanMonths,
@@ -147,18 +148,14 @@ const AD_CAMPAIGN_STATUS_LABELS: Record<string, string> = {
 
 function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const { showToast, platformSettings, updatePlatformSettings } = useMarketplace();
-  const [priceInput, setPriceInput] = useState('');
-  const [priceBusy, setPriceBusy] = useState(false);
   const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
-  const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
-  const [creditStoreId, setCreditStoreId] = useState('');
-  const [creditAmount, setCreditAmount] = useState('');
-  const [creditNote, setCreditNote] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [prices, setPrices] = useState({ pd: '', pw: '', sw: '', bw: '' });
+  const [priceBusy, setPriceBusy] = useState(false);
+  const [busyId, setBusyId] = useState('');
 
   const reload = useCallback(() => {
     void fetchAdCampaignsForManagementFromSupabase().then(setCampaigns);
-    void fetchAdCreditFromSupabase().then(setLedger);
   }, []);
 
   useEffect(() => {
@@ -167,118 +164,83 @@ function AdminAdsPanel({ stores }: { stores: Store[] }) {
 
   const storeName = (id: string) => stores.find((st) => st.id === id)?.name ?? 'متجر غير معروف';
   const setStatus = (id: string, status: AdCampaignRow['status']) => {
-    void updateAdCampaignInSupabase(id, {
-      status,
-      startsAt: status === 'active' ? new Date().toISOString() : undefined,
-    }).then((ok) => {
-      showToast(ok ? 'تم تحديث الحملة' : 'تعذر التحديث', ok ? 'success' : 'danger');
+    void updateAdCampaignInSupabase(id, { status }).then((ok) => {
+      showToast(ok ? 'تم تحديث الإعلان' : 'تعذر التحديث', ok ? 'success' : 'danger');
       if (ok) reload();
     });
   };
+  const confirmPayment = (id: string) => {
+    setBusyId(id);
+    void adminConfirmAdPaymentInSupabase(id, notes[id]?.trim() || 'دفع عبر واتساب')
+      .then((ok) => {
+        showToast(ok ? 'سُجّل الدفع وبدأ الإعلان' : 'تعذر التأكيد', ok ? 'success' : 'danger');
+        if (ok) reload();
+      })
+      .finally(() => setBusyId(''));
+  };
+  const cur = (k: AdKind, p: AdPeriod) => adPriceOf(platformSettings, k, p);
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-extrabold text-[#252A28]">الحملات الإعلانية والرصيد</h1>
+      <h1 className="text-xl font-extrabold text-[#252A28]">الإعلانات</h1>
 
       <section className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2.5">
-        <h2 className="text-sm font-extrabold text-[#153D35]">تسجيل شحن رصيد إعلاني (يدوي عبر واتساب)</h2>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
-          <select
-            value={creditStoreId}
-            onChange={(e) => setCreditStoreId(e.target.value)}
-            className="rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] p-2 text-xs cursor-pointer"
-          >
-            <option value="">اختر المتجر</option>
-            {stores.filter((st) => st.status === 'approved').map((st) => (
-              <option key={st.id} value={st.id}>{st.name}</option>
-            ))}
-          </select>
-          <TextInput label="" type="number" value={creditAmount} onChange={(e) => setCreditAmount(e.target.value)} placeholder="المبلغ ₪" />
-          <TextInput label="" value={creditNote} onChange={(e) => setCreditNote(e.target.value)} placeholder="ملاحظة (مثال: حوالة واتساب)" />
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={busy || !creditStoreId || !Number(creditAmount)}
-            onClick={() => {
-              setBusy(true);
-              void recordAdCreditInSupabase(creditStoreId, Number(creditAmount), creditNote.trim() || 'شحن رصيد').then((ok) => {
-                showToast(ok ? 'سُجّل الرصيد' : 'تعذر التسجيل', ok ? 'success' : 'danger');
-                if (ok) {
-                  setCreditAmount('');
-                  setCreditNote('');
-                  reload();
-                }
-              }).finally(() => setBusy(false));
-            }}
-          >
-            تسجيل
-          </Button>
+        <h2 className="text-sm font-extrabold text-[#153D35]">أسعار الإعلانات (₪)</h2>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <TextInput label={`منتج / يوم (${cur('product', 'day')})`} type="number" value={prices.pd} onChange={(e) => setPrices({ ...prices, pd: e.target.value })} />
+          <TextInput label={`منتج / أسبوع (${cur('product', 'week')})`} type="number" value={prices.pw} onChange={(e) => setPrices({ ...prices, pw: e.target.value })} />
+          <TextInput label={`متجر / أسبوع (${cur('store', 'week')})`} type="number" value={prices.sw} onChange={(e) => setPrices({ ...prices, sw: e.target.value })} />
+          <TextInput label={`بانر / أسبوع (${cur('banner', 'week')})`} type="number" value={prices.bw} onChange={(e) => setPrices({ ...prices, bw: e.target.value })} />
         </div>
-        <p className="text-[11px] text-[#78827D]">
-          التسعير الإعلاني لم يُحدد بعد: لا يوجد أي خصم تلقائي من الرصيد حالياً.
-        </p>
-        <div className="flex items-end gap-2 border-t border-[#E4E7E2] pt-2">
-          <TextInput
-            label={`سعر الرصيدة بالشيكل (الحالي: ${platformSettings?.adCreditPrice ?? 1})`}
-            type="number"
-            value={priceInput}
-            onChange={(e) => setPriceInput(e.target.value)}
-            placeholder="مثال: 2"
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={priceBusy || !Number(priceInput)}
-            onClick={() => {
-              setPriceBusy(true);
-              void updatePlatformSettings({ adCreditPrice: Number(priceInput) })
-                .then(() => {
-                  showToast('حُدّث سعر الرصيد', 'success');
-                  setPriceInput('');
-                })
-                .finally(() => setPriceBusy(false));
-            }}
-          >
-            حفظ السعر
-          </Button>
-        </div>
-        {(ledger ?? []).slice(0, 8).map((r) => (
-          <div key={r.id} className="flex items-center justify-between text-[11px] text-[#78827D] border-t border-[#E4E7E2] pt-1.5">
-            <span>{storeName(r.storeId)} · {r.note}</span>
-            <span className="font-bold tabular-nums">{r.amount > 0 ? `+${r.amount}` : r.amount} ₪ · {r.createdAt.slice(0, 10)}</span>
-          </div>
-        ))}
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={priceBusy || !(prices.pd || prices.pw || prices.sw || prices.bw)}
+          onClick={() => {
+            const patch: Record<string, number> = {};
+            if (Number(prices.pd) > 0) patch.adPriceProductDay = Number(prices.pd);
+            if (Number(prices.pw) > 0) patch.adPriceProductWeek = Number(prices.pw);
+            if (Number(prices.sw) > 0) patch.adPriceStoreWeek = Number(prices.sw);
+            if (Number(prices.bw) > 0) patch.adPriceBannerWeek = Number(prices.bw);
+            setPriceBusy(true);
+            void updatePlatformSettings(patch)
+              .then(() => {
+                showToast('حُفظت الأسعار. تنطبق على الطلبات الجديدة', 'success');
+                setPrices({ pd: '', pw: '', sw: '', bw: '' });
+              })
+              .finally(() => setPriceBusy(false));
+          }}
+        >
+          حفظ الأسعار
+        </Button>
       </section>
 
       <section className="space-y-2">
-        <h2 className="text-sm font-extrabold text-[#252A28]">الحملات</h2>
+        <h2 className="text-sm font-extrabold text-[#252A28]">طلبات الإعلانات</h2>
         {!campaigns || campaigns.length === 0 ? (
-          <p className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">
-            لا توجد حملات إعلانية بعد.
-          </p>
+          <p className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">لا توجد إعلانات بعد.</p>
         ) : (
           campaigns.map((c) => (
             <div key={c.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-sm font-bold text-[#252A28]">{c.title}</span>
+                <span className="text-sm font-bold text-[#252A28]">{AD_KIND_LABELS[c.kind]} · {AD_PERIOD_LABELS[c.period]} · {c.price} ₪</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">
-                  {AD_CAMPAIGN_STATUS_LABELS[c.status] ?? c.status}
+                  {AD_CAMPAIGN_STATUS_LABELS[c.status] ?? c.status} · {c.paymentStatus === 'paid' ? 'مدفوع' : 'غير مدفوع'}
                 </span>
               </div>
               <p className="text-xs text-[#78827D]">
-                المتجر: {storeName(c.storeId)}{c.productId ? ' · إعلان منتج محدد' : ' · إعلان متجر كامل'}
+                المتجر: {storeName(c.storeId)}{c.status === 'active' && c.endsAt ? ` · ينتهي ${c.endsAt.slice(0, 10)}` : ''}
               </p>
-              <div className="flex items-center gap-2 flex-wrap">
-                {c.status === 'pending' && (
-                  <>
-                    <Button variant="secondary" size="sm" onClick={() => setStatus(c.id, 'active')}>موافقة وتفعيل</Button>
-                    <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'rejected')}>رفض</Button>
-                  </>
-                )}
-                {(c.status === 'active' || c.status === 'paused') && (
-                  <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'ended')}>إنهاء الحملة</Button>
-                )}
-              </div>
+              {c.status === 'pending' && c.paymentStatus === 'unpaid' && (
+                <div className="flex items-end gap-2 flex-wrap">
+                  <TextInput label="" value={notes[c.id] ?? ''} onChange={(e) => setNotes({ ...notes, [c.id]: e.target.value })} placeholder="ملاحظة الدفع (اختياري)" />
+                  <Button variant="secondary" size="sm" disabled={busyId === c.id} onClick={() => confirmPayment(c.id)}>تأكيد الدفع وتفعيل</Button>
+                  <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'rejected')}>رفض</Button>
+                </div>
+              )}
+              {(c.status === 'active' || c.status === 'paused') && (
+                <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'ended')}>إنهاء الإعلان</Button>
+              )}
             </div>
           ))
         )}

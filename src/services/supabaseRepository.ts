@@ -231,6 +231,10 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
           referralRewardPercent: Number(settingsRes.data.referral_reward_percent ?? 20),
           referralMonthlyCap: Number(settingsRes.data.referral_monthly_cap ?? 5),
           adCreditPrice: Number(settingsRes.data.ad_credit_price ?? 1),
+          adPriceProductDay: settingsRes.data.ad_price_product_day != null ? Number(settingsRes.data.ad_price_product_day) : undefined,
+          adPriceProductWeek: settingsRes.data.ad_price_product_week != null ? Number(settingsRes.data.ad_price_product_week) : undefined,
+          adPriceStoreWeek: settingsRes.data.ad_price_store_week != null ? Number(settingsRes.data.ad_price_store_week) : undefined,
+          adPriceBannerWeek: settingsRes.data.ad_price_banner_week != null ? Number(settingsRes.data.ad_price_banner_week) : undefined,
         }
       : null;
 
@@ -459,6 +463,10 @@ export async function persistPlatformSettingsToSupabase(
       referral_reward_percent: Math.min(100, Math.max(0, Math.round(settings.referralRewardPercent))),
       referral_monthly_cap: Math.min(100, Math.max(0, Math.round(settings.referralMonthlyCap))),
       ad_credit_price: Math.min(10000, Math.max(0.5, Number(settings.adCreditPrice) || 1)),
+      ...(settings.adPriceProductDay != null ? { ad_price_product_day: Math.max(1, Number(settings.adPriceProductDay) || 10) } : {}),
+      ...(settings.adPriceProductWeek != null ? { ad_price_product_week: Math.max(1, Number(settings.adPriceProductWeek) || 49) } : {}),
+      ...(settings.adPriceStoreWeek != null ? { ad_price_store_week: Math.max(1, Number(settings.adPriceStoreWeek) || 25) } : {}),
+      ...(settings.adPriceBannerWeek != null ? { ad_price_banner_week: Math.max(1, Number(settings.adPriceBannerWeek) || 79) } : {}),
     })
     .eq('id', 1);
   return !error;
@@ -1656,7 +1664,16 @@ export interface AdCampaignRow {
   endsAt: string | null;
   adminNote: string | null;
   createdAt: string;
+  kind: AdKind;
+  period: AdPeriod;
+  price: number;
+  paymentStatus: 'unpaid' | 'paid';
+  paidAt: string | null;
+  paymentNote: string;
 }
+
+export type AdKind = 'product' | 'store' | 'banner';
+export type AdPeriod = 'day' | 'week';
 
 function mapCampaign(row: Record<string, unknown>): AdCampaignRow {
   return {
@@ -1669,6 +1686,12 @@ function mapCampaign(row: Record<string, unknown>): AdCampaignRow {
     endsAt: row.ends_at ? String(row.ends_at) : null,
     adminNote: row.admin_note ? String(row.admin_note) : null,
     createdAt: String(row.created_at || ''),
+    kind: (row.kind === 'store' || row.kind === 'banner' ? row.kind : 'product') as AdKind,
+    period: (row.period === 'day' ? 'day' : 'week') as AdPeriod,
+    price: Number(row.price ?? 0),
+    paymentStatus: row.payment_status === 'paid' ? 'paid' : 'unpaid',
+    paidAt: row.paid_at ? String(row.paid_at) : null,
+    paymentNote: String(row.payment_note || ''),
   };
 }
 
@@ -1676,16 +1699,23 @@ function mapCampaign(row: Record<string, unknown>): AdCampaignRow {
 export async function fetchActiveAdCampaignsFromSupabase(): Promise<AdCampaignRow[] | null> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return null;
-  const { data, error } = await client.from('ad_campaigns').select('*').eq('status', 'active').limit(100);
+  const { data, error } = await client
+    .from('ad_campaigns')
+    .select('*')
+    .eq('status', 'active')
+    .or(`ends_at.is.null,ends_at.gt.${new Date().toISOString()}`)
+    .limit(100);
   if (error || !data) return null;
   return data.map((r) => mapCampaign(r as Record<string, unknown>));
 }
 
 /** Store member: all own campaigns. Admin: all campaigns. */
-export async function fetchAdCampaignsForManagementFromSupabase(): Promise<AdCampaignRow[] | null> {
+export async function fetchAdCampaignsForManagementFromSupabase(storeId?: string): Promise<AdCampaignRow[] | null> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return null;
-  const { data, error } = await client.from('ad_campaigns').select('*').order('created_at', { ascending: false }).limit(200);
+  let query = client.from('ad_campaigns').select('*');
+  if (storeId) query = query.eq('store_id', storeId);
+  const { data, error } = await query.order('created_at', { ascending: false }).limit(200);
   if (error || !data) return null;
   return data.map((r) => mapCampaign(r as Record<string, unknown>));
 }
@@ -1693,16 +1723,30 @@ export async function fetchAdCampaignsForManagementFromSupabase(): Promise<AdCam
 export async function requestAdCampaignInSupabase(
   storeId: string,
   title: string,
+  kind: AdKind,
+  period: AdPeriod,
   productId?: string
-): Promise<boolean> {
+): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseClient();
-  if (!isSupabaseConfigured || !client) return false;
+  if (!isSupabaseConfigured || !client) return { ok: false };
   const { error } = await client.from('ad_campaigns').insert({
     store_id: storeId,
     title: title.slice(0, 120),
-    product_id: productId ?? null,
+    kind,
+    period,
+    product_id: kind === 'product' ? productId ?? null : null,
   });
-  return !error;
+  if (!error) return { ok: true };
+  if (error.code === '23505') return { ok: false, error: 'لديك طلب إعلان مفتوح لنفس الإعلان. انتظر انتهاءه أو إلغاءه.' };
+  return { ok: false };
+}
+
+/** Admin: the WhatsApp payment arrived; records it and starts the ad. */
+export async function adminConfirmAdPaymentInSupabase(campaignId: string, note: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { data, error } = await client.rpc('admin_confirm_ad_payment', { p_id: campaignId, p_note: note });
+  return !error && Boolean((data as { ok?: boolean } | null)?.ok);
 }
 
 export async function updateAdCampaignInSupabase(

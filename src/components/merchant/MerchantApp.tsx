@@ -83,7 +83,6 @@ import { AD_KIND_LABELS, AD_PERIOD_LABELS, AD_PERIODS, adDaysOf, adPriceOf } fro
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import {
   fetchPlanChangeQuote,
-  getPlatformPaymentStatus,
   type PlanChangeQuote,
 } from '../../services/paymentService';
 
@@ -3443,11 +3442,6 @@ export function MerchantApp() {
     );
   };
 
-  // Payment return screen: PayUnit sends the merchant back to
-  // /seller/payment/pending|failed?payment_id=... and this polls the platform API.
-  const renderPaymentReturn = () => {
-    return <PaymentReturnPanel onGoSubscriptions={() => setMerchantScreen('subscriptions')} />;
-  };
 
   const merchantAuthorized = Boolean(
     authProfile &&
@@ -3456,8 +3450,8 @@ export function MerchantApp() {
   );
 
   const renderScreen = () => {
-    if (!merchantAuthorized && merchantScreen !== 'auth' && merchantScreen !== 'payment-return') return renderAuth();
-    if (merchantAuthorized && merchantScreen !== 'payment-return' && merchantScreen !== 'auth' && !currentStore) {
+    if (!merchantAuthorized && merchantScreen !== 'auth') return renderAuth();
+    if (merchantAuthorized && merchantScreen !== 'auth' && !currentStore) {
       // A signed-in merchant with no store yet: show their application's
       // review status when one exists, otherwise a way to apply - never a
       // dead end, and never to a signed-out visitor (they get renderAuth).
@@ -3494,8 +3488,6 @@ export function MerchantApp() {
     switch (merchantScreen) {
       case 'auth':
         return renderAuth();
-      case 'payment-return':
-        return renderPaymentReturn();
       case 'review-status':
         return renderReviewStatus();
       case 'dashboard':
@@ -3594,13 +3586,13 @@ export function MerchantApp() {
       </div>
 
       <div className="flex-1">
-        {currentStore && currentStore.status === 'pending' && merchantScreen !== 'payment-return' && (
+        {currentStore && currentStore.status === 'pending' && (
           <div className="mx-4 mt-3 rounded-2xl border border-[#D5A64A]/50 bg-[#D5A64A]/15 p-3 text-xs text-[#252A28] space-y-0.5" data-testid="pending-store-banner">
             <div className="font-extrabold text-[#7a5812]">متجرك قيد المراجعة</div>
             <p>لم تتم الموافقة على متجرك بعد، ولن يظهر في سوقنا للزبائن قبل الموافقة. يمكنك من الآن إضافة منتجاتك وإدارة كل شيء ضمن حدود الباقة المجانية.</p>
           </div>
         )}
-        {currentStore && currentStore.status === 'archived' && ownStore && merchantScreen !== 'payment-return' && (
+        {currentStore && currentStore.status === 'archived' && ownStore && (
           <div className="mx-4 mt-3 rounded-2xl border border-[#B54747]/30 bg-[#B54747]/10 p-3 text-xs text-[#B54747]">
             <div className="font-extrabold">متجرك غير مفعّل حالياً</div>
             <p>لا يظهر متجرك للزبائن. تواصل مع إدارة سوقنا لمعرفة السبب.</p>
@@ -4157,87 +4149,6 @@ export function MerchantApp() {
         </button>
         )}
       </nav>
-    </div>
-  );
-}
-
-function PaymentReturnPanel({ onGoSubscriptions }: { onGoSubscriptions: () => void }) {
-  const [status, setStatus] = useState<'loading' | 'paid' | 'failed' | 'processing' | 'error'>('loading');
-  const [message, setMessage] = useState<string>('');
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const paymentId = params.get('payment_id') || '';
-    const cancelled = window.location.pathname.includes('/failed');
-    if (!paymentId) {
-      setStatus('error');
-      setMessage('لم يصل معرف عملية الدفع في الرابط.');
-      return;
-    }
-    let attempts = 0;
-    let timer: number | undefined;
-    const poll = async () => {
-      attempts += 1;
-      try {
-        const result = await getPlatformPaymentStatus(paymentId);
-        if (result.status === 'paid') {
-          setStatus('paid');
-          return;
-        }
-        if (result.status === 'failed' || result.status === 'cancelled' || result.status === 'expired') {
-          setStatus('failed');
-          return;
-        }
-      } catch (err) {
-        if (attempts > 6) {
-          setStatus('error');
-          setMessage(err instanceof Error ? err.message : 'تعذر التحقق من عملية الدفع.');
-          return;
-        }
-      }
-      if (attempts > 20) {
-        setStatus(cancelled ? 'failed' : 'processing');
-        return;
-      }
-      setStatus('processing');
-      timer = window.setTimeout(poll, 3000);
-    };
-    void poll();
-    return () => {
-      if (timer) window.clearTimeout(timer);
-    };
-  }, []);
-
-  return (
-    <div className="min-h-[480px] flex items-center justify-center p-6">
-      <div className="w-full max-w-md bg-white border border-[#E4E7E2] rounded-2xl p-6 space-y-4 text-center">
-        <StatusBadge
-          tone={status === 'paid' ? 'success' : status === 'failed' || status === 'error' ? 'danger' : 'info'}
-          label={
-            status === 'paid'
-              ? 'تم الدفع بنجاح'
-              : status === 'failed'
-              ? 'فشل الدفع'
-              : status === 'error'
-              ? 'تعذر التحقق'
-              : 'جارٍ التحقق من الدفع'
-          }
-        />
-        <p className="text-xs text-[#78827D] leading-relaxed">
-          {status === 'paid'
-            ? 'وصل تأكيد الدفع. يتم تفعيل الخدمة على متجرك تلقائياً.'
-            : status === 'failed'
-            ? 'لم تكتمل عملية الدفع. يمكنك المحاولة مرة أخرى من صفحة الاشتراكات.'
-            : status === 'error'
-            ? message || 'حدث خطأ غير متوقع أثناء التحقق.'
-            : 'نتحقق من نتيجة الدفع، انتظر لحظات ولا تغلق الصفحة.'}
-        </p>
-        {status !== 'loading' && status !== 'processing' && (
-          <Button variant="primary" className="w-full" onClick={onGoSubscriptions}>
-            العودة إلى الاشتراكات
-          </Button>
-        )}
-      </div>
     </div>
   );
 }

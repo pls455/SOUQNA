@@ -15,7 +15,6 @@ export type BuyerScreenId =
 export type MerchantScreenId =
   | 'auth'
   | 'review-status'
-  | 'payment-return'
   | 'dashboard'
   | 'products'
   | 'orders'

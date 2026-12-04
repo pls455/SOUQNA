@@ -99,22 +99,6 @@ export async function previewSubscriptionPayment(
   };
 }
 
-export async function getPlatformPaymentStatus(paymentId: string) {
-  const response = await fetch(`/api/payments/${encodeURIComponent(paymentId)}`, {
-    cache: 'no-store',
-    headers: { ...(await authHeaders()) },
-  });
-  const data = (await response.json()) as {
-    ok: boolean;
-    paymentId: string;
-    status: PaymentStatus;
-    activated: boolean;
-    error?: string;
-  };
-  if (!response.ok || !data.ok) throw new Error(data.error || 'تعذر التحقق من عملية الدفع');
-  return data;
-}
-
 export interface PlanChangeQuote {
   kind: 'new' | 'renewal' | 'upgrade' | 'downgrade';
   amount: number;

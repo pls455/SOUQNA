@@ -154,14 +154,11 @@ function WorkspaceShell() {
     if (store && selectedStoreId !== store.id) openStore(store.id);
   }, [stores]);
 
-  // Minimal URL handling: honor portal and payment-return paths on first load
+  // Minimal URL handling: honor portal paths on first load
   // (the app is a single-page experience without a full router yet).
   useEffect(() => {
     const path = window.location.pathname;
-    if (path.startsWith('/seller/payment/pending') || path.startsWith('/seller/payment/failed')) {
-      setWorkspace('merchant');
-      setMerchantScreen('payment-return');
-    } else if (path.startsWith('/seller')) {
+    if (path.startsWith('/seller')) {
       setWorkspace('merchant');
     } else if (path.startsWith('/admin')) {
       setWorkspace('admin');

@@ -137,7 +137,7 @@ function WorkspaceShell() {
       const path = window.location.pathname;
       if (path === '/admin' || path.startsWith('/admin/')) setWorkspace('admin');
       else if (path === '/merchant' || path.startsWith('/merchant/')) setWorkspace('merchant');
-      else if (path.startsWith('/store/')) setWorkspace('buyer');
+      else if (path.startsWith('/store/') || path.startsWith('/product/')) setWorkspace('buyer');
     };
     applyPath();
     window.addEventListener('popstate', applyPath);

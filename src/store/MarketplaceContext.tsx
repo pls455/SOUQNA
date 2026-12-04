@@ -649,7 +649,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (deepLinkHandled.current || products.length === 0) return;
     const params = new URLSearchParams(window.location.search);
-    const pid = params.get('product');
+    const pathPid = window.location.pathname.match(/^\/product\/([0-9a-f-]{36})/i)?.[1];
+    const pid = params.get('product') || pathPid || null;
     const scr = params.get('screen');
     if (pid && products.some((p) => p.id === pid)) {
       deepLinkHandled.current = true;

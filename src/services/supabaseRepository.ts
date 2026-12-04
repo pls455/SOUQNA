@@ -610,7 +610,21 @@ export async function updateStoreRowInSupabase(
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return false;
   const { error } = await client.from('stores').update(patch).eq('id', storeId);
+  if (!error && patch.status === 'approved') {
+    const { data } = await client.from('stores').select('username').eq('id', storeId).maybeSingle();
+    if (data?.username) pingIndexNow([`/store/${data.username}`, '/']);
+  }
   return !error;
+}
+
+/** Fire-and-forget: tells Bing/Yandex (IndexNow) about new or changed public pages. */
+function pingIndexNow(paths: string[]) {
+  if (typeof fetch === 'undefined' || typeof window === 'undefined') return;
+  void fetch('/api/indexnow', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths }),
+  }).catch(() => undefined);
 }
 
 export async function insertProductToSupabase(product: Product): Promise<string | null> {
@@ -642,6 +656,7 @@ export async function insertProductToSupabase(product: Product): Promise<string 
     const ok = await replaceProductVariantsInSupabase(id, product.variants);
     if (!ok) return null;
   }
+  pingIndexNow([`/product/${id}`]);
   return id;
 }
 
@@ -741,6 +756,7 @@ export async function updateProductInSupabase(
     const { error } = await client.from('products').update(row).eq('id', productId);
     if (error) return false;
   }
+  pingIndexNow([`/product/${productId}`]);
   if (patch.variants !== undefined) {
     return replaceProductVariantsInSupabase(productId, patch.variants);
   }

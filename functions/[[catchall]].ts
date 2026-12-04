@@ -1,5 +1,6 @@
 import { PagesContext } from './_shared';
 import { legalPage } from './_legal';
+import { renderSeoPage } from './_seo';
 
 type StoreRow = { name?: string; username?: string; description?: string; region?: string; cover_image_url?: string };
 
@@ -37,31 +38,8 @@ export const onRequestGet = async (ctx: PagesContext) => {
   const shellRes = await assets.fetch(new Request(new URL('/', url.origin).toString(), ctx.request));
   let html = await shellRes.text();
 
-  const storeMatch = path.match(/^\/store\/([^/]+)\/?$/);
-  if (storeMatch) {
-    const username = decodeURIComponent(storeMatch[1]).replace(/^@/, '');
-    const store = await fetchStore(ctx, username);
-    if (store) {
-      const title = `${store.name || username} — سوقنا`;
-      const desc = (store.description || `تسوّق من متجر ${store.name || username} على منصة سوقنا`).slice(0, 200);
-      const image = store.cover_image_url || `${url.origin}/pwa/icon-512.png`;
-      const tags = [
-        `<meta property="og:title" content="${esc(title)}" />`,
-        `<meta property="og:description" content="${esc(desc)}" />`,
-        `<meta property="og:type" content="website" />`,
-        `<meta property="og:url" content="${esc(url.origin + path)}" />`,
-        `<meta property="og:image" content="${esc(image)}" />`,
-        `<meta name="twitter:card" content="summary" />`,
-        `<title>${esc(title)}</title>`,
-      ].join('\n    ');
-      html = html.replace(/<title>[^<]*<\/title>/, tags);
-      // Drop the template's own generic OG tags so the store-specific ones win.
-      // [^>] stays inside a single tag even when the tag spans lines.
-      html = html.replace(/<meta[^>]*property="og:title"[^>]*>\s*\n?/g, (m) => (m.includes(esc(title)) ? m : ''));
-      html = html.replace(/<meta[^>]*property="og:description"[^>]*>\s*\n?/g, (m) => (m.includes(esc(desc.slice(0, 20))) ? m : ''));
-      html = html.replace(/<meta[^>]*name="twitter:card"[^>]*>\s*\n?/g, (m) => (m.includes('summary_large_image') ? '' : m));
-    }
-  }
+  const seo = await renderSeoPage(ctx, path, html);
+  if (seo) return seo;
 
   return new Response(html, {
     status: 200,

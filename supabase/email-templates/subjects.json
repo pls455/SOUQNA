@@ -1,0 +1,15 @@
+{
+  "confirmation": "فعّل حسابك في سوقنا",
+  "recovery": "إعادة تعيين كلمة المرور - سوقنا",
+  "magic_link": "رابط الدخول إلى سوقنا",
+  "invite": "تمت دعوتك للانضمام إلى سوقنا",
+  "email_change": "تأكيد بريدك الإلكتروني الجديد - سوقنا",
+  "reauthentication": "رمز التحقق: {{ .Token }}",
+  "password_changed_notification": "تم تغيير كلمة مرور حسابك - سوقنا",
+  "email_changed_notification": "تم تغيير بريد حسابك - سوقنا",
+  "phone_changed_notification": "تم تغيير رقم هاتف حسابك - سوقنا",
+  "mfa_factor_enrolled_notification": "تمت إضافة طريقة تحقق جديدة - سوقنا",
+  "mfa_factor_unenrolled_notification": "تمت إزالة طريقة تحقق - سوقنا",
+  "identity_linked_notification": "تم ربط طريقة دخول جديدة - سوقنا",
+  "identity_unlinked_notification": "تمت إزالة طريقة دخول - سوقنا"
+}

@@ -15,6 +15,7 @@
 // endpoint returns 501 email_not_configured and sends nothing. The in-app
 // admin notification (notifications table) already covers alerting.
 import { Env, PagesContext, json } from '../_shared';
+import { renderEmail } from '../_email';
 
 const NOTIFY_LIMIT_PER_HOUR = 30;
 
@@ -99,28 +100,27 @@ export async function onRequestPost(ctx: PagesContext) {
   const appUrl = (ctx.env.APP_URL?.trim() || new URL(ctx.request.url).origin).replace(/\/+$/, '');
   const typeAr = PROBLEM_TYPE_AR[report.problem_type] || report.problem_type;
   const subject = oneLine(`بلاغ جديد عن مشكلة - ${typeAr}`, 140);
-  const body = [
-    'وصل بلاغ جديد عن مشكلة في SOUQNA.',
-    '',
-    `رقم البلاغ: ${report.id}`,
-    `النوع: ${typeAr}`,
-    `المصدر: ${report.source === 'merchant' ? 'تاجر' : 'مشتري'}`,
-    `الاسم: ${report.reporter_name || '(بدون اسم)'}`,
-    `البريد المدخل: ${report.email}`,
-    `التاريخ: ${report.created_at}`,
-    '',
-    'تفاصيل المشكلة:',
-    report.details,
-    '',
-    `للمعالجة والرد: ${appUrl}/admin`,
-    '',
-    'ملاحظة: الرد يكتب من بريد SOUQNA ويرسل إلى البريد المدخل أعلاه، ثم يسجل نص الرد في لوحة الإدارة.',
-  ].join('\n');
+  const mail = renderEmail({
+    preheader: `${typeAr} - ${report.reporter_name || 'بدون اسم'}`,
+    title: 'بلاغ جديد عن مشكلة',
+    details: [
+      ['رقم البلاغ', String(report.id)],
+      ['النوع', typeAr],
+      ['المصدر', report.source === 'merchant' ? 'تاجر' : 'مشتري'],
+      ['الاسم', report.reporter_name || '(بدون اسم)'],
+      ['البريد المدخل', report.email],
+      ['التاريخ', String(report.created_at)],
+      ['التفاصيل', report.details],
+    ],
+    button: { label: 'المعالجة والرد', url: `${appUrl}/admin` },
+    note: 'الرد يكتب من بريد سوقنا ويرسل إلى البريد المدخل أعلاه، ثم يسجل نص الرد في لوحة الإدارة.',
+  });
+  const body = mail.text;
 
   const sendRes = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${cfg.apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: cfg.from, to: [adminEmail], subject, text: body }),
+    body: JSON.stringify({ from: cfg.from, to: [adminEmail], subject, text: body, html: mail.html }),
   });
   if (!sendRes.ok) return json({ ok: false, error: 'failed' }, 502);
 

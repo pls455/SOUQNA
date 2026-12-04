@@ -5,6 +5,7 @@
 // real pending application row submitted in the last 15 minutes (looked up
 // with the service role key), at most one send per email per hour.
 import { PagesContext, json, sendMail } from '../_shared';
+import { renderEmail } from '../_email';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -39,37 +40,32 @@ export async function onRequestPost(ctx: PagesContext) {
   const appUrl = (ctx.env.APP_URL?.trim() || new URL(ctx.request.url).origin).replace(/\/+$/, '');
   const adminEmail = ctx.env.ADMIN_NOTIFY_EMAIL?.trim() || 'souqnaps1@gmail.com';
 
-  const toApplicant = await sendMail(
-    ctx.env,
-    [app.email],
-    'استلمنا طلب متجرك في سوقنا',
-    [
-      `مرحباً ${app.owner_name}،`,
-      '',
-      `استلمنا طلب إنشاء متجر "${app.store_name}" في سوقنا. فريقنا سيراجع الطلب وسنخبرك بالنتيجة.`,
-      `يمكنك متابعة حالة الطلب من هنا: ${appUrl}/seller`,
-      '',
-      'شكراً لك،',
-      'فريق سوقنا',
-    ].join('\n')
-  );
-  const toAdmin = await sendMail(
-    ctx.env,
-    [adminEmail],
-    `طلب متجر جديد - ${app.store_name}`,
-    [
-      'وصل طلب إنشاء متجر جديد في سوقنا.',
-      '',
-      `المتجر: ${app.store_name}`,
-      `صاحب المتجر: ${app.owner_name}`,
-      `البريد: ${app.email}`,
-      `الهاتف: ${app.phone}`,
-      `واتساب: ${app.whatsapp}`,
-      `المنطقة: ${app.region}`,
-      '',
-      `للمراجعة: ${appUrl}/admin`,
-    ].join('\n')
-  );
+  const applicantMail = renderEmail({
+    preheader: 'استلمنا طلب متجرك وسنراجعه قريباً.',
+    title: 'استلمنا طلب متجرك',
+    greeting: `مرحباً ${app.owner_name}،`,
+    paragraphs: [
+      `شكراً لتقديمك طلب إنشاء متجر "${app.store_name}" في سوقنا.`,
+      'فريقنا سيراجع الطلب وسنخبرك بالنتيجة على هذا البريد.',
+    ],
+    button: { label: 'متابعة حالة الطلب', url: `${appUrl}/seller` },
+    note: 'إذا لم تقدّم هذا الطلب، تجاهل هذه الرسالة.',
+  });
+  const toApplicant = await sendMail(ctx.env, [app.email], 'استلمنا طلب متجرك في سوقنا', applicantMail.text, applicantMail.html);
+  const adminMail = renderEmail({
+    preheader: `طلب متجر جديد: ${app.store_name}`,
+    title: 'وصل طلب متجر جديد',
+    details: [
+      ['المتجر', app.store_name],
+      ['صاحب المتجر', app.owner_name],
+      ['البريد', app.email],
+      ['الهاتف', app.phone],
+      ['واتساب', app.whatsapp],
+      ['المنطقة', app.region],
+    ],
+    button: { label: 'مراجعة الطلب', url: `${appUrl}/admin` },
+  });
+  const toAdmin = await sendMail(ctx.env, [adminEmail], `طلب متجر جديد - ${app.store_name}`, adminMail.text, adminMail.html);
   if (!toApplicant && !toAdmin) return json({ ok: false, error: 'email_not_configured' }, 501);
   return json({ ok: true });
 }

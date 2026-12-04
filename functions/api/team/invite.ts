@@ -1,3 +1,4 @@
+import { renderEmail } from '../../_email';
 import { appBaseUrl, sendMail, checkRateLimit, json, PagesContext, supabaseRest, verifySupabaseBearer } from '../../_shared';
 
 /**
@@ -106,20 +107,18 @@ export const onRequestPost = async (ctx: PagesContext) => {
   }
   // Arabic heads-up (the Supabase invite email carries the sign-in link).
   const storeName = (await supabaseRest(ctx, `stores?id=eq.${storeId}&select=name`))?.data as Array<{ name?: string }> | undefined;
-  await sendMail(
-    ctx.env,
-    [email],
-    'تمت إضافتك كموظف في متجر على سوقنا',
-    [
-      `مرحباً ${name}،`,
-      '',
+  const teamMail = renderEmail({
+    preheader: 'تمت إضافتك إلى فريق متجر في سوقنا.',
+    title: 'تمت إضافتك إلى فريق متجر',
+    greeting: `مرحباً ${name}،`,
+    paragraphs: [
       `تمت إضافتك بصفة "${role}" في متجر "${storeName?.[0]?.name || ''}" على سوقنا.`,
-      'ستصلك رسالة منفصلة فيها رابط لتعيين كلمة المرور. بعدها ادخل من:',
-      `${appBaseUrl(ctx)}/seller`,
-      '',
-      'فريق سوقنا',
-    ].join('\n')
-  );
+      'ستصلك رسالة منفصلة فيها رابط لتعيين كلمة المرور. بعدها ادخل إلى لوحة التاجر من الزر أدناه.',
+    ],
+    button: { label: 'فتح لوحة التاجر', url: `${appBaseUrl(ctx)}/seller` },
+    note: 'إذا لم تكن تتوقع هذه الدعوة، تجاهل هذه الرسالة.',
+  });
+  await sendMail(ctx.env, [email], 'تمت إضافتك كموظف في متجر على سوقنا', teamMail.text, teamMail.html);
   const saved = (await insert.json().catch(() => [])) as Array<{ id?: string }>;
   return json({ ok: true, staffId: saved[0]?.id ?? null });
 };

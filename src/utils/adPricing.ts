@@ -20,3 +20,9 @@ export function adPriceOf(s: Partial<PlatformSettings> | null | undefined, kind:
   if (kind === 'store') return s?.adPriceStoreWeek ?? 25;
   return s?.adPriceBannerWeek ?? 79;
 }
+
+export function adDaysOf(s: Partial<PlatformSettings> | null | undefined, kind: AdKind, period: AdPeriod): number {
+  if (kind === 'product') return period === 'day' ? s?.adDaysProductDay ?? 1 : s?.adDaysProductWeek ?? 7;
+  if (kind === 'store') return s?.adDaysStoreWeek ?? 7;
+  return s?.adDaysBannerWeek ?? 7;
+}

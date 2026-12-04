@@ -34,11 +34,15 @@ import { ImageCropper } from '../ui/ImageCropper';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import {
   fetchAdCampaignsForManagementFromSupabase,
+  fetchAdCreditFromSupabase,
   fetchAdEventCountsFromSupabase,
+  fetchStoreAdBalanceFromSupabase,
+  requestAdWithBalanceInSupabase,
   fetchStoreSalesAnalytics,
   requestAdCampaignInSupabase,
   updateAdCampaignInSupabase,
   type AdCampaignRow,
+  type AdCreditRow,
   type AdKind,
   type AdPeriod,
   type StoreSalesAnalytics,
@@ -79,7 +83,7 @@ import { MerchantStartCards } from './MerchantStartCards';
 import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
 import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, isRecoveryPending, requestPasswordReset, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { LearnMoreLink } from '../help/HelpPage';
-import { AD_KIND_LABELS, AD_PERIOD_LABELS, AD_PERIODS, adPriceOf } from '../../utils/adPricing';
+import { AD_KIND_LABELS, AD_PERIOD_LABELS, AD_PERIODS, adDaysOf, adPriceOf } from '../../utils/adPricing';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import {
   fetchPlanChangeQuote,
@@ -156,9 +160,15 @@ function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Pr
   const [period, setPeriod] = useState<AdPeriod>('week');
   const [productId, setProductId] = useState('');
   const [busy, setBusy] = useState(false);
+  const [balance, setBalance] = useState<number | null>(null);
+  const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
 
   const reload = useCallback(() => {
     void fetchAdCampaignsForManagementFromSupabase(storeId || undefined).then(setCampaigns);
+    if (storeId) {
+      void fetchStoreAdBalanceFromSupabase(storeId).then(setBalance);
+      void fetchAdCreditFromSupabase(storeId).then(setLedger);
+    }
   }, [storeId]);
 
   useEffect(() => {
@@ -189,6 +199,23 @@ function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Pr
         الإعلان يعرض منتجك أو متجرك في أماكن بارزة في الصفحة الرئيسية. تدفع عبر واتساب للإدارة ويبدأ الإعلان بعد التأكيد.{' '}
         <LearnMoreLink topic="ads" />
       </p>
+
+      <section className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2">
+        <h2 className="text-xs font-extrabold text-[#153D35]">رصيد الإعلانات</h2>
+        <p className="text-2xl font-extrabold text-[#252A28] tabular-nums">{balance ?? 0} ₪</p>
+        <p className="text-[11px] text-[#252A28] leading-5">
+          اشحن رصيدك مرة عبر واتساب، وكل إعلان تطلبه يُدفع منه ويبدأ فوراً. <LearnMoreLink topic="ads" />
+        </p>
+        <Button variant="outline" size="sm" onClick={() => openWhatsapp('مرحباً، أريد شحن رصيد الإعلانات لمتجري. المبلغ: ')}>
+          اشحن الرصيد عبر واتساب
+        </Button>
+        {(ledger ?? []).slice(0, 6).map((r) => (
+          <div key={r.id} className="flex items-center justify-between text-[11px] text-[#78827D] border-t border-[#E4E7E2] pt-1.5">
+            <span>{r.note || (r.kind === 'ad_spend' ? 'دفع إعلان' : r.kind === 'manual_credit' ? 'شحن رصيد' : 'تعديل')}</span>
+            <span className="font-bold tabular-nums">{r.amount > 0 ? `+${r.amount}` : r.amount} ₪ · {r.createdAt.slice(0, 10)}</span>
+          </div>
+        ))}
+      </section>
 
       <section className="bg-white border border-[#E4E7E2] rounded-2xl p-3.5 space-y-2.5">
         <h2 className="text-xs font-extrabold text-[#153D35]">اطلب إعلاناً</h2>
@@ -238,7 +265,7 @@ function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Pr
           </label>
         )}
         <p className="text-sm font-extrabold text-[#153D35] tabular-nums">
-          السعر: {price} ₪ / {AD_PERIOD_LABELS[period]}
+          السعر: {price} ₪ لمدة {adDaysOf(platformSettings, kind, period)} {adDaysOf(platformSettings, kind, period) === 1 ? 'يوم' : 'أيام'}
         </p>
         <Button
           variant="secondary"
@@ -247,18 +274,29 @@ function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Pr
           onClick={() => {
             setBusy(true);
             const label = `${AD_KIND_LABELS[kind]} - ${AD_PERIOD_LABELS[period]}`;
-            void requestAdCampaignInSupabase(storeId, label, kind, period, productId || undefined)
-              .then((res) => {
-                showToast(res.ok ? 'أُرسل الطلب. أكمل الدفع عبر واتساب ليبدأ الإعلان' : res.error || 'تعذر إرسال الطلب، حاول لاحقاً', res.ok ? 'success' : 'danger');
-                if (res.ok) {
-                  setProductId('');
-                  reload();
-                }
-              })
-              .finally(() => setBusy(false));
+            const finish = (msg: string, ok: boolean) => {
+              showToast(msg, ok ? 'success' : 'danger');
+              if (ok) {
+                setProductId('');
+                reload();
+              }
+            };
+            const viaWhatsapp = () =>
+              requestAdCampaignInSupabase(storeId, label, kind, period, productId || undefined).then((res) =>
+                finish(res.ok ? 'رصيدك لا يكفي. أُرسل الطلب، أكمل الدفع عبر واتساب ليبدأ الإعلان' : res.error || 'تعذر إرسال الطلب، حاول لاحقاً', res.ok)
+              );
+            const task =
+              balance !== null && balance >= price
+                ? requestAdWithBalanceInSupabase(storeId, label, kind, period, productId || undefined).then((res) => {
+                    if (res.ok) return finish('تم دفع الإعلان من رصيدك وبدأ الآن', true);
+                    if (res.insufficient) return viaWhatsapp();
+                    return finish(res.error || 'تعذر إرسال الطلب، حاول لاحقاً', false);
+                  })
+                : viaWhatsapp();
+            void task.finally(() => setBusy(false));
           }}
         >
-          إرسال الطلب
+          {balance !== null && balance >= price ? `اطلب وادفع من الرصيد (${price} ₪)` : 'إرسال الطلب'}
         </Button>
       </section>
 

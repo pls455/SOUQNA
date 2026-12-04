@@ -40,18 +40,21 @@ import {
 import { useMarketplace } from '../../store/MarketplaceContext';
 import {
   fetchAdCampaignsForManagementFromSupabase,
+  adminAddAdCreditInSupabase,
   adminConfirmAdPaymentInSupabase,
+  fetchAdCreditFromSupabase,
   fetchAdminTeam,
   fetchPlatformAnalytics,
   setAdminPermission,
   updateAdCampaignInSupabase,
   type AdCampaignRow,
+  type AdCreditRow,
   type AdKind,
   type AdPeriod,
   type AdminTeamMember,
   type PlatformAnalytics,
 } from '../../services/supabaseRepository';
-import { AD_KIND_LABELS, AD_PERIOD_LABELS, adPriceOf } from '../../utils/adPricing';
+import { AD_KIND_LABELS, AD_PERIOD_LABELS, adDaysOf, adPriceOf } from '../../utils/adPricing';
 import type { AdminScreenId, PlanTier, Store, StoreStatus } from '../../types/marketplace';
 import {
   addPlanMonths,
@@ -150,12 +153,18 @@ function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const { showToast, platformSettings, updatePlatformSettings } = useMarketplace();
   const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const [prices, setPrices] = useState({ pd: '', pw: '', sw: '', bw: '' });
+  const [prices, setPrices] = useState({ pd: '', pw: '', sw: '', bw: '', dpd: '', dpw: '', dsw: '', dbw: '' });
   const [priceBusy, setPriceBusy] = useState(false);
   const [busyId, setBusyId] = useState('');
+  const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
+  const [creditStoreId, setCreditStoreId] = useState('');
+  const [creditAmount, setCreditAmount] = useState('');
+  const [creditNote, setCreditNote] = useState('');
+  const [creditBusy, setCreditBusy] = useState(false);
 
   const reload = useCallback(() => {
     void fetchAdCampaignsForManagementFromSupabase().then(setCampaigns);
+    void fetchAdCreditFromSupabase().then(setLedger);
   }, []);
 
   useEffect(() => {
@@ -185,28 +194,91 @@ function AdminAdsPanel({ stores }: { stores: Store[] }) {
       <h1 className="text-xl font-extrabold text-[#252A28]">الإعلانات</h1>
 
       <section className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2.5">
-        <h2 className="text-sm font-extrabold text-[#153D35]">أسعار الإعلانات (₪)</h2>
+        <h2 className="text-sm font-extrabold text-[#153D35]">رصيد إعلانات التاجر</h2>
+        <p className="text-[11px] text-[#78827D]">بعد استلام الدفع عبر واتساب أضف المبلغ بالشيكل لرصيد المتجر. اكتب رقماً سالباً لتخفيض الرصيد. كل عملية تُسجَّل.</p>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+          <select
+            value={creditStoreId}
+            onChange={(e) => setCreditStoreId(e.target.value)}
+            className="rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] p-2 text-xs cursor-pointer"
+          >
+            <option value="">اختر المتجر</option>
+            {stores.filter((st) => st.status === 'approved').map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.name} ({(ledger ?? []).filter((r) => r.storeId === st.id).reduce((a, r) => a + r.amount, 0)} ₪)
+              </option>
+            ))}
+          </select>
+          <TextInput label="" type="number" value={creditAmount} onChange={(e) => setCreditAmount(e.target.value)} placeholder="المبلغ ₪" />
+          <TextInput label="" value={creditNote} onChange={(e) => setCreditNote(e.target.value)} placeholder="ملاحظة (مثال: حوالة واتساب)" />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={creditBusy || !creditStoreId || !Number(creditAmount)}
+            onClick={() => {
+              setCreditBusy(true);
+              void adminAddAdCreditInSupabase(creditStoreId, Number(creditAmount), creditNote.trim())
+                .then((res) => {
+                  const msg = res.ok
+                    ? 'سُجّل الرصيد'
+                    : res.error === 'would_be_negative'
+                      ? 'الرصيد لا يكفي لهذا التخفيض'
+                      : 'تعذر التسجيل';
+                  showToast(msg, res.ok ? 'success' : 'danger');
+                  if (res.ok) {
+                    setCreditAmount('');
+                    setCreditNote('');
+                    reload();
+                  }
+                })
+                .finally(() => setCreditBusy(false));
+            }}
+          >
+            تسجيل
+          </Button>
+        </div>
+        {(ledger ?? []).slice(0, 10).map((r) => (
+          <div key={r.id} className="flex items-center justify-between text-[11px] text-[#78827D] border-t border-[#E4E7E2] pt-1.5">
+            <span>{storeName(r.storeId)} · {r.note}</span>
+            <span className="font-bold tabular-nums">{r.amount > 0 ? `+${r.amount}` : r.amount} ₪ · {r.createdAt.slice(0, 10)}</span>
+          </div>
+        ))}
+      </section>
+
+      <section className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2.5">
+        <h2 className="text-sm font-extrabold text-[#153D35]">أسعار ومدد الإعلانات</h2>
+        <p className="text-[11px] text-[#78827D]">السعر بالشيكل والمدة بالأيام. القيمة الحالية بين قوسين. التغيير يسري على الطلبات الجديدة.</p>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
           <TextInput label={`منتج / يوم (${cur('product', 'day')})`} type="number" value={prices.pd} onChange={(e) => setPrices({ ...prices, pd: e.target.value })} />
           <TextInput label={`منتج / أسبوع (${cur('product', 'week')})`} type="number" value={prices.pw} onChange={(e) => setPrices({ ...prices, pw: e.target.value })} />
           <TextInput label={`متجر / أسبوع (${cur('store', 'week')})`} type="number" value={prices.sw} onChange={(e) => setPrices({ ...prices, sw: e.target.value })} />
           <TextInput label={`بانر / أسبوع (${cur('banner', 'week')})`} type="number" value={prices.bw} onChange={(e) => setPrices({ ...prices, bw: e.target.value })} />
         </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <TextInput label={`مدة منتج/يوم (${adDaysOf(platformSettings, 'product', 'day')})`} type="number" value={prices.dpd} onChange={(e) => setPrices({ ...prices, dpd: e.target.value })} />
+          <TextInput label={`مدة منتج/أسبوع (${adDaysOf(platformSettings, 'product', 'week')})`} type="number" value={prices.dpw} onChange={(e) => setPrices({ ...prices, dpw: e.target.value })} />
+          <TextInput label={`مدة متجر (${adDaysOf(platformSettings, 'store', 'week')})`} type="number" value={prices.dsw} onChange={(e) => setPrices({ ...prices, dsw: e.target.value })} />
+          <TextInput label={`مدة بانر (${adDaysOf(platformSettings, 'banner', 'week')})`} type="number" value={prices.dbw} onChange={(e) => setPrices({ ...prices, dbw: e.target.value })} />
+        </div>
         <Button
           variant="secondary"
           size="sm"
-          disabled={priceBusy || !(prices.pd || prices.pw || prices.sw || prices.bw)}
+          disabled={priceBusy || !Object.values(prices).some(Boolean)}
           onClick={() => {
             const patch: Record<string, number> = {};
             if (Number(prices.pd) > 0) patch.adPriceProductDay = Number(prices.pd);
             if (Number(prices.pw) > 0) patch.adPriceProductWeek = Number(prices.pw);
             if (Number(prices.sw) > 0) patch.adPriceStoreWeek = Number(prices.sw);
             if (Number(prices.bw) > 0) patch.adPriceBannerWeek = Number(prices.bw);
+            if (Number(prices.dpd) >= 1) patch.adDaysProductDay = Number(prices.dpd);
+            if (Number(prices.dpw) >= 1) patch.adDaysProductWeek = Number(prices.dpw);
+            if (Number(prices.dsw) >= 1) patch.adDaysStoreWeek = Number(prices.dsw);
+            if (Number(prices.dbw) >= 1) patch.adDaysBannerWeek = Number(prices.dbw);
             setPriceBusy(true);
             void updatePlatformSettings(patch)
               .then(() => {
-                showToast('حُفظت الأسعار. تنطبق على الطلبات الجديدة', 'success');
-                setPrices({ pd: '', pw: '', sw: '', bw: '' });
+                showToast('حُفظت الأسعار والمدد. تنطبق على الطلبات الجديدة', 'success');
+                setPrices({ pd: '', pw: '', sw: '', bw: '', dpd: '', dpw: '', dsw: '', dbw: '' });
               })
               .finally(() => setPriceBusy(false));
           }}

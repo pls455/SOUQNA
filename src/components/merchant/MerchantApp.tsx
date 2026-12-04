@@ -568,7 +568,7 @@ export function MerchantApp() {
   const [prodForm, setProdForm] = useState({
     name: '',
     categoryId: categories[0]?.id || 'cat-food',
-    price: '45',
+    price: '',
     compareAtPrice: '',
     stock: '10',
     sizes: 'قياسي, كبير',
@@ -586,7 +586,7 @@ export function MerchantApp() {
   const emptyProdForm = {
     name: '',
     categoryId: categories[0]?.id || 'cat-food',
-    price: '45',
+    price: '',
     compareAtPrice: '',
     stock: '10',
     sizes: 'قياسي, كبير',
@@ -3625,7 +3625,11 @@ export function MerchantApp() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!prodForm.name.trim() || !prodForm.price) return;
+            if (!prodForm.name.trim()) return;
+            if (!(Number(prodForm.price) > 0)) {
+              showToast('اكتب سعر المنتج قبل الحفظ', 'danger');
+              return;
+            }
             const variantList = prodForm.variants
               .map((v) => ({ ...v, color: v.color.trim(), size: v.size.trim() }))
               .filter((v) => v.color || v.size);
@@ -3692,6 +3696,7 @@ export function MerchantApp() {
             <TextInput
               label="السعر (₪)"
               type="number"
+              placeholder="مثال: 25"
               value={prodForm.price}
               onChange={(e) => setProdForm({ ...prodForm, price: e.target.value })}
               required

@@ -172,8 +172,8 @@ test('buildWhatsAppOrderMessage includes items, currency, and address', () => {
 test('plan product cap and product filtering work accurately', () => {
   assert.equal(canAddProductForPlan('free', 49), true);
   assert.equal(canAddProductForPlan('free', 50), false);
-  assert.equal(canAddProductForPlan('business', 74), true);
-  assert.equal(canAddProductForPlan('business', 75), false);
+  assert.equal(canAddProductForPlan('business', 989), true);
+  assert.equal(canAddProductForPlan('business', 990), false);
   assert.equal(canAddProductForPlan('ultra', 100000), true);
 
   const products: Product[] = [

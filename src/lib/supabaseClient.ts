@@ -266,3 +266,32 @@ export async function hasActiveStaffRow(userId: string): Promise<boolean> {
   const { data } = await client.from('staff_members').select('id').eq('user_id', userId).eq('active', true).limit(1);
   return Boolean(data && data.length > 0);
 }
+
+/** Email verification code before a store application (see functions/api/email-otp.ts). */
+export async function requestEmailOtp(email: string): Promise<{ ok: boolean; error?: string; retryAfter?: number }> {
+  try {
+    const res = await fetch('/api/email-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'send', email: email.trim() }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; retry_after?: number };
+    return { ok: Boolean(data.ok), error: data.error, retryAfter: data.retry_after };
+  } catch {
+    return { ok: false, error: 'network' };
+  }
+}
+
+export async function confirmEmailOtp(email: string, code: string): Promise<{ ok: boolean; error?: string; attemptsLeft?: number }> {
+  try {
+    const res = await fetch('/api/email-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'verify', email: email.trim(), code }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; attempts_left?: number };
+    return { ok: Boolean(data.ok), error: data.error, attemptsLeft: data.attempts_left };
+  } catch {
+    return { ok: false, error: 'network' };
+  }
+}

@@ -81,7 +81,7 @@ import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitiv
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
 import { MerchantStartCards } from './MerchantStartCards';
 import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
-import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, isRecoveryPending, requestPasswordReset, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
+import { confirmEmailOtp, requestEmailOtp, checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, isRecoveryPending, requestPasswordReset, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { LearnMoreLink } from '../help/HelpPage';
 import { AD_KIND_LABELS, AD_PERIOD_LABELS, AD_PERIODS, adDaysOf, adPriceOf } from '../../utils/adPricing';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
@@ -488,6 +488,18 @@ export function MerchantApp() {
   const [appOwnerName, setAppOwnerName] = useState('');
   const [appUsername, setAppUsername] = useState('');
   const [appEmail, setAppEmail] = useState('');
+  // Email verification (code) before the rest of the application
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpVerifiedEmail, setOtpVerifiedEmail] = useState('');
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [otpError, setOtpError] = useState('');
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const t = window.setTimeout(() => setOtpCooldown((c) => c - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [otpCooldown]);
   const [appPhone, setAppPhone] = useState('');
   const [appRegion, setAppRegion] = useState<GazaRegion>('مدينة غزة');
   const [appDescription, setAppDescription] = useState('');
@@ -810,6 +822,8 @@ export function MerchantApp() {
   const renderAuth = () => {
     const handleRegisterSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
+      const em = appEmail.trim().toLowerCase();
+      if (otpVerifiedEmail !== em && !(authProfile?.id && authProfile.email?.trim().toLowerCase() === em)) return;
       if (!appStoreName.trim() || !appOwnerName.trim() || !appEmail.trim() || !appPhone.trim()) {
         setAppError('يرجى تعبئة اسم المتجر واسم المالك والبريد ورقم التواصل.');
         return;
@@ -890,6 +904,45 @@ export function MerchantApp() {
       // The merchant goes straight to their dashboard (pending store); until the
       // store row loads, the review-status screen is shown as a fallback.
       setMerchantScreen('dashboard');
+    };
+
+    const normalizedAppEmail = appEmail.trim().toLowerCase();
+    const emailVerified =
+      Boolean(normalizedAppEmail) &&
+      (otpVerifiedEmail === normalizedAppEmail ||
+        (authProfile?.email?.trim().toLowerCase() === normalizedAppEmail && Boolean(authProfile?.id)));
+    const otpErrorText = (code?: string, left?: number) =>
+      code === 'cooldown' ? 'انتظر قليلاً قبل إعادة الإرسال.'
+      : code === 'rate_limited' ? 'محاولات كثيرة. جرّب بعد ساعة.'
+      : code === 'bad_email' ? 'اكتب بريداً صحيحاً.'
+      : code === 'invalid' ? `الرمز غير صحيح${left !== undefined ? ` (متبقي ${left} محاولات)` : ''}.`
+      : code === 'locked' ? 'تجاوزت المحاولات. اطلب رمزاً جديداً.'
+      : code === 'expired' ? 'انتهى الرمز. اطلب رمزاً جديداً.'
+      : 'تعذر الإرسال. حاول مرة أخرى.';
+    const sendOtp = async () => {
+      setOtpError('');
+      setOtpBusy(true);
+      const res = await requestEmailOtp(appEmail);
+      setOtpBusy(false);
+      if (!res.ok) {
+        setOtpError(otpErrorText(res.error));
+        if (res.error === 'cooldown') setOtpCooldown(60);
+        return;
+      }
+      setOtpSent(true);
+      setOtpCode('');
+      setOtpCooldown(res.retryAfter || 60);
+    };
+    const checkOtp = async () => {
+      setOtpError('');
+      setOtpBusy(true);
+      const res = await confirmEmailOtp(appEmail, otpCode);
+      setOtpBusy(false);
+      if (!res.ok) {
+        setOtpError(otpErrorText(res.error, res.attemptsLeft));
+        return;
+      }
+      setOtpVerifiedEmail(normalizedAppEmail);
     };
 
     return (
@@ -1000,6 +1053,62 @@ export function MerchantApp() {
                 {appError}
               </div>
             )}
+            <div className="space-y-2 bg-[#F6F4EE] rounded-xl p-3">
+              <TextInput
+                label="البريد الإلكتروني"
+                type="email"
+                dir="ltr"
+                value={appEmail}
+                onChange={(e) => {
+                  setAppEmail(e.target.value);
+                  setOtpSent(false);
+                  setOtpCode('');
+                  setOtpError('');
+                }}
+                placeholder="name@store.ps"
+                disabled={emailVerified}
+              />
+              {emailVerified ? (
+                <div className="text-xs font-bold text-[#2F7D58] flex items-center justify-between">
+                  <span>✓ تم التحقق من البريد</span>
+                  {!authProfile?.id && (
+                    <button type="button" className="text-[#78827D] underline cursor-pointer" onClick={() => { setOtpVerifiedEmail(''); setOtpSent(false); }}>
+                      تغيير
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {otpSent && (
+                    <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
+                      <TextInput
+                        label="رمز التحقق"
+                        dir="ltr"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                        placeholder="______"
+                      />
+                      <Button type="button" variant="primary" onClick={checkOtp} disabled={otpBusy || otpCode.length !== 6}>
+                        تحقق
+                      </Button>
+                    </div>
+                  )}
+                  {otpError && <div className="text-xs font-semibold text-[#B54747]">{otpError}</div>}
+                  <Button
+                    type="button"
+                    variant={otpSent ? 'secondary' : 'primary'}
+                    className="w-full"
+                    onClick={sendOtp}
+                    disabled={otpBusy || otpCooldown > 0 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(appEmail.trim())}
+                  >
+                    {otpCooldown > 0 ? `إعادة الإرسال بعد ${otpCooldown} ث` : otpSent ? 'إعادة إرسال الرمز' : 'إرسال الرمز'}
+                  </Button>
+                </>
+              )}
+            </div>
+            {emailVerified && (<>
             <TextInput
               label="اسم المتجر"
               value={appStoreName}
@@ -1047,14 +1156,7 @@ export function MerchantApp() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <TextInput
-                label="البريد الإلكتروني"
-                type="email"
-                value={appEmail}
-                onChange={(e) => setAppEmail(e.target.value)}
-                placeholder="name@store.ps"
-              />
+            <div className="grid grid-cols-1 gap-2.5">
               <TextInput
                 label="هاتف / واتساب"
                 value={appPhone}
@@ -1167,6 +1269,7 @@ export function MerchantApp() {
             <Button type="submit" variant="primary" className="w-full" disabled={appRegisterLoading || uploadingImage}>
               {appRegisterLoading ? 'جارٍ إنشاء الحساب وإرسال الطلب...' : 'إرسال الطلب للمراجعة الإدارية'}
             </Button>
+            </>)}
           </form>
         )}
       </div>

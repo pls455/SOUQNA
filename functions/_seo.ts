@@ -49,7 +49,7 @@ const LIVE = 'archived=eq.false&available=eq.true&paused_by_plan=eq.false';
 export const getStores = (ctx: PagesContext) =>
   rest<StoreRow>(ctx, `stores?status=eq.approved&select=${STORE_COLS}&order=created_at.asc&limit=1000`);
 export const getStoreByUsername = async (ctx: PagesContext, u: string) =>
-  (await rest<StoreRow>(ctx, `stores?username=ilike.${encodeURIComponent(u.replace(/[%*_]/g, ''))}&status=eq.approved&select=${STORE_COLS}&limit=1`))[0] || null;
+  (await rest<StoreRow>(ctx, `stores?username=ilike.${encodeURIComponent(u.replace(/[%*]/g, '').replace(/_/g, '\\_'))}&status=eq.approved&select=${STORE_COLS}&limit=1`))[0] || null;
 export const getStoreProducts = (ctx: PagesContext, storeId: string) =>
   rest<ProductRow>(ctx, `products?store_id=eq.${storeId}&${LIVE}&select=${PRODUCT_COLS}&order=created_at.desc&limit=200`);
 export const getLatestProducts = (ctx: PagesContext, limit = 24) =>

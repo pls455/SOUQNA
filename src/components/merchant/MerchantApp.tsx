@@ -824,7 +824,7 @@ export function MerchantApp() {
     const handleRegisterSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
       const em = appEmail.trim().toLowerCase();
-      if (otpVerifiedEmail !== em && !(authProfile?.id && authProfile.email?.trim().toLowerCase() === em)) return;
+      if (otpVerifiedEmail !== em) return;
       if (!appStoreName.trim() || !appOwnerName.trim() || !appEmail.trim() || !appPhone.trim()) {
         setAppError('يرجى تعبئة اسم المتجر واسم المالك والبريد ورقم التواصل.');
         return;
@@ -910,8 +910,7 @@ export function MerchantApp() {
     const normalizedAppEmail = appEmail.trim().toLowerCase();
     const emailVerified =
       Boolean(normalizedAppEmail) &&
-      (otpVerifiedEmail === normalizedAppEmail ||
-        (authProfile?.email?.trim().toLowerCase() === normalizedAppEmail && Boolean(authProfile?.id)));
+      otpVerifiedEmail === normalizedAppEmail;
     const otpErrorText = (code?: string, left?: number) =>
       code === 'cooldown' ? 'انتظر قليلاً قبل إعادة الإرسال.'
       : code === 'rate_limited' ? 'محاولات كثيرة. جرّب بعد ساعة.'
@@ -1072,11 +1071,9 @@ export function MerchantApp() {
               {emailVerified ? (
                 <div className="text-xs font-bold text-[#2F7D58] flex items-center justify-between">
                   <span>✓ تم التحقق من البريد</span>
-                  {!authProfile?.id && (
-                    <button type="button" className="text-[#78827D] underline cursor-pointer" onClick={() => { setOtpVerifiedEmail(''); setOtpSent(false); }}>
-                      تغيير
-                    </button>
-                  )}
+                  <button type="button" className="text-[#78827D] underline cursor-pointer" onClick={() => { setOtpVerifiedEmail(''); setOtpSent(false); }}>
+                    تغيير
+                  </button>
                 </div>
               ) : (
                 <>

@@ -1,4 +1,4 @@
--- Part 2: store_applications inserts from anon/authenticated need a verified email code.
+-- Part 2 (no bypass for signed-in users: new accounts are auto-confirmed, so that proves nothing): store_applications inserts from anon/authenticated need a verified email code.
 -- Rollback: drop trigger trg_store_applications_require_email on public.store_applications; drop function public.store_applications_require_email();
 create or replace function public.store_applications_require_email()
 returns trigger
@@ -12,12 +12,6 @@ declare
 begin
   -- Direct database / service-role writes and platform admins are trusted.
   if v_role not in ('anon', 'authenticated') or coalesce(public.is_platform_admin(), false) then
-    return new;
-  end if;
-  if auth.uid() is not null and exists (
-    select 1 from auth.users u
-    where u.id = auth.uid() and lower(u.email) = lower(new.email) and u.email_confirmed_at is not null
-  ) then
     return new;
   end if;
   select id into v_id from public.email_otps

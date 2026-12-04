@@ -34,7 +34,8 @@ export const onRequestPost = async (ctx: PagesContext) => {
   if (!app) return json({ ok: false, error: 'not_found' }, 404);
   if (!['approved', 'rejected', 'needs_info'].includes(app.status)) return json({ ok: false, error: 'not_decided' }, 409);
 
-  if (!(await checkRateLimit(ctx, `appdecision:${id}:${app.status}`, 1, 3600))) {
+  // limit 2: the first call counts as 1 in check_rate_limit, so this allows exactly one send per hour.
+  if (!(await checkRateLimit(ctx, `appdecision:${id}:${app.status}`, 2, 3600))) {
     return json({ ok: true, skipped: 'already_sent' });
   }
 

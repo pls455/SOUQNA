@@ -385,7 +385,6 @@ export function MerchantApp() {
     deleteProduct,
     updateOrderStatus,
     updateOrderInternalNote,
-    upgradeStorePlan,
     requestPlanUpgrade,
     schedulePlanChange,
     platformSettings,
@@ -728,7 +727,7 @@ export function MerchantApp() {
     };
   }, [appUsername, usernameValidation.valid, usernameValidation.normalized]);
 
-  // Plan payment panel state (WhatsApp manual flow; PayUnit when enabled)
+  // Plan payment panel state (WhatsApp manual flow)
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'yearly'>('monthly');
   const [payingPlanId, setPayingPlanId] = useState<PlanTier | null>(null);
   const [payRequestLoading, setPayRequestLoading] = useState(false);
@@ -2462,7 +2461,7 @@ export function MerchantApp() {
           })}
         </div>
 
-        {/* Plan payment panel: WhatsApp manual activation (PayUnit later) */}
+        {/* Plan payment panel: WhatsApp manual activation */}
         {payingPlanId && (
           <div className="bg-white border border-[#D5A64A]/60 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -2716,7 +2715,11 @@ export function MerchantApp() {
             title="ميزة متاحة في خطة الأعمال (Business)"
             description="قم بالترقية إلى خطة Business لإضافة موظفين وتحديد صلاحيات المنتجات والطلبات ومتابعة سجل النشاط."
             actionLabel="الترقية الآن لخطة Business"
-            onAction={() => upgradeStorePlan(currentStore.id, 'business')}
+            onAction={() => {
+              setPayingPlanId('business');
+              setPayRequest(null);
+              setMerchantScreen('subscriptions');
+            }}
           />
         </div>
       );
@@ -4108,7 +4111,7 @@ function PaymentReturnPanel({ onGoSubscriptions }: { onGoSubscriptions: () => vo
             ? 'لم تكتمل عملية الدفع. يمكنك المحاولة مرة أخرى من صفحة الاشتراكات.'
             : status === 'error'
             ? message || 'حدث خطأ غير متوقع أثناء التحقق.'
-            : 'نتحقق من نتيجة الدفع مع بوابة PayUnit، انتظر لحظات ولا تغلق الصفحة.'}
+            : 'نتحقق من نتيجة الدفع، انتظر لحظات ولا تغلق الصفحة.'}
         </p>
         {status !== 'loading' && status !== 'processing' && (
           <Button variant="primary" className="w-full" onClick={onGoSubscriptions}>

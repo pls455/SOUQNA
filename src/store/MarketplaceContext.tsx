@@ -113,7 +113,7 @@ import {
   generateOrderNumber,
   planProductsFeature,
 } from '../utils/marketplace';
-import { createPlatformPayment, requestManualPlanPayment, schedulePlanChange as schedulePlanChangeRpc } from '../services/paymentService';
+import { requestManualPlanPayment, schedulePlanChange as schedulePlanChangeRpc } from '../services/paymentService';
 
 interface IntegrationStatus {
   supabaseConfigured: boolean;
@@ -1250,29 +1250,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       showToast('تم تحويل المتجر إلى الخطة المجانية', 'info');
       return;
     }
-    try {
-      const payment = await createPlatformPayment({ storeId, service: 'subscription', planId: tier });
-      setPayments((prev) => [
-        {
-          id: payment.paymentId,
-          storeId,
-          storeName: store.name,
-          type: 'subscription',
-          description: `طلب اشتراك ${planObj.name}`,
-          amount: planObj.monthlyPrice,
-          status: payment.status,
-          activated: false,
-          date: new Date().toISOString().slice(0, 10),
-        },
-        ...prev,
-      ]);
-      if (payment.checkoutUrl) {
-        showToast('سيتم تحويلك إلى PayUnit لإكمال الدفع', 'info');
-        window.location.assign(payment.checkoutUrl);
-      }
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'تعذر بدء عملية الدفع', 'danger');
-    }
+    // Payments are WhatsApp only: the paid-plan flow lives on the subscriptions screen
+    // (requestPlanUpgrade), so this entry point never starts an online payment.
+    showToast('اختر الباقة من صفحة الاشتراكات وأكمل الدفع عبر واتساب', 'info');
   };
 
   // Manual (WhatsApp) plan payment: creates a pending payment and leaves

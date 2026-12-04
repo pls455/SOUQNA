@@ -140,7 +140,7 @@ export function BuyerApp() {
     products,
     orders,
     placeOrder,
-    updateOrderStatus,
+    cancelOrderAsBuyer,
     addProductReview,
     showToast,
     platformSettings,
@@ -3276,7 +3276,7 @@ export function BuyerApp() {
               onClick={() => {
                 const id = confirmCancelOrderId;
                 setConfirmCancelOrderId(null);
-                if (id) updateOrderStatus(id, 'cancelled', 'المشتري', 'تم إلغاء الطلب من المشتري قبل التجهيز');
+                if (id) void cancelOrderAsBuyer(id);
               }}
             >
               نعم، إلغاء الطلب

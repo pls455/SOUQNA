@@ -53,6 +53,7 @@ import {
   submitStoreRatingToSupabase,
   submitProductReviewToSupabase,
   updateOrderStatusInSupabase,
+  cancelOrderByBuyerInSupabase,
   persistPlatformSettingsToSupabase,
   persistPlanToSupabase,
   persistStoreApplicationToSupabase,
@@ -266,6 +267,7 @@ interface MarketplaceContextValue {
   ratedOrderIds: string[];
 
   updateOrderStatus: (orderId: string, nextStatus: OrderStatus, actor: string, note?: string) => void;
+  cancelOrderAsBuyer: (orderId: string) => Promise<boolean>;
   updateOrderInternalNote: (orderId: string, note: string) => void;
 
   upgradeStorePlan: (storeId: string, tier: PlanTier) => void;
@@ -1236,6 +1238,31 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('تم تحديث حالة الطلب وتسجيلها في التسلسل الزمني', 'success');
   };
 
+  // Customer cancel: saved on the server first (it checks order number + phone and that the
+  // order is still new); the screen only shows "cancelled" once the server accepted it.
+  const cancelOrderAsBuyer = async (orderId: string): Promise<boolean> => {
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return false;
+    const stamp = nowStamp();
+    const res = await cancelOrderByBuyerInSupabase(target.orderNumber, target.customerPhone || '', stamp);
+    if (!res.ok) {
+      showToast(
+        res.error === 'not_new'
+          ? 'لا يمكن إلغاء الطلب لأن المتجر بدأ التعامل معه. تواصل مع المتجر.'
+          : 'تعذر إلغاء الطلب. حاول مرة أخرى أو تواصل مع المتجر.',
+        'danger'
+      );
+      return false;
+    }
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId ? appendOrderTimeline(o, 'cancelled', 'المشتري', 'تم إلغاء الطلب من المشتري قبل التجهيز', stamp) : o
+      )
+    );
+    showToast('تم إلغاء الطلب', 'success');
+    return true;
+  };
+
   const updateOrderInternalNote = (orderId: string, note: string) => {
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, internalNote: note } : o)));
     showToast('تم حفظ الملاحظة الداخلية', 'info');
@@ -2116,6 +2143,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         submitStoreRating,
         ratedOrderIds,
         updateOrderStatus,
+        cancelOrderAsBuyer,
         updateOrderInternalNote,
         upgradeStorePlan,
         requestPlanUpgrade,

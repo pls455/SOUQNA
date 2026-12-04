@@ -805,6 +805,24 @@ export async function updateOrderStatusInSupabase(
   return !error;
 }
 
+/** Customer-side cancel: server checks order number + phone and that the order is still new. */
+export async function cancelOrderByBuyerInSupabase(
+  orderNumber: string,
+  phone: string,
+  timestamp: string
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false, error: 'offline' };
+  const { data, error } = await client.rpc('cancel_order_by_buyer', {
+    p_order_number: orderNumber,
+    p_phone: phone,
+    p_timestamp: timestamp,
+  });
+  if (error) return { ok: false, error: error.message };
+  const payload = (data ?? {}) as { ok?: boolean; error?: string };
+  return { ok: Boolean(payload.ok), error: payload.error };
+}
+
 export interface StoreRatingResult {
   ok: boolean;
   error?: string;

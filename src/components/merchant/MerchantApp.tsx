@@ -76,15 +76,12 @@ import {
 import { HeroReveal, PageTransition, TextMaskReveal } from '../ui/MotionPrimitives';
 import { MerchantAnalyticsCharts } from './MerchantAnalyticsCharts';
 import { MerchantStartCards } from './MerchantStartCards';
-import {
-  createAdCreditPayment, previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
+import { previewSubscriptionPayment, type SubscriptionPreview } from '../../services/paymentService';
 import { checkUsernameAvailable, getSupabaseClient, getSupabaseProfile, hasActiveStaffRow, setOwnPassword, signInSupabaseEmail, signUpSupabaseEmail } from '../../lib/supabaseClient';
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import {
-  createPlatformPayment,
   fetchPlanChangeQuote,
   getPlatformPaymentStatus,
-  isKaramPayEnabled,
   type PlanChangeQuote,
 } from '../../services/paymentService';
 
@@ -153,7 +150,6 @@ function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Pr
   const { showToast, platformSettings } = useMarketplace();
   const creditPrice = platformSettings?.adCreditPrice ?? 1;
   const [topupCredits, setTopupCredits] = useState('');
-  const [topupBusy, setTopupBusy] = useState(false);
   const [campaigns, setCampaigns] = useState<AdCampaignRow[] | null>(null);
   const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
   const [counts, setCounts] = useState<Record<string, { impressions: number; clicks: number }>>({});
@@ -203,26 +199,6 @@ function MerchantAdsPanel({ storeId, products }: { storeId: string; products: Pr
             </p>
           )}
           <div className="flex items-center gap-2 flex-wrap">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={topupBusy || !Number(topupCredits)}
-              onClick={() => {
-                setTopupBusy(true);
-                void createAdCreditPayment(storeId, Math.floor(Number(topupCredits)))
-                  .then((res) => {
-                    if (res.checkoutUrl) {
-                      window.location.href = res.checkoutUrl;
-                    } else {
-                      showToast('سُجّل الطلب', 'success');
-                    }
-                  })
-                  .catch((err: Error) => showToast(err.message || 'تعذر بدء الدفع الأونلاين', 'danger'))
-                  .finally(() => setTopupBusy(false));
-              }}
-            >
-              {topupBusy ? 'جارِ التحويل...' : 'شحن أونلاين (PayUnit)'}
-            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -720,24 +696,6 @@ export function MerchantApp() {
       cancelled = true;
     };
   }, [currentStore?.id, currentStore?.plan, currentStore?.planEndDate, currentStore?.nextPlan, billingPeriod, platformSettings.yearlyDiscountPercent]);
-  const [karamPayReady, setKaramPayReady] = useState(false);
-  const [karamPayLoading, setKaramPayLoading] = useState(false);
-  // Stable key per payment-modal session: retries inside the same modal reuse
-  // it, so the server returns the existing invoice instead of duplicating it.
-  const karamPayIdemKey = useMemo(
-    () => (payingPlanId && currentStore ? crypto.randomUUID() : ''),
-    [payingPlanId, currentStore?.id]
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    void isKaramPayEnabled().then((enabled) => {
-      if (!cancelled) setKaramPayReady(enabled);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [storeReferral, setStoreReferral] = useState<{
     code: string;
@@ -2452,7 +2410,7 @@ export function MerchantApp() {
             {!payRequest ? (
               <>
                 <p className="text-xs text-[#78827D]">
-                  اختر طريقة الدفع. عبر واتساب: ترسل طلبك وتنسّق الدفع مع الإدارة، ثم يتم تفعيل الخطة يدوياً.
+                  الدفع عبر واتساب: ترسل طلبك وتنسّق الدفع مع الإدارة، ثم يتم تفعيل الخطة يدوياً.
                 </p>
                 {planQuotes[payingPlanId]?.kind === 'upgrade' ? (
                   <p className="text-[11px] font-bold text-[#153D35] tabular-nums">
@@ -2514,39 +2472,6 @@ export function MerchantApp() {
                 >
                   {payRequestLoading ? 'جارٍ تسجيل الطلب...' : 'الدفع والتفعيل عبر واتساب'}
                 </Button>
-                {karamPayReady ? (
-                  <Button
-                    variant="outline"
-                    className="w-full"
-                    disabled={karamPayLoading || payRequestLoading}
-                    onClick={async () => {
-                      setKaramPayLoading(true);
-                      try {
-                        const res = await createPlatformPayment(
-                          {
-                            storeId: currentStore.id,
-                            service: 'subscription',
-                            planId: payingPlanId as 'pro' | 'business' | 'ultra',
-                            billingPeriod,
-                            ...(inviteCodeInput.trim() && billingPeriod === 'monthly' ? { inviteCode: inviteCodeInput.trim() } : {}),
-                          },
-                          karamPayIdemKey || undefined
-                        );
-                        if (res.checkoutUrl) window.location.href = res.checkoutUrl;
-                      } catch (err) {
-                        showToast(err instanceof Error ? err.message : 'تعذر بدء الدفع عبر PayUnit', 'danger');
-                      } finally {
-                        setKaramPayLoading(false);
-                      }
-                    }}
-                  >
-                    {karamPayLoading ? 'جارٍ تحويلك لصفحة الدفع...' : 'الدفع الفوري عبر PayUnit'}
-                  </Button>
-                ) : (
-                  <Button variant="outline" className="w-full" disabled>
-                    الدفع عبر PayUnit (قريباً)
-                  </Button>
-                )}
               </>
             ) : (
               <div className="space-y-2.5">
@@ -3358,7 +3283,7 @@ export function MerchantApp() {
 
   const renderScreen = () => {
     if (!merchantAuthorized && merchantScreen !== 'auth' && merchantScreen !== 'payment-return') return renderAuth();
-    if (merchantAuthorized && merchantScreen !== 'payment-return' && !currentStore) {
+    if (merchantAuthorized && merchantScreen !== 'payment-return' && merchantScreen !== 'auth' && !currentStore) {
       // A signed-in merchant with no store yet: show their application's
       // review status when one exists, otherwise a way to apply - never a
       // dead end, and never to a signed-out visitor (they get renderAuth).

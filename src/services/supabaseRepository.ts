@@ -1906,13 +1906,6 @@ export async function fetchMyPointsFromSupabase(): Promise<MyPoints | null> {
   };
 }
 
-/** Called once after sign-in when the visitor arrived through an invite link (?ref=CODE). */
-export async function attributeReferralInSupabase(code: string): Promise<void> {
-  const client = getSupabaseClient();
-  if (!isSupabaseConfigured || !client) return;
-  await client.rpc('attribute_referral', { p_code: code });
-}
-
 export async function adminAdjustPointsInSupabase(userId: string, points: number, note: string): Promise<boolean> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return false;

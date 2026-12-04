@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { BuyerApp } from './components/buyer/BuyerApp';
+import { HelpPage, type HelpTopic } from './components/help/HelpPage';
 
 // Admin and merchant portals are code-split: buyers never download them.
 const AdminApp = React.lazy(() =>
@@ -445,11 +446,37 @@ function WorkspaceShell() {
   );
 }
 
+function helpTopicFromPath(): HelpTopic | null {
+  const m = window.location.pathname.match(/^\/help\/(ads|points|invite)\/?$/);
+  return m ? (m[1] as HelpTopic) : null;
+}
+
+function RoutedShell() {
+  const [topic, setTopic] = useState<HelpTopic | null>(() => helpTopicFromPath());
+  useEffect(() => {
+    const sync = () => setTopic(helpTopicFromPath());
+    window.addEventListener('popstate', sync);
+    window.addEventListener('souqna:route', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('souqna:route', sync);
+    };
+  }, []);
+  if (topic) {
+    return (
+      <div className="min-h-screen bg-[#F6F4EE] text-[#252A28]">
+        <HelpPage topic={topic} onBack={() => window.history.back()} />
+      </div>
+    );
+  }
+  return <WorkspaceShell />;
+}
+
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <MarketplaceProvider>
-        <WorkspaceShell />
+        <RoutedShell />
       </MarketplaceProvider>
     </MotionConfig>
   );

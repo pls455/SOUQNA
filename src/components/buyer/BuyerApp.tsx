@@ -43,7 +43,13 @@ import {
 import { ProblemReportForm } from '../reports/ProblemReportForm';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import type { CartItem, GazaRegion, OrderStatus, Product } from '../../types/marketplace';
-import { couponRejectionMessage, validateCouponInSupabase } from '../../services/supabaseRepository';
+import {
+  couponRejectionMessage,
+  fetchMyPointsFromSupabase,
+  validateCouponInSupabase,
+  type MyPoints,
+} from '../../services/supabaseRepository';
+import { LearnMoreLink } from '../help/HelpPage';
 import {
   activeSalePrice,
   buildWhatsAppOrderMessage,
@@ -274,14 +280,14 @@ export function BuyerApp() {
   const sponsoredByProduct = useMemo(() => {
     const map = new Map<string, string>();
     for (const c of activeAdCampaigns) {
-      if (c.productId) map.set(c.productId, c.id);
+      if (c.productId && c.kind === 'product') map.set(c.productId, c.id);
     }
     return map;
   }, [activeAdCampaigns]);
   const sponsoredByStore = useMemo(() => {
     const map = new Map<string, string>();
     for (const c of activeAdCampaigns) {
-      if (!c.productId) map.set(c.storeId, c.id);
+      if (!c.productId && c.kind === 'store') map.set(c.storeId, c.id);
     }
     return map;
   }, [activeAdCampaigns]);
@@ -312,6 +318,15 @@ export function BuyerApp() {
   const [couponBusy, setCouponBusy] = useState(false);
   const [couponError, setCouponError] = useState<string | null>(null);
   const [couponApplied, setCouponApplied] = useState<{ code: string; discountAmount: number } | null>(null);
+  const [myPoints, setMyPoints] = useState<MyPoints | null>(null);
+  const [usePoints, setUsePoints] = useState(false);
+  useEffect(() => {
+    if (!authProfile?.id) {
+      setMyPoints(null);
+      return;
+    }
+    void fetchMyPointsFromSupabase().then(setMyPoints);
+  }, [authProfile?.id, buyerScreen]);
 
   // Remember guest delivery details on this device so returning guests
   // don't retype them for every order.
@@ -352,7 +367,7 @@ export function BuyerApp() {
   }>({ open: false, storeName: '', phone: '', message: '' });
 
   // Account tab
-  const [accountTab, setAccountTab] = useState<'orders' | 'favorites' | 'followed' | 'addresses' | 'notifications'>('orders');
+  const [accountTab, setAccountTab] = useState<'orders' | 'points' | 'favorites' | 'followed' | 'addresses' | 'notifications'>('orders');
 
   // Product review draft
   const [reviewAuthor, setReviewAuthor] = useState(buyerAccount.signedIn ? buyerAccount.name : '');
@@ -415,7 +430,11 @@ export function BuyerApp() {
   const renderHome = () => {
     const recentProducts = visibleProducts.slice(0, 4);
     const mostViewed = [...visibleProducts].sort((a, b) => b.views - a.views).slice(0, 4);
-    const featuredStores = approvedStores.filter((s) => s.featured);
+    const adStoreIds = new Set(activeAdCampaigns.filter((c) => c.kind === 'store').map((c) => c.storeId));
+    const featuredStores = [
+      ...approvedStores.filter((s) => adStoreIds.has(s.id)),
+      ...approvedStores.filter((s) => s.featured && !adStoreIds.has(s.id)),
+    ];
     const topRatedStores = [...approvedStores].filter((s) => s.reviewCount > 0).sort((a, b) => b.rating - a.rating).slice(0, 3);
     const regionStoreIds = new Set(
       approvedStores
@@ -488,6 +507,32 @@ export function BuyerApp() {
             </button>
           </div>
         </div>
+
+        {/* Paid homepage banner (kind = banner) */}
+        {(() => {
+          const banner = activeAdCampaigns.find((c) => c.kind === 'banner');
+          const bStore = banner ? approvedStores.find((st) => st.id === banner.storeId) : null;
+          if (!banner || !bStore) return null;
+          return (
+            <div className="px-4">
+              <button
+                type="button"
+                onClick={() => {
+                  recordAdEvent(banner.id, 'click');
+                  openStore(bStore.id);
+                }}
+                className="relative w-full h-28 md:h-36 rounded-2xl overflow-hidden border border-[#D5A64A]/40 bg-[#153D35] text-right cursor-pointer"
+              >
+                {bStore.coverImage && <img src={bStore.coverImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-45" loading="lazy" />}
+                <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
+                <span className="absolute inset-0 p-4 flex flex-col justify-end text-white">
+                  <span className="text-base md:text-xl font-extrabold">{bStore.name}</span>
+                  <span className="text-[11px] md:text-xs text-white/85 line-clamp-1">{bStore.description}</span>
+                </span>
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Hero Reveal + Parallax Brand Showcase (zero temporary ad slots or mock images) */}
         <HeroReveal className="px-4">
@@ -2200,6 +2245,17 @@ export function BuyerApp() {
     const items = cartsByStore[checkoutStoreId] ?? [];
     const totals = calculateStoreCartTotals(items, store, guestRegion);
 
+    const couponOff = couponApplied?.discountAmount ?? 0;
+    const maxPointsUse = Math.max(
+      0,
+      Math.min(
+        Math.floor((myPoints?.balance ?? 0) / 10) * 10,
+        Math.floor(Math.max(0, totals.subtotal - couponOff)) * 10
+      )
+    );
+    const pointsToUse = usePoints && authProfile ? maxPointsUse : 0;
+    const pointsOff = pointsToUse / 10;
+
     const showCheckoutError = (msg: string) => {
       setCheckoutError(msg);
       window.setTimeout(() => {
@@ -2229,8 +2285,9 @@ export function BuyerApp() {
         channel,
         deliveryFee: totals.deliveryFee,
         subtotal: totals.subtotal,
-        total: totals.total - (couponApplied?.discountAmount ?? 0),
+        total: totals.total - couponOff - pointsOff,
         couponCode: couponApplied?.code,
+        pointsUsed: pointsToUse,
       });
 
       if (channel === 'whatsapp' && store) {
@@ -2414,6 +2471,15 @@ export function BuyerApp() {
             )}
           </div>
 
+          {authProfile && maxPointsUse >= 10 && (
+            <label className="flex items-center gap-2 rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] p-2.5 text-xs cursor-pointer">
+              <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
+              <span className="font-bold text-[#252A28]">
+                استخدم نقاطك: {maxPointsUse} نقطة = خصم {maxPointsUse / 10} ₪
+              </span>
+            </label>
+          )}
+
           <div className="pt-2 border-t border-[#E4E7E2] space-y-1 text-xs">
             <div className="flex justify-between">
               <span className="text-[#78827D]">المجموع الفرعي</span>
@@ -2425,6 +2491,12 @@ export function BuyerApp() {
                 <span className="tabular-nums">-{couponApplied.discountAmount} ₪</span>
               </div>
             )}
+            {pointsOff > 0 && (
+              <div className="flex justify-between text-[#2F7D58]">
+                <span>خصم النقاط ({pointsToUse} نقطة)</span>
+                <span className="tabular-nums">-{pointsOff} ₪</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-[#78827D]">رسوم التوصيل ({guestRegion})</span>
               <span className="tabular-nums">
@@ -2434,7 +2506,7 @@ export function BuyerApp() {
             <div className="flex justify-between text-sm font-extrabold text-[#153D35]">
               <span>الإجمالي التقديري</span>
               <span className="tabular-nums">
-                {totals.total - (couponApplied?.discountAmount ?? 0)} ₪
+                {totals.total - couponOff - pointsOff} ₪
               </span>
             </div>
           </div>
@@ -2930,14 +3002,15 @@ export function BuyerApp() {
               </Button>
             </div>
             <p className="text-[10px] text-[#78827D]">
-              شارك الرابط مع أصدقائك — يُسجَّل انضمامهم عبرك. برنامج المكافآت سيُعلن لاحقاً.
+              ادعُ صديقاً: عندما يكمل أول طلب لك 5 ₪ نقاط. <LearnMoreLink topic="invite" />
             </p>
           </div>
         )}
 
-        <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl bg-[#E4E7E2]/60 text-[11px]">
           {[
             { id: 'orders', label: 'الطلبات' },
+            { id: 'points', label: 'نقاطي' },
             { id: 'favorites', label: 'المفضلة' },
             { id: 'followed', label: 'أتابعها' },
             { id: 'addresses', label: 'العناوين' },
@@ -2984,6 +3057,37 @@ export function BuyerApp() {
                   <span className="font-bold text-[#252A28] tabular-nums">{ord.total} ₪</span>
                 </div>
               </button>
+            ))}
+          </div>
+        )}
+
+        {accountTab === 'points' && (
+          <div className="space-y-2.5">
+            <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-2">
+              <p className="text-[11px] text-[#78827D]">رصيدك</p>
+              <p className="text-2xl font-extrabold text-[#153D35] tabular-nums">
+                {myPoints?.balance ?? 0} نقطة
+                <span className="text-xs font-bold text-[#78827D] mr-2">
+                  = {Math.floor((myPoints?.balance ?? 0) / (myPoints?.pointsPerIls ?? 10))} ₪
+                </span>
+              </p>
+              {(myPoints?.pending ?? 0) > 0 && (
+                <p className="text-[11px] text-[#9A6E1B]">{myPoints?.pending} نقطة بانتظار وصول طلباتك</p>
+              )}
+              <p className="text-[11px] text-[#252A28] leading-5">
+                كل 20 ₪ تشتري بها = 1 ₪ نقاط. كل 10 نقاط خصم 1 ₪ على طلبك القادم. <LearnMoreLink topic="points" />
+              </p>
+            </div>
+            {!buyerAccount.signedIn && (
+              <p className="text-xs text-[#78827D] bg-white border border-[#E4E7E2] rounded-2xl p-4">سجّل الدخول لتجمع النقاط وتستخدمها.</p>
+            )}
+            {(myPoints?.items ?? []).map((it, i) => (
+              <div key={i} className="flex items-center justify-between bg-white border border-[#E4E7E2] rounded-xl px-3 py-2 text-xs">
+                <span className="text-[#252A28]">{it.note || it.kind}</span>
+                <span className={`font-bold tabular-nums ${it.points >= 0 ? 'text-[#2F7D58]' : 'text-[#B54747]'}`}>
+                  {it.points > 0 ? `+${it.points}` : it.points} · {it.createdAt.slice(0, 10)}
+                </span>
+              </div>
             ))}
           </div>
         )}

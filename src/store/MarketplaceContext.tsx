@@ -224,6 +224,8 @@ interface MarketplaceContextValue {
     total: number;
     /** Validated at checkout; the database re-validates and prices it. */
     couponCode?: string;
+    /** Points to spend (multiple of 10); the database re-validates. */
+    pointsUsed?: number;
   }) => Order;
 
   submitStoreApplication: (app: Omit<StoreApplication, 'id' | 'status' | 'submittedAt'>, applicantId?: string | null) => StoreApplication;
@@ -881,6 +883,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       notes: payload.notes,
       channel: payload.channel,
       couponCode: payload.couponCode,
+      pointsUsed: payload.pointsUsed ?? 0,
       isGuest: !authProfile,
       items,
       subtotal: payload.subtotal,

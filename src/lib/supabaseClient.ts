@@ -10,6 +10,16 @@ let clientInstance: SupabaseClient | null = null;
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured) return null;
   if (!clientInstance) {
+    // A password-recovery link lands with type=recovery in the URL hash/query.
+    // Remember it before the client consumes the URL so the UI can ask for a
+    // new password even if it mounts later.
+    try {
+      if (typeof window !== 'undefined' && /[#&?]type=recovery/.test(window.location.hash + window.location.search)) {
+        sessionStorage.setItem('souqna_recovery', '1');
+      }
+    } catch {
+      /* storage unavailable */
+    }
     clientInstance = createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,
@@ -211,11 +221,41 @@ export async function inviteStoreStaff(params: {
   }
 }
 
+/** Sends the password recovery email. The reply is always generic so it never reveals which emails exist. */
+export async function requestPasswordReset(email: string): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase غير مربوط.' };
+  const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: `${window.location.origin}/merchant`,
+  });
+  if (error && /rate|limit|too many/i.test(error.message)) {
+    return { ok: false, error: 'طلبات كثيرة، حاول بعد قليل.' };
+  }
+  return { ok: true };
+}
+
+export function isRecoveryPending(): boolean {
+  try {
+    return sessionStorage.getItem('souqna_recovery') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function clearRecoveryPending(): void {
+  try {
+    sessionStorage.removeItem('souqna_recovery');
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Invited staff land signed in with no password; this lets them set one. */
 export async function setOwnPassword(password: string): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseClient();
   if (!client) return { ok: false, error: 'Supabase غير مربوط.' };
   const { error } = await client.auth.updateUser({ password, data: { needs_password: false } });
+  if (!error) clearRecoveryPending();
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 

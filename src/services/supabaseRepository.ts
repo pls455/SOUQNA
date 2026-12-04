@@ -1789,7 +1789,7 @@ export interface AdCreditRow {
   id: string;
   storeId: string;
   amount: number;
-  kind: 'manual_credit' | 'adjustment';
+  kind: 'manual_credit' | 'adjustment' | 'online_topup' | 'ad_spend';
   note: string;
   createdAt: string;
 }
@@ -1811,20 +1811,49 @@ export async function fetchAdCreditFromSupabase(storeId?: string): Promise<AdCre
   }));
 }
 
-export async function recordAdCreditInSupabase(
+export async function fetchStoreAdBalanceFromSupabase(storeId: string): Promise<number | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client || !storeId) return null;
+  const { data, error } = await client.rpc('get_store_ad_balance', { p_store: storeId });
+  if (error || data === null || data === undefined) return null;
+  return Number(data);
+}
+
+/** Admin: add (positive) or take back (negative) ad balance. Logged by the database. */
+export async function adminAddAdCreditInSupabase(
   storeId: string,
   amount: number,
   note: string
-): Promise<boolean> {
+): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseClient();
-  if (!isSupabaseConfigured || !client) return false;
-  const { error } = await client.from('ad_credit_transactions').insert({
-    store_id: storeId,
-    amount,
-    kind: amount >= 0 ? 'manual_credit' : 'adjustment',
-    note: note.slice(0, 200),
+  if (!isSupabaseConfigured || !client) return { ok: false, error: 'offline' };
+  const { data, error } = await client.rpc('admin_add_ad_credit', { p_store: storeId, p_amount: amount, p_note: note });
+  if (error) return { ok: false, error: error.message };
+  const d = (data ?? {}) as { ok?: boolean; error?: string };
+  return { ok: Boolean(d.ok), error: d.error };
+}
+
+/** Merchant: request an ad and pay from the balance. Goes live at once when the balance covers it. */
+export async function requestAdWithBalanceInSupabase(
+  storeId: string,
+  title: string,
+  kind: AdKind,
+  period: AdPeriod,
+  productId?: string
+): Promise<{ ok: boolean; insufficient?: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false };
+  const { data, error } = await client.rpc('request_ad_with_balance', {
+    p_store: storeId,
+    p_title: title,
+    p_kind: kind,
+    p_period: period,
+    p_product: kind === 'product' ? productId ?? null : null,
   });
-  return !error;
+  if (!error && (data as { ok?: boolean } | null)?.ok) return { ok: true };
+  if (error?.message?.includes('insufficient_balance')) return { ok: false, insufficient: true };
+  if (error?.code === '23505') return { ok: false, error: 'لديك طلب إعلان مفتوح لنفس الإعلان. انتظر انتهاءه أو إلغاءه.' };
+  return { ok: false };
 }
 
 export async function ensureMyReferralCodeFromSupabase(): Promise<string | null> {

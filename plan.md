@@ -27,4 +27,3 @@
 - `src/types/`: عقود البيانات والحالات.
 - `server.ts`: API الخادم والتحقق من الدفع والتفعيل الآمن.
 - `supabase/schema.sql`: جداول وقيود RLS قابلة للتطبيق بعد تهيئة Supabase.
-- `public/manus-routes.json`: قائمة المسارات التي تعرضها الواجهة.

@@ -197,7 +197,7 @@ export async function renderSeoPage(ctx: PagesContext, path: string, shell: stri
   }
 
   // Private or session pages: usable by people, never indexed.
-  if (/^\/(admin|seller|merchant|cart|checkout|track-order|search|categories|help)(\/|$)/.test(p)) {
+  if (/^\/(admin|seller|merchant|cart|checkout|track-order|search|categories|help|auth)(\/|$)/.test(p)) {
     return html(applyMeta(shell, { title: 'سوقنا', description: DEFAULT_DESC, path: p, noindex: true }), 200, 'public, max-age=0, must-revalidate');
   }
   // Unknown path: a real 404 (the app shell still loads so people land somewhere useful).

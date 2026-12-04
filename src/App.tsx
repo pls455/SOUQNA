@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { BuyerApp } from './components/buyer/BuyerApp';
 import { HelpPage, type HelpTopic } from './components/help/HelpPage';
+import { AuthConfirm } from './components/help/AuthConfirm';
 
 // Admin and merchant portals are code-split: buyers never download them.
 const AdminApp = React.lazy(() =>
@@ -452,6 +453,7 @@ function helpTopicFromPath(): HelpTopic | null {
 }
 
 function RoutedShell() {
+  if (window.location.pathname === '/auth/confirm') return <AuthConfirm />;
   const [topic, setTopic] = useState<HelpTopic | null>(() => helpTopicFromPath());
   useEffect(() => {
     const sync = () => setTopic(helpTopicFromPath());

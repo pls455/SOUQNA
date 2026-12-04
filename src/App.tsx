@@ -99,7 +99,6 @@ function WorkspaceShell() {
     buyerScreen,
     setBuyerScreen,
     merchantScreen,
-    setMerchantScreen,
     adminScreen,
     cartsByStore,
     toast,

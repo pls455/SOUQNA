@@ -3358,7 +3358,7 @@ export function MerchantApp() {
 
   const renderScreen = () => {
     if (!merchantAuthorized && merchantScreen !== 'auth' && merchantScreen !== 'payment-return') return renderAuth();
-    if (merchantAuthorized && merchantScreen !== 'payment-return' && !currentStore) {
+    if (merchantAuthorized && merchantScreen !== 'payment-return' && merchantScreen !== 'auth' && !currentStore) {
       // A signed-in merchant with no store yet: show their application's
       // review status when one exists, otherwise a way to apply - never a
       // dead end, and never to a signed-out visitor (they get renderAuth).

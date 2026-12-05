@@ -575,3 +575,29 @@ test('reconcileCartWithProducts follows live price, stock and availability', () 
   assert.equal(empty.changed, false);
   assert.equal(empty.carts.s1.length, 1);
 });
+
+test('sponsored products are listed first, chosen sort still applies inside each group', () => {
+  const mk = (id: string, price: number, createdAt: string) => baseProduct({ id, price, createdAt, storeId: 's1' });
+  const list = [mk('a', 10, '2026-01-01'), mk('b', 30, '2026-01-02'), mk('c', 20, '2026-01-03'), mk('d', 40, '2026-01-04')];
+  const sponsored = new Set(['a', 'c']);
+  const out = filterAndSortProducts(list, sampleStores, { sortBy: 'price_desc', isSponsored: (p) => sponsored.has(p.id) });
+  assert.deepEqual(out.map((p) => p.id), ['c', 'a', 'd', 'b']);
+  const none = filterAndSortProducts(list, sampleStores, { sortBy: 'price_desc' });
+  assert.deepEqual(none.map((p) => p.id), ['d', 'b', 'c', 'a']);
+});
+
+test('ad rotation is fair: featured picks one per store per round and varies with the seed', async () => {
+  const { pickFeaturedRotation, adRotationKey } = await import('./marketplace');
+  const items = [
+    { id: 'a1', storeId: 'A' }, { id: 'a2', storeId: 'A' }, { id: 'a3', storeId: 'A' }, { id: 'a4', storeId: 'A' },
+    { id: 'b1', storeId: 'B' }, { id: 'c1', storeId: 'C' },
+  ];
+  const pick = pickFeaturedRotation(items, 'seed1', 4);
+  assert.equal(pick.length, 4);
+  assert.deepEqual(new Set(pick.slice(0, 3).map((i) => i.storeId)), new Set(['A', 'B', 'C']));
+  assert.deepEqual(pickFeaturedRotation(items, 'seed1', 4), pick);
+  const firsts = new Set<string>();
+  for (let i = 0; i < 40; i += 1) firsts.add(pickFeaturedRotation(items, `s${i}`, 1)[0].storeId);
+  assert.ok(firsts.size >= 2);
+  assert.equal(adRotationKey('x', 'y'), adRotationKey('x', 'y'));
+});

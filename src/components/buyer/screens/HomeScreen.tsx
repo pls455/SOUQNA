@@ -1,9 +1,11 @@
 import { motion } from 'motion/react';
-import { Heart, Search } from 'lucide-react';
+import { Heart, Search, Sparkles } from 'lucide-react';
 import { GAZA_REGIONS } from '../../../data/seedData';
 import { GazaRegion } from '../../../types/marketplace';
+import { SnapCarousel } from '../../ui/SnapCarousel';
 import { EmptyState, ProductCard, StoreCard } from '../../ui/DesignSystemKit';
 import { EASE_OUT_EXPO, HeroReveal, ParallaxImage, ScrollReveal, TextMaskReveal } from '../../ui/MotionPrimitives';
+import { adRotationKey, pickFeaturedRotation, sessionAdSeed } from '../../../utils/marketplace';
 import type { BuyerCtx } from '../useBuyerState';
 
 export function renderHome(ctx: BuyerCtx) {
@@ -32,11 +34,20 @@ export function renderHome(ctx: BuyerCtx) {
   
     const recentProducts = visibleProducts.slice(0, 4);
     const mostViewed = [...visibleProducts].sort((a, b) => b.views - a.views).slice(0, 4);
+    const adSeed = sessionAdSeed();
     const adStoreIds = new Set(activeAdCampaigns.filter((c) => c.kind === 'store').map((c) => c.storeId));
     const featuredStores = [
-      ...approvedStores.filter((s) => adStoreIds.has(s.id)),
+      ...approvedStores
+        .filter((s) => adStoreIds.has(s.id))
+        .sort((a, b) => adRotationKey(adSeed, a.id) - adRotationKey(adSeed, b.id)),
       ...approvedStores.filter((s) => s.featured && !adStoreIds.has(s.id)),
     ];
+    const featuredProducts = pickFeaturedRotation(
+      visibleProducts.filter((p) => sponsoredCampaignFor(p)),
+      adSeed,
+      8
+    );
+    const storeAdIdOf = (storeId: string) => activeAdCampaigns.find((c) => c.kind === 'store' && c.storeId === storeId)?.id;
     const topRatedStores = [...approvedStores].filter((s) => s.reviewCount > 0).sort((a, b) => b.rating - a.rating).slice(0, 3);
     const regionStoreIds = new Set(
       approvedStores
@@ -110,28 +121,44 @@ export function renderHome(ctx: BuyerCtx) {
           </div>
         </div>
 
-        {/* Paid homepage banner (kind = banner) */}
+        {/* Paid homepage banners (kind = banner): static when one, center-snap carousel when several */}
         {(() => {
-          const banner = activeAdCampaigns.find((c) => c.kind === 'banner');
-          const bStore = banner ? approvedStores.find((st) => st.id === banner.storeId) : null;
-          if (!banner || !bStore) return null;
+          const seed = sessionAdSeed();
+          const banners = activeAdCampaigns
+            .filter((c) => c.kind === 'banner' && approvedStores.some((st) => st.id === c.storeId))
+            .sort((a, b) => adRotationKey(seed, a.id) - adRotationKey(seed, b.id));
+          if (banners.length === 0) return null;
           return (
-            <div className="px-4">
-              <button
-                type="button"
-                onClick={() => {
-                  recordAdEvent(banner.id, 'click');
-                  openStore(bStore.id);
-                }}
-                className="relative w-full h-28 md:h-36 rounded-2xl overflow-hidden border border-[#D5A64A]/40 bg-[#153D35] text-right cursor-pointer"
+            <div className={banners.length === 1 ? 'px-4' : ''}>
+              <SnapCarousel
+                testId="banner-carousel"
+                label="إعلانات"
+                itemWidthPct={80}
+                onActive={(i) => banners[i] && recordAdEvent(banners[i].id, 'impression')}
               >
-                {bStore.coverImage && <img src={bStore.coverImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-45" loading="lazy" />}
-                <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
-                <span className="absolute inset-0 p-4 flex flex-col justify-end text-white">
-                  <span className="text-base md:text-xl font-extrabold">{bStore.name}</span>
-                  <span className="text-[11px] md:text-xs text-white/85 line-clamp-1">{bStore.description}</span>
-                </span>
-              </button>
+                {banners.map((banner) => {
+                  const bStore = approvedStores.find((st) => st.id === banner.storeId)!;
+                  return (
+                    <button
+                      key={banner.id}
+                      type="button"
+                      data-testid="banner-slide"
+                      onClick={() => {
+                        recordAdEvent(banner.id, 'click');
+                        openStore(bStore.id);
+                      }}
+                      className="relative w-full h-28 md:h-36 rounded-2xl overflow-hidden border border-[#D5A64A]/40 bg-[#153D35] text-right cursor-pointer"
+                    >
+                      {bStore.coverImage && <img src={bStore.coverImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-45" loading="lazy" />}
+                      <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان ممول</span>
+                      <span className="absolute inset-0 p-4 flex flex-col justify-end text-white">
+                        <span className="text-base md:text-xl font-extrabold">{bStore.name}</span>
+                        <span className="text-[11px] md:text-xs text-white/85 line-clamp-1">{bStore.description}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </SnapCarousel>
             </div>
           );
         })()}
@@ -283,9 +310,53 @@ export function renderHome(ctx: BuyerCtx) {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {featuredStores.map((store) => (
-                <StoreCard key={store.id} store={store} onOpenStore={() => openStore(store.id)} />
+                <StoreCard
+                  key={store.id}
+                  store={store}
+                  onOpenStore={() => {
+                    const adId = storeAdIdOf(store.id);
+                    if (adId) recordAdEvent(adId, 'click');
+                    openStore(store.id);
+                  }}
+                />
               ))}
             </div>
+          </section>
+        </ScrollReveal>
+        )}
+
+        {/* Featured (sponsored) products: swipeable carousel, fair rotation per session */}
+        {!dataLoading && featuredProducts.length > 0 && (
+        <ScrollReveal delay={0.04}>
+          <section
+            className="mx-4 rounded-3xl border border-[#D5A64A]/50 bg-gradient-to-b from-[#FBF3DC] to-[#F6F4EE] py-3 space-y-2.5 shadow-[0_6px_20px_-10px_rgba(213,166,74,0.6)]"
+            data-testid="featured-products"
+          >
+            <div className="flex items-center justify-between px-3.5">
+              <h2 className="text-sm md:text-base font-extrabold text-[#153D35] flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[#D5A64A]" aria-hidden="true" />
+                منتجات مميزة
+              </h2>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">ممول</span>
+            </div>
+            <SnapCarousel testId="featured-carousel" label="منتجات مميزة" itemWidthPct={62}>
+              {featuredProducts.map((p) => {
+                const st = storeMap.get(p.storeId);
+                return (
+                  <ProductCard
+                    key={`feat-${p.id}`}
+                    product={p}
+                    sponsored
+                    store={st}
+                    isFavorite={favorites.includes(p.id)}
+                    onToggleFavorite={() => toggleFavorite(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
+                    onOpenStore={() => st && openStore(st.id)}
+                    onQuickAdd={() => addToCart(quickAddPayload(p))}
+                  />
+                );
+              })}
+            </SnapCarousel>
           </section>
         </ScrollReveal>
         )}

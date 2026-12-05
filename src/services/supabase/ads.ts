@@ -8,7 +8,7 @@ export interface AdCampaignRow {
   storeId: string;
   productId: string | null;
   title: string;
-  status: 'pending' | 'active' | 'paused' | 'rejected' | 'ended';
+  status: 'pending' | 'active' | 'paused' | 'rejected' | 'ended' | 'cancelled';
   startsAt: string | null;
   endsAt: string | null;
   adminNote: string | null;
@@ -90,12 +90,14 @@ export async function requestAdCampaignInSupabase(
   return { ok: false };
 }
 
-/** Admin: the WhatsApp payment arrived; records it and starts the ad. */
-export async function adminConfirmAdPaymentInSupabase(campaignId: string, note: string): Promise<boolean> {
+/** Admin: the WhatsApp payment arrived; records it. The ad starts at once when a slot is free,
+ *  otherwise it waits in the queue (queued=true). */
+export async function adminConfirmAdPaymentInSupabase(campaignId: string, note: string): Promise<{ ok: boolean; queued: boolean }> {
   const client = getSupabaseClient();
-  if (!isSupabaseConfigured || !client) return false;
+  if (!isSupabaseConfigured || !client) return { ok: false, queued: false };
   const { data, error } = await client.rpc('admin_confirm_ad_payment', { p_id: campaignId, p_note: note });
-  return !error && Boolean((data as { ok?: boolean } | null)?.ok);
+  const d = (data ?? {}) as { ok?: boolean; queued?: boolean };
+  return { ok: !error && Boolean(d.ok), queued: Boolean(d.queued) };
 }
 
 export async function updateAdCampaignInSupabase(
@@ -122,15 +124,22 @@ export async function recordAdEventInSupabase(campaignId: string, kind: 'impress
 export async function fetchAdEventCountsFromSupabase(campaignIds: string[]): Promise<Record<string, { impressions: number; clicks: number }> | null> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client || campaignIds.length === 0) return null;
-  const { data, error } = await client.from('ad_events').select('campaign_id,kind').in('campaign_id', campaignIds).limit(5000);
-  if (error || !data) return null;
+  // Exact counts per campaign (no row cap), one cheap head query per kind.
+  const count = async (id: string, kind: 'impression' | 'click') => {
+    const { count: n, error } = await client
+      .from('ad_events')
+      .select('id', { count: 'exact', head: true })
+      .eq('campaign_id', id)
+      .eq('kind', kind);
+    return error ? null : n ?? 0;
+  };
   const counts: Record<string, { impressions: number; clicks: number }> = {};
-  for (const row of data) {
-    const id = String(row.campaign_id);
-    counts[id] = counts[id] ?? { impressions: 0, clicks: 0 };
-    if (row.kind === 'impression') counts[id].impressions += 1;
-    if (row.kind === 'click') counts[id].clicks += 1;
-  }
+  await Promise.all(
+    campaignIds.map(async (id) => {
+      const [i, c] = await Promise.all([count(id, 'impression'), count(id, 'click')]);
+      if (i !== null && c !== null) counts[id] = { impressions: i, clicks: c };
+    })
+  );
   return counts;
 }
 
@@ -138,7 +147,7 @@ export interface AdCreditRow {
   id: string;
   storeId: string;
   amount: number;
-  kind: 'manual_credit' | 'adjustment' | 'online_topup' | 'ad_spend';
+  kind: 'manual_credit' | 'adjustment' | 'online_topup' | 'ad_spend' | 'refund';
   note: string;
   createdAt: string;
 }
@@ -182,14 +191,15 @@ export async function adminAddAdCreditInSupabase(
   return { ok: Boolean(d.ok), error: d.error };
 }
 
-/** Merchant: request an ad and pay from the balance. Goes live at once when the balance covers it. */
+/** Merchant: request an ad and pay from the balance. Starts at once when a slot is free,
+ *  otherwise it waits in the queue (queued=true, ahead = ads in front of it). */
 export async function requestAdWithBalanceInSupabase(
   storeId: string,
   title: string,
   kind: AdKind,
   period: AdPeriod,
   productId?: string
-): Promise<{ ok: boolean; insufficient?: boolean; error?: string }> {
+): Promise<{ ok: boolean; insufficient?: boolean; queued?: boolean; ahead?: number; error?: string }> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client) return { ok: false };
   const { data, error } = await client.rpc('request_ad_with_balance', {
@@ -199,8 +209,60 @@ export async function requestAdWithBalanceInSupabase(
     p_period: period,
     p_product: kind === 'product' ? productId ?? null : null,
   });
-  if (!error && (data as { ok?: boolean } | null)?.ok) return { ok: true };
+  if (!error && (data as { ok?: boolean } | null)?.ok) {
+    const d = data as { queued?: boolean; ahead?: number };
+    return { ok: true, queued: Boolean(d.queued), ahead: Number(d.ahead ?? 0) };
+  }
   if (error?.message?.includes('insufficient_balance')) return { ok: false, insufficient: true };
   if (error?.code === '23505') return { ok: false, error: 'لديك طلب إعلان مفتوح لنفس الإعلان. انتظر انتهاءه أو إلغاءه.' };
   return { ok: false };
+}
+
+export interface AdSlotsInfo {
+  cap: number;
+  occupied: number;
+  queued: number;
+}
+
+/** Live slot counts for one ad kind (cap 6; occupied = running or paused, queued = paid and waiting). */
+export async function fetchAdSlotsInfoFromSupabase(kind: AdKind): Promise<AdSlotsInfo | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.rpc('ad_slots_info', { p_kind: kind });
+  if (error || !(data as { ok?: boolean } | null)?.ok) return null;
+  const d = data as { cap: number; occupied: number; queued: number };
+  return { cap: Number(d.cap), occupied: Number(d.occupied), queued: Number(d.queued) };
+}
+
+export interface AdQueueInfo {
+  queued: boolean;
+  ahead: number;
+  position: number;
+  estimatedStart: string | null;
+}
+
+/** One campaign's queue position (store members and admins). */
+export async function fetchAdQueueInfoFromSupabase(campaignId: string): Promise<AdQueueInfo | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client.rpc('ad_queue_info', { p_id: campaignId });
+  if (error || !(data as { ok?: boolean } | null)?.ok) return null;
+  const d = data as { queued?: boolean; ahead?: number; position?: number; estimated_start?: string | null };
+  return {
+    queued: Boolean(d.queued),
+    ahead: Number(d.ahead ?? 0),
+    position: Number(d.position ?? 0),
+    estimatedStart: d.estimated_start ? String(d.estimated_start) : null,
+  };
+}
+
+/** Merchant: cancel a waiting ad. Balance-paid ads get a full refund to the balance. */
+export async function cancelQueuedAdInSupabase(campaignId: string): Promise<{ ok: boolean; refunded?: number; error?: string }> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false };
+  const { data, error } = await client.rpc('cancel_queued_ad', { p_id: campaignId });
+  if (!error && (data as { ok?: boolean } | null)?.ok) {
+    return { ok: true, refunded: Number((data as { refunded?: number }).refunded ?? 0) };
+  }
+  return { ok: false, error: (data as { error?: string } | null)?.error ?? 'offline' };
 }

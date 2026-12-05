@@ -1,3 +1,4 @@
+import { Upload } from 'lucide-react';
 import { validateStoreUsername } from '../../../utils/marketplace';
 import { Button, TextInput } from '../../ui/DesignSystemKit';
 import type { MerchantCtx } from '../useMerchantState';
@@ -9,6 +10,8 @@ export function renderSettings(ctx: MerchantCtx) {
     stores,
     settingsName,
     setSettingsName,
+    settingsCover,
+    setSettingsCover,
     setSettingsUsername,
     settingsPhone,
     setSettingsPhone,
@@ -25,6 +28,8 @@ export function renderSettings(ctx: MerchantCtx) {
     settingsNotif,
     setSettingsNotif,
     updateStoreSettings,
+    handleImageFileSelect,
+    uploadingImage,
     signOut,
   } = ctx;
   
@@ -52,6 +57,39 @@ export function renderSettings(ctx: MerchantCtx) {
             value={settingsPhone}
             onChange={(e) => setSettingsPhone(e.target.value)}
           />
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-bold text-[#252A28]">صورة غلاف المتجر</span>
+            <p className="text-[10px] text-[#78827D]">تظهر في صفحة متجرك وفي إعلان البانر في الصفحة الرئيسية.</p>
+            <label className="block rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] p-2 cursor-pointer">
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/avif"
+                disabled={uploadingImage}
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  void handleImageFileSelect(
+                    f,
+                    'stores',
+                    (url) => setSettingsCover(url),
+                    { aspect: 16 / 9, title: 'اضبط صورة الغلاف (عريضة)' }
+                  );
+                }}
+              />
+              {settingsCover ? (
+                <img src={settingsCover} alt="معاينة الغلاف" className="w-full h-28 rounded-lg object-cover border border-[#E4E7E2]" />
+              ) : (
+                <span className="flex items-center justify-center gap-1.5 py-4 text-xs font-bold text-[#153D35]">
+                  <Upload className="w-4 h-4" />
+                  {uploadingImage ? 'جاري الرفع...' : 'رفع صورة غلاف'}
+                </span>
+              )}
+            </label>
+            {settingsCover && (
+              <span className="block text-[10px] text-[#78827D]">{uploadingImage ? 'جاري الرفع...' : 'اضغط على الصورة لاختيار غلاف آخر، ثم احفظ الإعدادات.'}</span>
+            )}
+          </div>
           <TextInput
             label="ساعات العمل"
             value={settingsHours}
@@ -110,6 +148,7 @@ export function renderSettings(ctx: MerchantCtx) {
                 },
                 minOrderAmount: settingsMinOrder ? Number(settingsMinOrder) : null,
                 freeDeliveryAbove: settingsFreeAbove ? Number(settingsFreeAbove) : null,
+                coverImage: settingsCover,
               })
             }
           >

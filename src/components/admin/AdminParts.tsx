@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, AlertTriangle, PieChart, BarChart3, ClipboardCheck, FileCheck2, FolderTree, LayoutDashboard, Lock, MessageSquareWarning, Package, Settings, Store as StoreIcon, Ticket, Users, Megaphone } from 'lucide-react';
 import { useMarketplace } from '../../store/MarketplaceContext';
-import { fetchAdCampaignsForManagementFromSupabase, adminAddAdCreditInSupabase, adminConfirmAdPaymentInSupabase, fetchAdCreditFromSupabase, updateAdCampaignInSupabase, type AdCampaignRow, type AdCreditRow, type AdKind, type AdPeriod } from '../../services/supabaseRepository';
+import { fetchAdCampaignsForManagementFromSupabase, adminAddAdCreditInSupabase, adminConfirmAdPaymentInSupabase, fetchAdCreditFromSupabase, fetchAdSlotsInfoFromSupabase, updateAdCampaignInSupabase, type AdCampaignRow, type AdCreditRow, type AdKind, type AdPeriod, type AdSlotsInfo } from '../../services/supabaseRepository';
 import { AD_KIND_LABELS, AD_PERIOD_LABELS, adDaysOf, adPriceOf } from '../../utils/adPricing';
 import { AdminScreenId, Store } from '../../types/marketplace';
 import { Button, TextInput } from '../ui/DesignSystemKit';
@@ -42,10 +42,12 @@ export const ADMIN_NAV_ITEMS: { id: AdminScreenId; label: string; icon: React.Co
 
 export const AD_CAMPAIGN_STATUS_LABELS: Record<string, string> = {
   pending: 'بانتظار الموافقة',
+  queued: 'في الطابور',
   active: 'نشطة',
   paused: 'متوقفة مؤقتاً',
   rejected: 'مرفوضة',
   ended: 'منتهية',
+  cancelled: 'ملغاة',
 };
 
 
@@ -57,6 +59,7 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const [priceBusy, setPriceBusy] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
+  const [slotsByKind, setSlotsByKind] = useState<Partial<Record<AdKind, AdSlotsInfo>>>({});
   const [creditStoreId, setCreditStoreId] = useState('');
   const [creditAmount, setCreditAmount] = useState('');
   const [creditNote, setCreditNote] = useState('');
@@ -65,6 +68,13 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const reload = useCallback(() => {
     void fetchAdCampaignsForManagementFromSupabase().then(setCampaigns);
     void fetchAdCreditFromSupabase().then(setLedger);
+    void Promise.all((['product', 'store', 'banner'] as AdKind[]).map((k) => fetchAdSlotsInfoFromSupabase(k))).then((infos) => {
+      const next: Partial<Record<AdKind, AdSlotsInfo>> = {};
+      (['product', 'store', 'banner'] as AdKind[]).forEach((k, i) => {
+        if (infos[i]) next[k] = infos[i]!;
+      });
+      setSlotsByKind(next);
+    });
   }, []);
 
   useEffect(() => {
@@ -81,9 +91,12 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const confirmPayment = (id: string) => {
     setBusyId(id);
     void adminConfirmAdPaymentInSupabase(id, notes[id]?.trim() || 'دفع عبر واتساب')
-      .then((ok) => {
-        showToast(ok ? 'سُجّل الدفع وبدأ الإعلان' : 'تعذر التأكيد', ok ? 'success' : 'danger');
-        if (ok) reload();
+      .then((res) => {
+        showToast(
+          !res.ok ? 'تعذر التأكيد' : res.queued ? 'سُجّل الدفع والإعلان في الطابور، يبدأ عند فراغ مكان' : 'سُجّل الدفع وبدأ الإعلان',
+          res.ok ? 'success' : 'danger'
+        );
+        if (res.ok) reload();
       })
       .finally(() => setBusyId(''));
   };
@@ -189,6 +202,11 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
 
       <section className="space-y-2">
         <h2 className="text-sm font-extrabold text-[#252A28]">طلبات الإعلانات</h2>
+        <p className="text-[11px] text-[#78827D] tabular-nums" data-testid="admin-slots-line">
+          الأماكن المشغولة: {(['product', 'store', 'banner'] as AdKind[])
+            .map((k) => `${AD_KIND_LABELS[k]} ${slotsByKind[k] ? `${slotsByKind[k]!.occupied}/${slotsByKind[k]!.cap}` : '…'}${slotsByKind[k] && slotsByKind[k]!.queued > 0 ? ` (+${slotsByKind[k]!.queued} منتظر)` : ''}`)
+            .join(' · ')}
+        </p>
         {!campaigns || campaigns.length === 0 ? (
           <p className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">لا توجد إعلانات بعد.</p>
         ) : (
@@ -197,7 +215,7 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-sm font-bold text-[#252A28]">{AD_KIND_LABELS[c.kind]} · {AD_PERIOD_LABELS[c.period]} · {c.price} ₪</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">
-                  {AD_CAMPAIGN_STATUS_LABELS[c.status] ?? c.status} · {c.paymentStatus === 'paid' ? 'مدفوع' : 'غير مدفوع'}
+                  {AD_CAMPAIGN_STATUS_LABELS[c.status === 'pending' && c.paymentStatus === 'paid' ? 'queued' : c.status] ?? c.status} · {c.paymentStatus === 'paid' ? 'مدفوع' : 'غير مدفوع'}
                 </span>
               </div>
               <p className="text-xs text-[#78827D]">
@@ -206,7 +224,7 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
               {c.status === 'pending' && c.paymentStatus === 'unpaid' && (
                 <div className="flex items-end gap-2 flex-wrap">
                   <TextInput label="" value={notes[c.id] ?? ''} onChange={(e) => setNotes({ ...notes, [c.id]: e.target.value })} placeholder="ملاحظة الدفع (اختياري)" />
-                  <Button variant="secondary" size="sm" disabled={busyId === c.id} onClick={() => confirmPayment(c.id)}>تأكيد الدفع وتفعيل</Button>
+                  <Button variant="secondary" size="sm" disabled={busyId === c.id} onClick={() => confirmPayment(c.id)}>تأكيد الدفع</Button>
                   <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'rejected')}>رفض</Button>
                 </div>
               )}

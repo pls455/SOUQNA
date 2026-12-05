@@ -1,7 +1,7 @@
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { GAZA_REGIONS } from '../../../data/seedData';
 import { GazaRegion } from '../../../types/marketplace';
-import { filterAndSortProducts, normalizeArabic, type ProductSortOption } from '../../../utils/marketplace';
+import { sessionAdSeed, filterAndSortProducts, normalizeArabic, type ProductSortOption } from '../../../utils/marketplace';
 import { EmptyState, ProductCard, SearchInputBar, SelectInput, StoreCard, TextInput } from '../../ui/DesignSystemKit';
 import type { BuyerCtx } from '../useBuyerState';
 
@@ -63,6 +63,8 @@ export function renderSearch(ctx: BuyerCtx) {
       minPrice: minPrice ? Number(minPrice) : undefined,
       maxPrice: maxPrice ? Number(maxPrice) : undefined,
       sortBy,
+      isSponsored: (p) => Boolean(sponsoredCampaignFor(p)),
+      adSeed: sessionAdSeed(),
       colors: filterColor ? [filterColor] : undefined,
       sizes: filterSize ? [filterSize] : undefined,
       inStockOnly,

@@ -72,7 +72,10 @@ export function renderSettings(ctx: MerchantCtx) {
                   void handleImageFileSelect(
                     f,
                     'stores',
-                    (url) => setSettingsCover(url),
+                    (url) => {
+                      setSettingsCover(url);
+                      updateStoreSettings(currentStore.id, { coverImage: url });
+                    },
                     { aspect: 16 / 9, title: 'اضبط صورة الغلاف (عريضة)' }
                   );
                 }}
@@ -87,7 +90,7 @@ export function renderSettings(ctx: MerchantCtx) {
               )}
             </label>
             {settingsCover && (
-              <span className="block text-[10px] text-[#78827D]">{uploadingImage ? 'جاري الرفع...' : 'اضغط على الصورة لاختيار غلاف آخر، ثم احفظ الإعدادات.'}</span>
+              <span className="block text-[10px] text-[#78827D]">{uploadingImage ? 'جاري الرفع...' : 'اضغط على الصورة لاختيار غلاف آخر، وسيُحفظ تلقائياً.'}</span>
             )}
           </div>
           <TextInput

@@ -42,7 +42,12 @@ export function SnapCarousel({
   onActiveRef.current = onActive;
   const [active, setActive] = useState(0);
 
-  const centerOf = (el: HTMLElement, box: HTMLElement) => el.offsetLeft + el.offsetWidth / 2 - box.clientWidth / 2;
+  // Real-layout delta between the slide's center and the box's center, added to the current scroll position.
+  const centerOf = (el: HTMLElement, box: HTMLElement) => {
+    const b = box.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return box.scrollLeft + (r.left + r.width / 2 - (b.left + box.clientWidth / 2));
+  };
 
   const goTo = useCallback((index: number, smooth: boolean) => {
     const box = ref.current;

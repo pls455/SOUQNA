@@ -16,6 +16,7 @@ export function MerchantShell(ctx: MerchantCtx) {
     isOffline,
     isStaffLogin,
     canOpenScreen,
+    merchantAuthorized,
     setMerchantScreen,
     merchantScreen,
     currentStore,
@@ -44,6 +45,8 @@ export function MerchantShell(ctx: MerchantCtx) {
     passwordSaving,
   } = ctx;
 
+  const showPortalNav = Boolean(merchantAuthorized && currentStore);
+
   return (
     <div className="min-h-[100dvh] flex flex-col justify-between bg-[#F6F4EE] max-w-5xl mx-auto w-full">
       {cropRequest && (
@@ -70,7 +73,10 @@ export function MerchantShell(ctx: MerchantCtx) {
         </div>
       )}
 
+      {/* Portal navigation only exists for a signed-in merchant/staff member with a store;
+          everyone else sees just the sign-in / apply / restore flow. */}
       {/* Desktop Merchant Navigation Strip */}
+      {showPortalNav && (
       <div className="hidden md:flex items-center gap-1.5 px-4 pt-4 overflow-x-auto">
         {[
           { id: 'dashboard', label: 'لوحة التاجر' },
@@ -102,6 +108,7 @@ export function MerchantShell(ctx: MerchantCtx) {
           </button>
         ))}
       </div>
+      )}
 
       <div className="flex-1">
         {currentStore && currentStore.status === 'pending' && (
@@ -557,7 +564,7 @@ export function MerchantShell(ctx: MerchantCtx) {
       </ModalDialog>
       )}
 
-      {moreMenuOpen && (
+      {showPortalNav && moreMenuOpen && (
         <div className="md:hidden sticky bottom-16 z-30 px-3 pb-2">
           <div className="bg-white border border-[#E4E7E2] rounded-2xl shadow-lg divide-y divide-[#E4E7E2] overflow-hidden">
             {MOBILE_MORE_TABS.filter((tab) => canOpenScreen(tab.id)).map((tab) => {
@@ -626,6 +633,7 @@ export function MerchantShell(ctx: MerchantCtx) {
         </form>
       </ModalDialog>
 
+      {showPortalNav && (
       <nav
         aria-label="تنقل التاجر السفلي"
         className="md:hidden sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E4E7E2] grid h-16 px-1"
@@ -667,6 +675,7 @@ export function MerchantShell(ctx: MerchantCtx) {
         </button>
         )}
       </nav>
+      )}
     </div>
   );
 }

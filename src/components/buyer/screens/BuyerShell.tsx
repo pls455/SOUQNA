@@ -5,6 +5,7 @@ import { effectiveProductPrice, formatRating } from '../../../utils/marketplace'
 import { Button, ModalDialog, OfflineBanner } from '../../ui/DesignSystemKit';
 import { EASE_OUT_EXPO, PageTransition } from '../../ui/MotionPrimitives';
 import type { BuyerCtx } from '../useBuyerState';
+import { BuyerRecoveryModal } from '../BuyerRecoveryModal';
 import { renderScreenBody } from './ScreenBodyScreen';
 
 export function BuyerShell(ctx: BuyerCtx) {
@@ -75,6 +76,8 @@ export function BuyerShell(ctx: BuyerCtx) {
           </div>
         </div>
       )}
+
+      <BuyerRecoveryModal />
 
       <ModalDialog open={Boolean(confirmCancelOrderId)} title="إلغاء الطلب" onClose={() => setConfirmCancelOrderId(null)}>
         <div className="space-y-4">

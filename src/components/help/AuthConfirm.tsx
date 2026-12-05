@@ -54,7 +54,7 @@ export function AuthConfirm() {
     }
     // The email template always says next=/merchant; a buyer who just confirmed belongs on the home page.
     const role = String(verified?.user?.user_metadata?.role || '');
-    window.location.replace(type === 'signup' && role === 'buyer' ? '/' : next);
+    window.location.replace((type === 'signup' || type === 'recovery') && role === 'buyer' ? '/' : next);
   };
 
   return (

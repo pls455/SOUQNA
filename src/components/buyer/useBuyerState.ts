@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { GAZA_REGIONS } from '../../data/seedData';
-import { signInSupabaseEmail, signUpSupabaseEmail, type GuestOrderTracking } from '../../lib/supabaseClient';
+import { requestPasswordReset, signInSupabaseEmail, signUpSupabaseEmail, type GuestOrderTracking } from '../../lib/supabaseClient';
 import { useMarketplace } from '../../store/MarketplaceContext';
 import { CartItem, GazaRegion, Product } from '../../types/marketplace';
 import { effectiveVariantPrice, filterAndSortProducts, imagesForColor, type ProductSortOption } from '../../utils/marketplace';
@@ -142,7 +142,7 @@ export function useBuyerState() {
     }
   });
 
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'signup' | 'forgot'>('login');
 
   const [authEmail, setAuthEmail] = useState('');
 
@@ -162,6 +162,17 @@ export function useBuyerState() {
   const submitBuyerAuth = async () => {
     setAuthError('');
     const email = authEmail.trim();
+    if (authMode === 'forgot') {
+      if (!email) {
+        setAuthError('أدخل بريدك الإلكتروني.');
+        return;
+      }
+      setAuthBusy(true);
+      const res = await requestPasswordReset(email);
+      setAuthBusy(false);
+      setAuthError(res.ok ? 'إن كان هذا البريد مسجلاً لدينا فسيصلك رابط استعادة كلمة المرور خلال دقائق. تحقق أيضاً من البريد المزعج.' : res.error || 'تعذر إرسال الرابط.');
+      return;
+    }
     if (!email || !authPassword) {
       setAuthError('أدخل البريد الإلكتروني وكلمة المرور.');
       return;

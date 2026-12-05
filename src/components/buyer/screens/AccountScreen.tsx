@@ -191,13 +191,13 @@ export function renderAccount(ctx: BuyerCtx) {
               placeholder="البريد الإلكتروني"
               className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
             />
-            <PasswordInput
+            {authMode !== 'forgot' && <PasswordInput
               dir="ltr"
               value={authPassword}
               onChange={(e) => setAuthPassword(e.target.value)}
               placeholder="كلمة المرور"
               className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
-            />
+            />}
             {authMode === 'signup' && (
               <PasswordInput
                 dir="ltr"
@@ -218,15 +218,25 @@ export function renderAccount(ctx: BuyerCtx) {
                 className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
               />
             )}
+            {authMode === 'login' && (
+              <button type="button" onClick={() => { setAuthMode('forgot'); setAuthError(''); }} className="text-xs font-bold text-[#153D35] underline cursor-pointer">
+                نسيت كلمة المرور؟
+              </button>
+            )}
+            {authMode === 'forgot' && (
+              <button type="button" onClick={() => { setAuthMode('login'); setAuthError(''); }} className="text-xs font-bold text-[#153D35] underline cursor-pointer">
+                العودة لتسجيل الدخول
+              </button>
+            )}
             {authMode === 'signup' ? <TurnstileWidget /> : null}
-            {authError ? <p className="text-xs font-bold text-[#B54747]">{authError}</p> : null}
+            {authError ? <p className={`text-xs font-bold ${authError.startsWith('إن كان') ? 'text-[#153D35]' : 'text-[#B54747]'}`}>{authError}</p> : null}
             <Button
               variant="primary"
               className="w-full"
               disabled={authBusy}
               onClick={() => void submitBuyerAuth()}
             >
-              {authBusy ? 'جارٍ المعالجة...' : authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}
+              {authBusy ? 'جارٍ المعالجة...' : authMode === 'login' ? 'تسجيل الدخول' : authMode === 'forgot' ? 'إرسال رابط الاستعادة' : 'إنشاء الحساب'}
             </Button>
           </div>
         )}

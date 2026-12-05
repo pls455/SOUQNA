@@ -271,6 +271,9 @@ export function renderAuth(ctx: MerchantCtx) {
               {loginLoading ? 'جارٍ التحقق...' : 'تسجيل الدخول'}
             </Button>
             {loginError && <div className="text-xs font-semibold text-[#B54747]">{loginError}</div>}
+            <button type="button" onClick={() => setAuthTab('forgot')} className="text-xs font-bold text-[#153D35] underline cursor-pointer">
+              نسيت كلمة المرور؟
+            </button>
           </div>
         )}
 

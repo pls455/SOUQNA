@@ -51,10 +51,10 @@ export function SnapCarousel({
 
   const goTo = useCallback((index: number, smooth: boolean) => {
     const box = ref.current;
-    const el = box?.children[index + 1] as HTMLElement | undefined;
+    const el = box?.children[index + (single ? 0 : 1)] as HTMLElement | undefined;
     if (!box || !el) return;
     box.scrollTo({ left: centerOf(el, box), behavior: smooth ? 'smooth' : 'instant' });
-  }, []);
+  }, [single]);
 
   // Scale/fade by distance from center, and track which slide is centered.
   const update = useCallback(() => {
@@ -63,7 +63,7 @@ export function SnapCarousel({
     const mid = box.getBoundingClientRect().left + box.clientWidth / 2;
     let best = 0;
     let bestDist = Infinity;
-    Array.from(box.children).slice(1, -1).forEach((node, i) => {
+    (single ? Array.from(box.children) : Array.from(box.children).slice(1, -1)).forEach((node, i) => {
       const el = node as HTMLElement;
       const r = el.getBoundingClientRect();
       const d = Math.abs(r.left + r.width / 2 - mid);
@@ -80,7 +80,7 @@ export function SnapCarousel({
       setActive(best);
       onActiveRef.current?.(best);
     }
-  }, []);
+  }, [single]);
 
   useEffect(() => {
     const box = ref.current;
@@ -138,7 +138,7 @@ export function SnapCarousel({
         style={{ scrollbarWidth: 'none' }}
       >
         {/* spacers (not padding) so the first and last slide can also reach the center in RTL */}
-        <div aria-hidden="true" className="shrink-0" style={{ width: `calc(${pad}% - 12px)` }} />
+        {!single && <div aria-hidden="true" className="shrink-0" style={{ width: `calc(${pad}% - 12px)` }} />}
         {slides.map((slide, i) => (
           <div
             key={i}
@@ -148,7 +148,7 @@ export function SnapCarousel({
             {slide}
           </div>
         ))}
-        <div aria-hidden="true" className="shrink-0" style={{ width: `calc(${pad}% - 12px)` }} />
+        {!single && <div aria-hidden="true" className="shrink-0" style={{ width: `calc(${pad}% - 12px)` }} />}
       </div>
       {!single && (
         <div className="flex justify-center gap-1.5" data-testid={testId ? `${testId}-dots` : undefined}>

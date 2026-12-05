@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   attributeReferralInSupabase,
   ensureMyReferralCodeFromSupabase,
@@ -112,6 +112,7 @@ import {
   updateStoreCartQuantity,
   generateOrderNumber,
   planProductsFeature,
+  reconcileCartWithProducts,
 } from '../utils/marketplace';
 import { requestManualPlanPayment, schedulePlanChange as schedulePlanChangeRpc } from '../services/paymentService';
 
@@ -158,6 +159,8 @@ interface MarketplaceContextValue {
   clearSearchHistory: () => void;
   cartsByStore: Record<string, CartItem[]>;
   cartFeedbackCount: number;
+  cartNotices: string[];
+  dismissCartNotices: () => void;
   addToCart: (item: CartItem) => void;
   updateCartQty: (
     storeId: string,
@@ -382,6 +385,36 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [authProfile, setAuthProfile] = useState<SupabaseProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [cartFeedbackCount, setCartFeedbackCount] = useState<number>(0);
+  // Plain-language notes about cart lines changed to match live cloud data (price, stock, removed).
+  const [cartNotices, setCartNotices] = useState<string[]>([]);
+  const cartsRef = useRef(cartsByStore);
+  cartsRef.current = cartsByStore;
+  const lastCartCheckRef = useRef(0);
+  const revalidateCart = (liveProducts: Product[]) => {
+    lastCartCheckRef.current = Date.now();
+    const result = reconcileCartWithProducts(cartsRef.current, liveProducts);
+    if (!result.changed) return;
+    setCartsByStore(result.carts);
+    setCartNotices((prev) => Array.from(new Set([...prev, ...result.notices])));
+  };
+  const dismissCartNotices = () => setCartNotices([]);
+  // Opening the cart or checkout re-reads live prices and stock (at most every 20 seconds).
+  useEffect(() => {
+    if (!isSupabaseConfigured || dataLoading) return;
+    if (buyerScreen !== 'cart' && buyerScreen !== 'checkout') return;
+    if (Date.now() - lastCartCheckRef.current < 20000) return;
+    if (!Object.values(cartsRef.current).some((items) => items.length > 0)) return;
+    lastCartCheckRef.current = Date.now();
+    let active = true;
+    void fetchSupabaseMarketplaceData().then((remote) => {
+      if (!active || !remote) return;
+      setProducts(remote.products);
+      revalidateCart(remote.products);
+    });
+    return () => {
+      active = false;
+    };
+  }, [buyerScreen, dataLoading]);
   const [toast, setToast] = useState<{ id: number; message: string; tone: 'success' | 'info' | 'danger' } | null>(null);
 
   useEffect(() => {
@@ -423,6 +456,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       if (!active || !remote) return;
       setStores(remote.stores);
       setProducts(remote.products);
+      revalidateCart(remote.products);
       setApplications(remote.applications);
       setPayments(remote.payments);
       setOrders((prev) => {
@@ -548,6 +582,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         // deleted in the dashboard must disappear, not linger from localStorage.
         setStores(remote.stores);
         setProducts(remote.products);
+        revalidateCart(remote.products);
         setApplications(remote.applications);
         setPayments(remote.payments);
         // Server orders first; keep any local order that never synced (offline).
@@ -883,6 +918,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       channel: payload.channel,
       couponCode: payload.couponCode,
       isGuest: !authProfile,
+      placedHere: true,
       items,
       subtotal: payload.subtotal,
       deliveryFee: payload.deliveryFee,
@@ -2096,6 +2132,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         clearSearchHistory,
         cartsByStore,
         cartFeedbackCount,
+        cartNotices,
+        dismissCartNotices,
         addToCart,
         updateCartQty,
         removeCartItem,

@@ -141,6 +141,8 @@ export function BuyerApp() {
     showToast,
     platformSettings,
     dataLoading,
+    cartNotices,
+    dismissCartNotices,
     submitStoreRating,
     ratedOrderIds,
   } = useMarketplace();
@@ -2073,6 +2075,21 @@ export function BuyerApp() {
   };
 
   // SCREEN 6: PER-STORE CART
+  const renderCartNotices = () =>
+    cartNotices.length === 0 ? null : (
+      <div role="status" className="rounded-xl border border-[#E8C97A] bg-[#FFF8E6] p-3 space-y-1">
+        <p className="text-xs font-bold text-[#7A5A00]">تم تحديث سلتك حسب الأسعار والكميات الحالية:</p>
+        <ul className="list-disc pr-4 space-y-0.5">
+          {cartNotices.map((n) => (
+            <li key={n} className="text-xs text-[#7A5A00]">{n}</li>
+          ))}
+        </ul>
+        <button type="button" onClick={dismissCartNotices} className="text-xs font-bold text-[#7A5A00] underline">
+          تم
+        </button>
+      </div>
+    );
+
   const renderCart = () => {
     const storeEntries = Object.entries(cartsByStore).filter(([, items]) => items.length > 0);
     const activeRegionForCalc: GazaRegion =
@@ -2086,6 +2103,7 @@ export function BuyerApp() {
             لكل متجر سلة وطلب مستقل لضمان وضوح التوصيل والتواصل المباشر.
           </p>
         </div>
+        {renderCartNotices()}
 
         {storeEntries.length === 0 ? (
           <EmptyState
@@ -2319,6 +2337,8 @@ export function BuyerApp() {
           </div>
           <StatusBadge tone="info" label={authProfile ? 'طلب بحسابك المسجل' : 'طلب كضيف بدون تسجيل'} />
         </div>
+
+        {renderCartNotices()}
 
         {orderFailedBanner && (
           <div className="bg-[#B54747]/10 border border-[#B54747]/30 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs text-[#B54747]">

@@ -671,3 +671,73 @@ export function effectiveProductPrice(
 ): number {
   return activeSalePrice(product, now) ?? product.price;
 }
+
+
+// ---- Cart re-validation against live data ----
+
+export interface CartRevalidationResult {
+  carts: Record<string, CartItem[]>;
+  notices: string[];
+  changed: boolean;
+}
+
+/**
+ * Compares saved cart lines with the live product list. Prices and names follow the cloud, quantities
+ * are clamped to real stock, and lines for products that are gone, hidden, or sold out are removed with
+ * a plain-language notice. Returns the same object when nothing changed.
+ */
+export function reconcileCartWithProducts(
+  carts: Record<string, CartItem[]>,
+  products: Product[],
+  now: Date = new Date()
+): CartRevalidationResult {
+  const notices: string[] = [];
+  // An empty live list is never a reason to wipe a cart (failed or partial load).
+  if (products.length === 0) return { carts, notices, changed: false };
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const next: Record<string, CartItem[]> = {};
+  let changed = false;
+
+  for (const [storeId, items] of Object.entries(carts)) {
+    const kept: CartItem[] = [];
+    for (const item of items) {
+      const product = byId.get(item.productId);
+      if (!product || product.archived || !product.available || product.pausedByPlan) {
+        notices.push(`"${item.name}" لم يعد متاحاً وتم حذفه من السلة.`);
+        changed = true;
+        continue;
+      }
+      const variant = item.variantId ? product.variants.find((v) => v.id === item.variantId) : undefined;
+      if (item.variantId && !variant) {
+        notices.push(`خيارات "${item.name}" تغيّرت، احذفه وأضفه من جديد.`);
+        kept.push(item);
+        continue;
+      }
+      const livePrice = variant ? effectiveVariantPrice(product, variant) : effectiveProductPrice(product, now);
+      const stock = variant ? variant.stock : product.stock;
+      if (stock <= 0) {
+        notices.push(`"${item.name}" نفدت كميته وتم حذفه من السلة.`);
+        changed = true;
+        continue;
+      }
+      let line = item;
+      if (line.quantity > stock) {
+        notices.push(`المتوفر ${stock} فقط من "${item.name}"، عُدّلت الكمية.`);
+        line = { ...line, quantity: stock };
+        changed = true;
+      }
+      if (line.price !== livePrice) {
+        notices.push(`تغيّر سعر "${item.name}" من ${item.price} إلى ${livePrice} ₪.`);
+        line = { ...line, price: livePrice };
+        changed = true;
+      }
+      if (line.name !== product.name) {
+        line = { ...line, name: product.name };
+        changed = true;
+      }
+      kept.push(line);
+    }
+    if (kept.length > 0) next[storeId] = kept;
+  }
+  return changed ? { carts: next, notices, changed } : { carts, notices, changed: false };
+}

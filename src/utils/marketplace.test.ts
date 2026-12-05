@@ -16,6 +16,7 @@ import {
 } from './marketplace';
 import {
   addToStoreCart,
+  reconcileCartWithProducts,
   appendOrderTimeline,
   appendProductReview,
   nowStamp,
@@ -548,4 +549,29 @@ test('isLowStock is variant-aware', () => {
     isLowStock(baseProduct({ stock: 99, variants: [v({ color: 'أ', size: 'M', stock: 10 }), v({ color: 'أ', size: 'L', stock: 1 })] })),
     true
   );
+});
+
+test('reconcileCartWithProducts follows live price, stock and availability', () => {
+  const base = {
+    id: 'p1', storeId: 's1', categoryId: 'c', name: 'A', description: '', price: 40, images: [], sizes: [], colors: [],
+    stock: 5, variants: [], available: true, archived: false, views: 0, rating: 0, reviewCount: 0, createdAt: '', reviews: [],
+  } as never;
+  const line = { productId: 'p1', storeId: 's1', name: 'A', price: 50, image: '', quantity: 9 };
+  const r = reconcileCartWithProducts({ s1: [line] }, [base]);
+  assert.equal(r.changed, true);
+  assert.equal(r.carts.s1[0].price, 40);
+  assert.equal(r.carts.s1[0].quantity, 5);
+  assert.equal(r.notices.length, 2);
+  // unchanged cart returns the same object
+  const same = reconcileCartWithProducts({ s1: [{ ...line, price: 40, quantity: 2 }] }, [base]);
+  assert.equal(same.changed, false);
+  // gone / sold out / hidden lines are removed
+  const gone = reconcileCartWithProducts({ s1: [line] }, [{ ...(base as object), id: 'other' } as never]);
+  assert.deepEqual(gone.carts, {});
+  const out = reconcileCartWithProducts({ s1: [line] }, [{ ...(base as object), stock: 0 } as never]);
+  assert.deepEqual(out.carts, {});
+  // an empty live list never wipes a cart
+  const empty = reconcileCartWithProducts({ s1: [line] }, []);
+  assert.equal(empty.changed, false);
+  assert.equal(empty.carts.s1.length, 1);
 });

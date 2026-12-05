@@ -239,6 +239,8 @@ export interface Order {
   notes?: string;
   channel: 'platform' | 'whatsapp';
   isGuest: boolean;
+  /** True only for orders created on this device; the only orders kept in local storage. */
+  placedHere?: boolean;
   items: CartItem[];
   subtotal: number;
   /** Order-level saving (coupon or scheduled offer; never both). */

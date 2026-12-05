@@ -21,7 +21,7 @@ export const onRequestPost = async (ctx: PagesContext) => {
   let key = `${folder}/${Date.now()}-${randomId('img')}.${extensionForType(contentType)}`;
   if (url.searchParams.get('variant') === 'thumb') {
     const base = url.searchParams.get('base') || '';
-    if (!/^[a-zA-Z0-9-]+\.webp$/.test(base) || base.length > 80) {
+    if (!/^[a-zA-Z0-9_-]+\.webp$/.test(base) || base.length > 80) {
       return json({ ok: false, error: 'اسم الصورة المصغرة غير صالح.' }, 400);
     }
     key = `${folder}/thumbs/${base}`;

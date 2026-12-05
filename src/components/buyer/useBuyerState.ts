@@ -197,6 +197,10 @@ export function useBuyerState() {
           setAuthError(result.error || 'تعذر إنشاء الحساب. جرّب بريداً آخر.');
           return;
         }
+        if (result.needsConfirmation) {
+          setAuthError('أرسلنا رابط التفعيل إلى بريدك. افتح الرسالة ثم سجّل دخولك.');
+          return;
+        }
         showToast('تم إنشاء حسابك وتسجيل دخولك', 'success');
       }
     } finally {

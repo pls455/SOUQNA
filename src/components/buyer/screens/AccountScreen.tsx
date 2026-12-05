@@ -3,6 +3,7 @@ import { GAZA_REGIONS } from '../../../data/seedData';
 import { GazaRegion } from '../../../types/marketplace';
 import { ORDER_STATUS_META } from '../../../utils/marketplace';
 import { Button, EmptyState, ProductCard, SelectInput, StatusBadge, StoreCard, TextInput, PasswordInput } from '../../ui/DesignSystemKit';
+import { TurnstileWidget } from '../../ui/TurnstileWidget';
 import type { BuyerCtx } from '../useBuyerState';
 
 export function renderAccount(ctx: BuyerCtx) {
@@ -217,6 +218,7 @@ export function renderAccount(ctx: BuyerCtx) {
                 className="w-full rounded-xl border border-[#E4E7E2] bg-[#F6F4EE] px-3 py-2.5 text-sm outline-none focus:border-[#153D35] text-left"
               />
             )}
+            {authMode === 'signup' ? <TurnstileWidget /> : null}
             {authError ? <p className="text-xs font-bold text-[#B54747]">{authError}</p> : null}
             <Button
               variant="primary"

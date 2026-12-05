@@ -5,6 +5,7 @@ import { GazaRegion } from '../../../types/marketplace';
 import { Button, SelectInput, TextInput } from '../../ui/DesignSystemKit';
 import { HeroReveal, TextMaskReveal } from '../../ui/MotionPrimitives';
 import { confirmEmailOtp, requestEmailOtp, checkUsernameAvailable, getSupabaseProfile, hasActiveStaffRow, requestPasswordReset, signInSupabaseEmail, signUpSupabaseEmail } from '../../../lib/supabaseClient';
+import { TurnstileWidget } from '../../ui/TurnstileWidget';
 import type { MerchantCtx } from '../useMerchantState';
 
 export function renderAuth(ctx: MerchantCtx) {
@@ -523,6 +524,8 @@ export function renderAuth(ctx: MerchantCtx) {
                 onChange={(e) => setAppPasswordConfirm(e.target.value)}
               />
             </div>
+
+            <TurnstileWidget />
 
             <Button type="submit" variant="primary" className="w-full" disabled={appRegisterLoading || uploadingImage}>
               {appRegisterLoading ? 'جارٍ إنشاء الحساب وإرسال الطلب...' : 'إرسال الطلب للمراجعة الإدارية'}

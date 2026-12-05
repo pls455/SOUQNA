@@ -453,6 +453,10 @@ export function ProductCard({
             )}
           </div>
 
+          <p className="text-[10px] text-[#78827D] tabular-nums" data-testid="product-sold-count">
+            {(product.soldCount ?? 0) > 0 ? `تم بيع ${product.soldCount}` : 'لا مبيعات بعد'}
+          </p>
+
           {onQuickAdd && (
             <motion.button
               type="button"

@@ -36,6 +36,7 @@ export function renderHome(ctx: BuyerCtx) {
     setDiscountedOnly,
   } = ctx;
   
+    const supportDigits = (platformSettings?.supportWhatsapp || '').replace(/\D/g, '');
     const mock = mockHomeEnabled();
     const mockProducts = mock ? buildMockHomeProducts() : [];
     const pool = [...visibleProducts, ...mockProducts];
@@ -322,6 +323,20 @@ export function renderHome(ctx: BuyerCtx) {
           </>
         )}
 
+        {/* Explore more: leads to the full categories page */}
+        {!dataLoading && pool.length > 0 && (
+          <div className="px-4">
+            <button
+              type="button"
+              data-testid="home-explore-more"
+              onClick={() => showAll('newest')}
+              className="w-full min-h-[48px] rounded-2xl border border-[#153D35]/25 bg-white text-sm font-bold text-[#153D35] cursor-pointer"
+            >
+              استكشف المزيد من المنتجات
+            </button>
+          </div>
+        )}
+
         {/* Loading skeletons */}
         {dataLoading && (
           <div className="px-4 space-y-6" aria-busy="true" aria-label="جارِ تحميل المحتوى">
@@ -462,6 +477,30 @@ export function renderHome(ctx: BuyerCtx) {
           </section>
         </ScrollReveal>
         )}
+
+        {/* Footer: report a problem (existing form), legal links, contact, copyright */}
+        <footer className="mt-4 px-4 pb-24 pt-5 border-t border-[#E4E7E2] text-center space-y-3" data-testid="home-footer">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-bold text-[#153D35]">
+            <button type="button" data-testid="footer-report" onClick={() => setBuyerScreen('report-problem')} className="cursor-pointer underline-offset-2 hover:underline">
+              إبلاغ عن مشكلة
+            </button>
+            <a href="/terms" className="hover:underline">الشروط</a>
+            <a href="/privacy" className="hover:underline">الخصوصية</a>
+          </div>
+          {supportDigits && (
+            <a
+              href={`https://wa.me/${supportDigits}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="footer-contact"
+              className="inline-block text-xs text-[#4B5753] tabular-nums"
+              dir="ltr"
+            >
+              تواصل واتساب: +{supportDigits.replace(/^(\d{3})(\d{2})(\d{3})(\d+)$/, '$1 $2 $3 $4')}
+            </a>
+          )}
+          <p className="text-[11px] text-[#78827D]">© {new Date().getFullYear()} سوقنا. جميع الحقوق محفوظة.</p>
+        </footer>
       </div>
     );
   

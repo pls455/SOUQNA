@@ -1,0 +1,206 @@
+import { getSupabaseClient, isSupabaseConfigured } from '../../lib/supabaseClient';
+import type {
+  Store,
+} from '../../types/marketplace';
+
+export interface AdCampaignRow {
+  id: string;
+  storeId: string;
+  productId: string | null;
+  title: string;
+  status: 'pending' | 'active' | 'paused' | 'rejected' | 'ended';
+  startsAt: string | null;
+  endsAt: string | null;
+  adminNote: string | null;
+  createdAt: string;
+  kind: AdKind;
+  period: AdPeriod;
+  price: number;
+  paymentStatus: 'unpaid' | 'paid';
+  paidAt: string | null;
+  paymentNote: string;
+}
+
+export type AdKind = 'product' | 'store' | 'banner';
+export type AdPeriod = 'day' | 'week';
+
+function mapCampaign(row: Record<string, unknown>): AdCampaignRow {
+  return {
+    id: String(row.id),
+    storeId: String(row.store_id),
+    productId: row.product_id ? String(row.product_id) : null,
+    title: String(row.title || ''),
+    status: String(row.status || 'pending') as AdCampaignRow['status'],
+    startsAt: row.starts_at ? String(row.starts_at) : null,
+    endsAt: row.ends_at ? String(row.ends_at) : null,
+    adminNote: row.admin_note ? String(row.admin_note) : null,
+    createdAt: String(row.created_at || ''),
+    kind: (row.kind === 'store' || row.kind === 'banner' ? row.kind : 'product') as AdKind,
+    period: (row.period === 'day' ? 'day' : 'week') as AdPeriod,
+    price: Number(row.price ?? 0),
+    paymentStatus: row.payment_status === 'paid' ? 'paid' : 'unpaid',
+    paidAt: row.paid_at ? String(row.paid_at) : null,
+    paymentNote: String(row.payment_note || ''),
+  };
+}
+
+/** Active campaigns only (public badge data). */
+export async function fetchActiveAdCampaignsFromSupabase(): Promise<AdCampaignRow[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  const { data, error } = await client
+    .from('ad_campaigns')
+    .select('*')
+    .eq('status', 'active')
+    .or(`ends_at.is.null,ends_at.gt.${new Date().toISOString()}`)
+    .limit(100);
+  if (error || !data) return null;
+  return data.map((r) => mapCampaign(r as Record<string, unknown>));
+}
+
+/** Store member: all own campaigns. Admin: all campaigns. */
+export async function fetchAdCampaignsForManagementFromSupabase(storeId?: string): Promise<AdCampaignRow[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  let query = client.from('ad_campaigns').select('*');
+  if (storeId) query = query.eq('store_id', storeId);
+  const { data, error } = await query.order('created_at', { ascending: false }).limit(200);
+  if (error || !data) return null;
+  return data.map((r) => mapCampaign(r as Record<string, unknown>));
+}
+
+export async function requestAdCampaignInSupabase(
+  storeId: string,
+  title: string,
+  kind: AdKind,
+  period: AdPeriod,
+  productId?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false };
+  const { error } = await client.from('ad_campaigns').insert({
+    store_id: storeId,
+    title: title.slice(0, 120),
+    kind,
+    period,
+    product_id: kind === 'product' ? productId ?? null : null,
+  });
+  if (!error) return { ok: true };
+  if (error.code === '23505') return { ok: false, error: 'لديك طلب إعلان مفتوح لنفس الإعلان. انتظر انتهاءه أو إلغاءه.' };
+  return { ok: false };
+}
+
+/** Admin: the WhatsApp payment arrived; records it and starts the ad. */
+export async function adminConfirmAdPaymentInSupabase(campaignId: string, note: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const { data, error } = await client.rpc('admin_confirm_ad_payment', { p_id: campaignId, p_note: note });
+  return !error && Boolean((data as { ok?: boolean } | null)?.ok);
+}
+
+export async function updateAdCampaignInSupabase(
+  campaignId: string,
+  patch: { status?: AdCampaignRow['status']; adminNote?: string; startsAt?: string | null; endsAt?: string | null }
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return false;
+  const row: Record<string, unknown> = {};
+  if (patch.status !== undefined) row.status = patch.status;
+  if (patch.adminNote !== undefined) row.admin_note = patch.adminNote;
+  if (patch.startsAt !== undefined) row.starts_at = patch.startsAt;
+  if (patch.endsAt !== undefined) row.ends_at = patch.endsAt;
+  const { error } = await client.from('ad_campaigns').update(row).eq('id', campaignId);
+  return !error;
+}
+
+export async function recordAdEventInSupabase(campaignId: string, kind: 'impression' | 'click'): Promise<void> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return;
+  await client.from('ad_events').insert({ campaign_id: campaignId, kind });
+}
+
+export async function fetchAdEventCountsFromSupabase(campaignIds: string[]): Promise<Record<string, { impressions: number; clicks: number }> | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client || campaignIds.length === 0) return null;
+  const { data, error } = await client.from('ad_events').select('campaign_id,kind').in('campaign_id', campaignIds).limit(5000);
+  if (error || !data) return null;
+  const counts: Record<string, { impressions: number; clicks: number }> = {};
+  for (const row of data) {
+    const id = String(row.campaign_id);
+    counts[id] = counts[id] ?? { impressions: 0, clicks: 0 };
+    if (row.kind === 'impression') counts[id].impressions += 1;
+    if (row.kind === 'click') counts[id].clicks += 1;
+  }
+  return counts;
+}
+
+export interface AdCreditRow {
+  id: string;
+  storeId: string;
+  amount: number;
+  kind: 'manual_credit' | 'adjustment' | 'online_topup' | 'ad_spend';
+  note: string;
+  createdAt: string;
+}
+
+export async function fetchAdCreditFromSupabase(storeId?: string): Promise<AdCreditRow[] | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return null;
+  let q = client.from('ad_credit_transactions').select('*').order('created_at', { ascending: false }).limit(200);
+  if (storeId) q = q.eq('store_id', storeId);
+  const { data, error } = await q;
+  if (error || !data) return null;
+  return data.map((row) => ({
+    id: String(row.id),
+    storeId: String(row.store_id),
+    amount: Number(row.amount || 0),
+    kind: String(row.kind) as AdCreditRow['kind'],
+    note: String(row.note || ''),
+    createdAt: String(row.created_at || ''),
+  }));
+}
+
+export async function fetchStoreAdBalanceFromSupabase(storeId: string): Promise<number | null> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client || !storeId) return null;
+  const { data, error } = await client.rpc('get_store_ad_balance', { p_store: storeId });
+  if (error || data === null || data === undefined) return null;
+  return Number(data);
+}
+
+/** Admin: add (positive) or take back (negative) ad balance. Logged by the database. */
+export async function adminAddAdCreditInSupabase(
+  storeId: string,
+  amount: number,
+  note: string
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false, error: 'offline' };
+  const { data, error } = await client.rpc('admin_add_ad_credit', { p_store: storeId, p_amount: amount, p_note: note });
+  if (error) return { ok: false, error: error.message };
+  const d = (data ?? {}) as { ok?: boolean; error?: string };
+  return { ok: Boolean(d.ok), error: d.error };
+}
+
+/** Merchant: request an ad and pay from the balance. Goes live at once when the balance covers it. */
+export async function requestAdWithBalanceInSupabase(
+  storeId: string,
+  title: string,
+  kind: AdKind,
+  period: AdPeriod,
+  productId?: string
+): Promise<{ ok: boolean; insufficient?: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!isSupabaseConfigured || !client) return { ok: false };
+  const { data, error } = await client.rpc('request_ad_with_balance', {
+    p_store: storeId,
+    p_title: title,
+    p_kind: kind,
+    p_period: period,
+    p_product: kind === 'product' ? productId ?? null : null,
+  });
+  if (!error && (data as { ok?: boolean } | null)?.ok) return { ok: true };
+  if (error?.message?.includes('insufficient_balance')) return { ok: false, insufficient: true };
+  if (error?.code === '23505') return { ok: false, error: 'لديك طلب إعلان مفتوح لنفس الإعلان. انتظر انتهاءه أو إلغاءه.' };
+  return { ok: false };
+}

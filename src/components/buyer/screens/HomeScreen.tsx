@@ -36,6 +36,7 @@ export function renderHome(ctx: BuyerCtx) {
     setDiscountedOnly,
   } = ctx;
   
+    const supportDigits = (platformSettings?.supportWhatsapp || '').replace(/\D/g, '');
     const mock = mockHomeEnabled();
     const mockProducts = mock ? buildMockHomeProducts() : [];
     const pool = [...visibleProducts, ...mockProducts];
@@ -295,6 +296,47 @@ export function renderHome(ctx: BuyerCtx) {
           </section>
         </ScrollReveal>
 
+        {/* Slider sections: each hides itself when it has fewer than 6 items */}
+        {!dataLoading && (
+          <>
+            <HomeProductSlider
+              testId="slider-bestsellers"
+              title={selectedRegion === 'الكل' ? 'الأكثر مبيعاً' : `الأكثر مبيعاً في ${selectedRegion}`}
+              items={bestSellersInRegion}
+              onShowAll={() => showAll('best_selling')}
+              renderItem={(p) => sliderCard(p, 'bs')}
+            />
+            <HomeProductSlider
+              testId="slider-discounts"
+              title="تخفيضات"
+              items={discounted}
+              onShowAll={() => showAll('newest', true)}
+              renderItem={(p) => sliderCard(p, 'ds')}
+            />
+            <HomeProductSlider
+              testId="slider-recent"
+              title="أحدث المنتجات"
+              items={recentProducts}
+              onShowAll={() => showAll('newest')}
+              renderItem={(p) => sliderCard(p, 'rc')}
+            />
+          </>
+        )}
+
+        {/* Explore more: leads to the full categories page */}
+        {!dataLoading && pool.length > 0 && (
+          <div className="px-4">
+            <button
+              type="button"
+              data-testid="home-explore-more"
+              onClick={() => showAll('newest')}
+              className="w-full min-h-[48px] rounded-2xl border border-[#153D35]/25 bg-white text-sm font-bold text-[#153D35] cursor-pointer"
+            >
+              استكشف المزيد من المنتجات
+            </button>
+          </div>
+        )}
+
         {/* Loading skeletons */}
         {dataLoading && (
           <div className="px-4 space-y-6" aria-busy="true" aria-label="جارِ تحميل المحتوى">
@@ -392,33 +434,6 @@ export function renderHome(ctx: BuyerCtx) {
         </ScrollReveal>
         )}
 
-        {/* Slider sections: each hides itself when it has fewer than 4 items */}
-        {!dataLoading && (
-          <>
-            <HomeProductSlider
-              testId="slider-bestsellers"
-              title={selectedRegion === 'الكل' ? 'الأكثر مبيعاً' : `الأكثر مبيعاً في ${selectedRegion}`}
-              items={bestSellersInRegion}
-              onShowAll={() => showAll('best_selling')}
-              renderItem={(p) => sliderCard(p, 'bs')}
-            />
-            <HomeProductSlider
-              testId="slider-discounts"
-              title="تخفيضات"
-              items={discounted}
-              onShowAll={() => showAll('newest', true)}
-              renderItem={(p) => sliderCard(p, 'ds')}
-            />
-            <HomeProductSlider
-              testId="slider-recent"
-              title="أحدث المنتجات"
-              items={recentProducts}
-              onShowAll={() => showAll('newest')}
-              renderItem={(p) => sliderCard(p, 'rc')}
-            />
-          </>
-        )}
-
         {/* Recently viewed (local history) */}
         {!dataLoading && recentlyViewed.length > 0 && (
         <ScrollReveal delay={0.04}>
@@ -462,6 +477,32 @@ export function renderHome(ctx: BuyerCtx) {
           </section>
         </ScrollReveal>
         )}
+
+        {/* Footer: report a problem (existing form), legal links, contact, copyright */}
+        <footer className="mt-4 px-4 pb-24 pt-5 border-t border-[#E4E7E2] text-center space-y-3" data-testid="home-footer">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-bold text-[#153D35]">
+            <button type="button" data-testid="footer-report" onClick={() => setBuyerScreen('report-problem')} className="cursor-pointer underline-offset-2 hover:underline">
+              إبلاغ عن مشكلة
+            </button>
+            <a href="/terms" className="hover:underline">الشروط</a>
+            <a href="/privacy" className="hover:underline">الخصوصية</a>
+          </div>
+          {supportDigits && (
+            <a
+              href={`https://wa.me/${supportDigits}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="footer-contact"
+              className="inline-block text-xs text-[#4B5753]"
+            >
+              تواصل واتساب:{' '}
+              <bdi dir="ltr" className="tabular-nums">
+                +{supportDigits.replace(/^(\d{3})(\d{2})(\d{3})(\d+)$/, '$1 $2 $3 $4')}
+              </bdi>
+            </a>
+          )}
+          <p className="text-[11px] text-[#78827D]">© {new Date().getFullYear()} سوقنا. جميع الحقوق محفوظة.</p>
+        </footer>
       </div>
     );
   

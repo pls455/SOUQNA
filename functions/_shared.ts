@@ -128,6 +128,8 @@ export async function checkRateLimit(ctx: PagesContext, key: string, limit: numb
   const res = await supabaseRest(ctx, 'rpc/check_rate_limit', {
     method: 'POST',
     body: { p_key: key, p_limit: limit, p_window_seconds: windowSeconds },
+    // Called with the service role: the RPC is no longer executable by anon/authenticated.
+    serviceRole: true,
   }).catch(() => null);
   if (!res || !res.ok) return true;
   return res.data !== false;

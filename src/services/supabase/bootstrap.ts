@@ -40,7 +40,9 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
     const [catRes, storeRes, prodRes, planRes, settingsRes, appRes, payRes, ordRes, revRes, privRes] = await Promise.all([
       client.from('categories').select('*').order('sort_order', { ascending: true }),
       client.from('stores').select(PUBLIC_STORE_COLUMNS).order('created_at', { ascending: false }),
-      client.from('products').select('*').eq('archived', false).order('created_at', { ascending: false }),
+      // Archived products are returned too: row-level security still hides them from the public and shows
+      // them only to the store owner, staff and platform admins, who need them to show them again.
+      client.from('products').select('*').order('created_at', { ascending: false }),
       client.from('subscription_plans').select('*'),
       client.from('platform_settings').select('*').eq('id', 1).maybeSingle(),
       client.from('store_applications').select('*').order('submitted_at', { ascending: false }).limit(100),

@@ -449,6 +449,8 @@ export function MerchantApp() {
     () => products.filter((p) => p.storeId === currentStore?.id),
     [products, currentStore?.id]
   );
+  // Archived products stay listed (so they can be shown again) but never count toward the plan limit.
+  const activeProductCount = useMemo(() => storeProducts.filter((p) => !p.archived).length, [storeProducts]);
   const storeOrders = useMemo(
     () => orders.filter((o) => o.storeId === currentStore?.id),
     [orders, currentStore?.id]
@@ -1422,7 +1424,7 @@ export function MerchantApp() {
           <StatCard
             title="المنتجات النشطة"
             value={activeProducts.length}
-            subtext={`من أصل ${storeProducts.length} منتجات`}
+            subtext={`من أصل ${activeProductCount} منتجات`}
           />
           <StatCard title="زيارات المتجر" value={currentStore.views} subtext="إجمالي مسجل" />
           {can.orders && (
@@ -1436,7 +1438,7 @@ export function MerchantApp() {
 
         <MerchantStartCards
           store={currentStore}
-          productCount={storeProducts.length}
+          productCount={activeProductCount}
           orders={storeOrders}
           showToast={showToast}
           canSeeAnalytics={!isStaffLogin || Boolean(myStaffRecord?.permissions.viewAnalytics)}
@@ -1447,7 +1449,7 @@ export function MerchantApp() {
           <div className="flex items-center justify-between text-xs">
             <span className="font-bold text-[#252A28]">حدود الخطة الحالية: {planMeta.label}</span>
             <span className="font-bold text-[#153D35] tabular-nums">
-              {storeProducts.length} / {formatMaxProducts(planMeta.maxProducts)}
+              {activeProductCount} / {formatMaxProducts(planMeta.maxProducts)}
             </span>
           </div>
           <div className="h-2 rounded-full bg-[#F6F4EE] overflow-hidden">
@@ -1456,7 +1458,7 @@ export function MerchantApp() {
               style={{
                 width: `${Math.min(
                   100,
-                  isUnlimitedProducts(planMeta.maxProducts) ? 0 : (storeProducts.length / planMeta.maxProducts) * 100
+                  isUnlimitedProducts(planMeta.maxProducts) ? 0 : (activeProductCount / planMeta.maxProducts) * 100
                 )}%`,
               }}
             />
@@ -1547,8 +1549,8 @@ export function MerchantApp() {
   // 4. PRODUCTS MANAGEMENT
   const renderProducts = () => {
     if (!currentStore) return null;
-    const canAdd = storeProducts.length < planLimits.maxProducts;
-    const remaining = Math.max(0, planLimits.maxProducts - storeProducts.length);
+    const canAdd = activeProductCount < planLimits.maxProducts;
+    const remaining = Math.max(0, planLimits.maxProducts - activeProductCount);
     const filtered = storeProducts.filter((p) => {
       if (prodFilter === 'active' && p.archived) return false;
       if (prodFilter === 'archived' && !p.archived) return false;
@@ -1589,7 +1591,7 @@ export function MerchantApp() {
           <div>
             <h1 className="text-base font-extrabold text-[#252A28]">إدارة المنتجات</h1>
             <p className="text-[11px] text-[#78827D] tabular-nums">
-              المستخدم: {storeProducts.length} · المتبقي:{' '}
+              المستخدم: {activeProductCount} · المتبقي:{' '}
               {currentStore.plan === 'business' ? 'غير محدود' : remaining}
             </p>
           </div>
@@ -2258,7 +2260,7 @@ export function MerchantApp() {
           <StatCard
             title="مشاهدات المنتجات"
             value={totalProdViews}
-            subtext={`${storeProducts.length} منتجاً نشطاً`}
+            subtext={`${activeProductCount} منتجاً نشطاً`}
           />
           <StatCard
             title="الطلبات المسجلة"

@@ -86,6 +86,7 @@ export function MerchantAdsPanel({ storeId, products }: { storeId: string; produ
   const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
   const [slots, setSlots] = useState<AdSlotsInfo | null>(null);
   const [queueInfo, setQueueInfo] = useState<Record<string, AdQueueInfo>>({});
+  const [showHistory, setShowHistory] = useState(false);
 
   const reload = useCallback(() => {
     void fetchAdCampaignsForManagementFromSupabase(storeId || undefined).then(setCampaigns);
@@ -132,6 +133,14 @@ export function MerchantAdsPanel({ storeId, products }: { storeId: string; produ
     if (phone) window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
     else showToast('رقم واتساب الإدارة غير مضبوط', 'danger');
   };
+
+  const isFinishedAd = (c: AdCampaignRow) =>
+    c.status === 'ended' ||
+    c.status === 'rejected' ||
+    c.status === 'cancelled' ||
+    (c.status === 'active' && Boolean(c.endsAt) && new Date(c.endsAt as string).getTime() < Date.now());
+  const liveCampaigns = (campaigns ?? []).filter((c) => !isFinishedAd(c));
+  const finishedCampaigns = (campaigns ?? []).filter(isFinishedAd);
 
   return (
     <div className="p-4 pb-24 space-y-4 max-w-3xl mx-auto w-full">
@@ -208,6 +217,12 @@ export function MerchantAdsPanel({ storeId, products }: { storeId: string; produ
         <p className="text-sm font-extrabold text-[#153D35] tabular-nums">
           السعر: {price} ₪ لمدة {adDaysOf(platformSettings, kind, period)} {adDaysOf(platformSettings, kind, period) === 1 ? 'يوم' : 'أيام'}
         </p>
+        {slots && (
+          <p className="text-[11px] text-[#78827D] tabular-nums" data-testid="slots-occupancy">
+            الأماكن المتاحة لهذا النوع الآن: {Math.max(slots.cap - slots.occupied, 0)} من {slots.cap}
+            {slots.queued > 0 ? ` · في الانتظار: ${slots.queued}` : ''}
+          </p>
+        )}
         {slots && slots.occupied >= slots.cap && (
           <p className="text-[11px] leading-5 rounded-xl bg-[#F6F4EE] border border-[#D5A64A]/50 text-[#9A6E1B] p-2" data-testid="slots-full-notice">
             أماكن هذا الإعلان ممتلئة الآن ({slots.occupied} من {slots.cap}). إعلانك يدخل الطابور ويبدأ تلقائياً فور فراغ مكان، وترى موقعك وعدد المنتظرين قبلك. تقدر تلغي وتسترجع المبلغ كاملاً ما دام في الطابور.
@@ -259,7 +274,8 @@ export function MerchantAdsPanel({ storeId, products }: { storeId: string; produ
         {!campaigns || campaigns.length === 0 ? (
           <p className="text-xs text-[#78827D]">لا توجد إعلانات بعد.</p>
         ) : (
-          campaigns.map((c) => {
+          <>
+          {liveCampaigns.map((c) => {
             const cc = counts[c.id];
             const productName = c.productId ? products.find((p) => p.id === c.productId)?.name : null;
             const expired = c.status === 'active' && c.endsAt && new Date(c.endsAt).getTime() < Date.now();
@@ -287,6 +303,7 @@ export function MerchantAdsPanel({ storeId, products }: { storeId: string; produ
                         ? `في الطابور: موقعك ${qi.position}، قبلك ${qi.ahead}`
                         : 'في الطابور: أنت التالي، يبدأ فور فراغ مكان'
                       : 'في الطابور، يبدأ تلقائياً فور فراغ مكان'}
+                    {qi?.estimatedStart ? ` · يبدأ على الأرجح بعد ${qi.estimatedStart.slice(0, 10)} أو قبله` : ''}
                   </p>
                 )}
                 {cc && c.status !== 'pending' && c.status !== 'rejected' && c.status !== 'cancelled' && (
@@ -359,7 +376,22 @@ export function MerchantAdsPanel({ storeId, products }: { storeId: string; produ
                 </div>
               </div>
             );
-          })
+          })}
+          {finishedCampaigns.length > 0 && (
+            <div className="pt-1 space-y-2">
+              <Button variant="outline" size="sm" data-testid="ads-history-toggle" onClick={() => setShowHistory((v) => !v)}>
+                {showHistory ? 'إخفاء السجل' : `السجل (${finishedCampaigns.length})`}
+              </Button>
+              {showHistory &&
+                finishedCampaigns.map((c) => (
+                  <div key={c.id} className="bg-white border border-[#E4E7E2] rounded-2xl p-3 flex items-center justify-between gap-2" data-testid="ads-history-item">
+                    <span className="text-xs font-bold text-[#78827D]">{AD_KIND_LABELS[c.kind]} · {AD_PERIOD_LABELS[c.period]} · {c.price} ₪</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">{AD_STATUS_LABELS[c.status] ?? c.status}</span>
+                  </div>
+                ))}
+            </div>
+          )}
+          </>
         )}
       </section>
     </div>

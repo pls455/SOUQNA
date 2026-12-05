@@ -115,6 +115,7 @@ export async function updateStoreSettingsInSupabase(
   if (patch.minOrderAmount !== undefined) row.min_order_amount = patch.minOrderAmount ?? null;
   if (patch.freeDeliveryAbove !== undefined) row.free_delivery_above = patch.freeDeliveryAbove ?? null;
   if (patch.orderNotificationsEnabled !== undefined) row.order_notifications_enabled = patch.orderNotificationsEnabled;
+  if (patch.coverImage !== undefined) row.cover_image_url = patch.coverImage;
   const { error } = await client.from('stores').update(row).eq('id', storeId);
   return { ok: !error, duplicateUsername: error?.code === '23505' };
 }

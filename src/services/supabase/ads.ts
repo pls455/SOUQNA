@@ -238,6 +238,7 @@ export interface AdQueueInfo {
   queued: boolean;
   ahead: number;
   position: number;
+  estimatedStart: string | null;
 }
 
 /** One campaign's queue position (store members and admins). */
@@ -246,8 +247,13 @@ export async function fetchAdQueueInfoFromSupabase(campaignId: string): Promise<
   if (!isSupabaseConfigured || !client) return null;
   const { data, error } = await client.rpc('ad_queue_info', { p_id: campaignId });
   if (error || !(data as { ok?: boolean } | null)?.ok) return null;
-  const d = data as { queued?: boolean; ahead?: number; position?: number };
-  return { queued: Boolean(d.queued), ahead: Number(d.ahead ?? 0), position: Number(d.position ?? 0) };
+  const d = data as { queued?: boolean; ahead?: number; position?: number; estimated_start?: string | null };
+  return {
+    queued: Boolean(d.queued),
+    ahead: Number(d.ahead ?? 0),
+    position: Number(d.position ?? 0),
+    estimatedStart: d.estimated_start ? String(d.estimated_start) : null,
+  };
 }
 
 /** Merchant: cancel a waiting ad. Balance-paid ads get a full refund to the balance. */

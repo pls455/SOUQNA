@@ -393,6 +393,8 @@ export function useMerchantState() {
   // Settings form
   const [settingsName, setSettingsName] = useState(currentStore?.name || '');
 
+  const [settingsCover, setSettingsCover] = useState(currentStore?.coverImage || '');
+
   const [settingsUsername, setSettingsUsername] = useState(currentStore?.username || '');
 
   const [settingsPhone, setSettingsPhone] = useState(currentStore?.phone || '');
@@ -419,6 +421,7 @@ export function useMerchantState() {
   useEffect(() => {
     if (!currentStore) return;
     setSettingsName(currentStore.name);
+    setSettingsCover(currentStore.coverImage || '');
     setSettingsUsername(currentStore.username);
     setSettingsPhone(currentStore.phone);
     setSettingsHours(currentStore.workingHours || '');
@@ -757,6 +760,8 @@ export function useMerchantState() {
     setStaffInviteLoading,
     settingsName,
     setSettingsName,
+    settingsCover,
+    setSettingsCover,
     settingsUsername,
     setSettingsUsername,
     settingsPhone,

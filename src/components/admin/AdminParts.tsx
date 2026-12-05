@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, AlertTriangle, PieChart, BarChart3, ClipboardCheck, FileCheck2, FolderTree, LayoutDashboard, Lock, MessageSquareWarning, Package, Settings, Store as StoreIcon, Ticket, Users, Megaphone } from 'lucide-react';
 import { useMarketplace } from '../../store/MarketplaceContext';
-import { fetchAdCampaignsForManagementFromSupabase, adminAddAdCreditInSupabase, adminConfirmAdPaymentInSupabase, fetchAdCreditFromSupabase, updateAdCampaignInSupabase, type AdCampaignRow, type AdCreditRow, type AdKind, type AdPeriod } from '../../services/supabaseRepository';
+import { fetchAdCampaignsForManagementFromSupabase, adminAddAdCreditInSupabase, adminConfirmAdPaymentInSupabase, fetchAdCreditFromSupabase, fetchAdSlotsInfoFromSupabase, updateAdCampaignInSupabase, type AdCampaignRow, type AdCreditRow, type AdKind, type AdPeriod, type AdSlotsInfo } from '../../services/supabaseRepository';
 import { AD_KIND_LABELS, AD_PERIOD_LABELS, adDaysOf, adPriceOf } from '../../utils/adPricing';
 import { AdminScreenId, Store } from '../../types/marketplace';
 import { Button, TextInput } from '../ui/DesignSystemKit';
@@ -59,6 +59,7 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const [priceBusy, setPriceBusy] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [ledger, setLedger] = useState<AdCreditRow[] | null>(null);
+  const [slotsByKind, setSlotsByKind] = useState<Partial<Record<AdKind, AdSlotsInfo>>>({});
   const [creditStoreId, setCreditStoreId] = useState('');
   const [creditAmount, setCreditAmount] = useState('');
   const [creditNote, setCreditNote] = useState('');
@@ -67,6 +68,13 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const reload = useCallback(() => {
     void fetchAdCampaignsForManagementFromSupabase().then(setCampaigns);
     void fetchAdCreditFromSupabase().then(setLedger);
+    void Promise.all((['product', 'store', 'banner'] as AdKind[]).map((k) => fetchAdSlotsInfoFromSupabase(k))).then((infos) => {
+      const next: Partial<Record<AdKind, AdSlotsInfo>> = {};
+      (['product', 'store', 'banner'] as AdKind[]).forEach((k, i) => {
+        if (infos[i]) next[k] = infos[i]!;
+      });
+      setSlotsByKind(next);
+    });
   }, []);
 
   useEffect(() => {
@@ -194,6 +202,11 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
 
       <section className="space-y-2">
         <h2 className="text-sm font-extrabold text-[#252A28]">طلبات الإعلانات</h2>
+        <p className="text-[11px] text-[#78827D] tabular-nums" data-testid="admin-slots-line">
+          الأماكن المشغولة: {(['product', 'store', 'banner'] as AdKind[])
+            .map((k) => `${AD_KIND_LABELS[k]} ${slotsByKind[k] ? `${slotsByKind[k]!.occupied}/${slotsByKind[k]!.cap}` : '…'}${slotsByKind[k] && slotsByKind[k]!.queued > 0 ? ` (+${slotsByKind[k]!.queued} منتظر)` : ''}`)
+            .join(' · ')}
+        </p>
         {!campaigns || campaigns.length === 0 ? (
           <p className="bg-white border border-[#E4E7E2] rounded-2xl p-6 text-center text-xs text-[#78827D]">لا توجد إعلانات بعد.</p>
         ) : (

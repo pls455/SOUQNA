@@ -212,9 +212,9 @@ export function SnapCarousel({
                 setUserPaused(next);
                 lastTouch.current = Date.now();
               }}
-              className="absolute end-1 w-7 h-7 rounded-full bg-white/90 border border-[#E4E7E2] text-[#153D35] flex items-center justify-center cursor-pointer"
+              className="absolute end-1 w-10 h-10 rounded-full bg-[#153D35] text-white border-2 border-white shadow-lg flex items-center justify-center cursor-pointer"
             >
-              {userPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+              {userPaused ? <Play className="w-5 h-5" /> : <Pause className="w-5 h-5" />}
             </button>
           )}
         </div>

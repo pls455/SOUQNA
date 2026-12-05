@@ -41,9 +41,8 @@ export function renderHome(ctx: BuyerCtx) {
     const pool = [...visibleProducts, ...mockProducts];
     const isMock = (id: string) => id.startsWith('mock-');
     const recentProducts = [...pool].sort((x, y) => y.createdAt.localeCompare(x.createdAt)).slice(0, 10);
-    const mostViewed = [...pool].filter((p) => p.views > 0).sort((x, y) => y.views - x.views).slice(0, 10);
     const discounted = pool.filter((p) => isDiscounted(p)).slice(0, 10);
-    const showAll = (sort: 'newest' | 'views' | 'best_selling', onlyDiscounted = false) => {
+    const showAll = (sort: 'newest' | 'best_selling', onlyDiscounted = false) => {
       setSortBy(sort);
       setDiscountedOnly(onlyDiscounted);
       setSelectedCategoryId('all');
@@ -409,13 +408,6 @@ export function renderHome(ctx: BuyerCtx) {
               items={discounted}
               onShowAll={() => showAll('newest', true)}
               renderItem={(p) => sliderCard(p, 'ds')}
-            />
-            <HomeProductSlider
-              testId="slider-mostviewed"
-              title="المنتجات الأكثر مشاهدة"
-              items={mostViewed}
-              onShowAll={() => showAll('views')}
-              renderItem={(p) => sliderCard(p, 'mv')}
             />
             <HomeProductSlider
               testId="slider-recent"

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export const SLIDER_MIN_ITEMS = 4;
+export const SLIDER_MIN_ITEMS = 6;
 
 /** Horizontally scrollable product row with a "show all" button. Hidden when there are too few items. */
 export function HomeProductSlider<T extends { id: string }>({

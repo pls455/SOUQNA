@@ -65,6 +65,8 @@ export function useBuyerState() {
     dismissCartNotices,
     submitStoreRating,
     ratedOrderIds,
+    setWorkspace,
+    setMerchantScreen,
   } = useMarketplace();
 
 
@@ -470,6 +472,8 @@ export function useBuyerState() {
     setNotificationPref,
     activeAdCampaigns,
     recordAdEvent,
+    setWorkspace,
+    setMerchantScreen,
     clearCompare,
     toggleFavorite,
     searchHistory,

@@ -1,4 +1,4 @@
-import { ChevronLeft, Flag, Package, Plus, Trash2, User } from 'lucide-react';
+import { ChevronLeft, Flag, Package, Store as StoreIcon, Plus, Trash2, User } from 'lucide-react';
 import { GAZA_REGIONS } from '../../../data/seedData';
 import { GazaRegion } from '../../../types/marketplace';
 import { ORDER_STATUS_META } from '../../../utils/marketplace';
@@ -51,6 +51,8 @@ export function renderAccount(ctx: BuyerCtx) {
     setNotificationPref,
     notifications,
     markNotificationRead,
+    setWorkspace,
+    setMerchantScreen,
   } = ctx;
   
     const favoriteProducts = products.filter((p) => favorites.includes(p.id));
@@ -123,6 +125,29 @@ export function renderAccount(ctx: BuyerCtx) {
           </div>
           <ChevronLeft className="w-4 h-4 text-[#78827D]" />
         </button>
+
+        {authProfile && authProfile.role === 'buyer' && (
+          <button
+            type="button"
+            data-testid="apply-store-cta"
+            onClick={() => {
+              setMerchantScreen('auth');
+              setWorkspace('merchant');
+            }}
+            className="w-full bg-[#153D35] text-white rounded-2xl p-4 flex items-center justify-between gap-3 cursor-pointer text-right"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center">
+                <StoreIcon className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-sm font-extrabold">افتح متجرك في سوقنا</div>
+                <div className="text-[11px] text-white/80">قدّم طلب إنشاء متجر من بوابة التاجر.</div>
+              </div>
+            </div>
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        )}
 
         {!authProfile && (
           <div className="bg-white border border-[#E4E7E2] rounded-2xl p-4 space-y-3">

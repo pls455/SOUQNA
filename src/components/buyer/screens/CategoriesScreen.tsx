@@ -89,34 +89,38 @@ export function renderCategories(ctx: BuyerCtx) {
           </button>
         </div>
 
-        {/* Category Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
-          {categories
-            .filter((c) => c.active)
-            .map((cat) => {
-              const isSelected = selectedCategoryId === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setSelectedCategoryId(isSelected ? 'all' : cat.id)}
-                  className={`p-3.5 rounded-2xl border text-right transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#153D35] text-white border-[#153D35]'
-                      : 'bg-white text-[#252A28] border-[#E4E7E2]'
-                  }`}
-                >
-                  <div className="text-xs font-bold">{cat.name}</div>
-                  <div
-                    className={`text-[11px] mt-1 tabular-nums ${
-                      isSelected ? 'text-white/80' : 'text-[#78827D]'
-                    }`}
-                  >
-                    {products.filter((p) => p.categoryId === cat.id && !p.archived && !p.pausedByPlan).length} منتجات
-                  </div>
-                </button>
-              );
-            })}
+        {/* Category chips: one horizontally scrollable strip, any number of categories */}
+        <div
+          className="-mx-4 px-4 flex gap-2 overflow-x-auto pb-1 snap-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          data-testid="category-chips"
+        >
+          {[{ id: 'all', name: 'الكل' }, ...categories.filter((c) => c.active)].map((cat) => {
+            const isSelected = selectedCategoryId === cat.id;
+            const count =
+              cat.id === 'all'
+                ? null
+                : products.filter((p) => p.categoryId === cat.id && !p.archived && !p.pausedByPlan).length;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => setSelectedCategoryId(cat.id)}
+                className={`snap-start shrink-0 min-h-[40px] px-4 rounded-full border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  isSelected
+                    ? 'bg-[#153D35] text-white border-[#153D35]'
+                    : 'bg-white text-[#252A28] border-[#E4E7E2]'
+                }`}
+              >
+                {cat.name}
+                {count !== null && (
+                  <span className={`mr-1.5 tabular-nums font-semibold ${isSelected ? 'text-white/80' : 'text-[#78827D]'}`}>
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {/* Filters Panel */}

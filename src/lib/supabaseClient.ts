@@ -208,6 +208,10 @@ export async function signUpSupabaseEmail(params: {
   });
   setTurnstileToken('');
   if (error) return { user: null, error: error.message };
+  // Supabase hides existing emails: it answers OK with an empty identities list and sends no mail.
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    return { user: null, error: 'هذا البريد مسجّل من قبل. سجّل دخولك أو استعد كلمة المرور.' };
+  }
   // No session back = the project requires email confirmation first.
   return { user: data.user, needsConfirmation: !data.session };
 }

@@ -124,6 +124,7 @@ export function renderDashboard(ctx: MerchantCtx) {
             <div className="font-bold">تنبيهات المتجر</div>
             <p className="text-[#252A28] mt-0.5">
               يوجد {storeOrders.filter((o) => o.status === 'new').length} طلب جديد بانتظار القبول أو التجهيز.
+              {' '}الطلب الجديد الذي لا يُؤكَّد خلال 48 ساعة يُلغى تلقائياً.
             </p>
           </div>
         </div>

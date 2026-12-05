@@ -1,5 +1,7 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 
+import { setTurnstileToken, takeTurnstileToken, turnstileSiteKey } from './turnstile';
+
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
 const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
 
@@ -152,15 +154,20 @@ export async function signUpSupabaseEmail(params: {
   role: 'buyer' | 'merchant';
   region: string;
   phone?: string;
-}): Promise<{ user: User | null; error?: string }> {
+}): Promise<{ user: User | null; error?: string; needsConfirmation?: boolean }> {
   const client = getSupabaseClient();
   if (!client) {
     return { user: null, error: 'Supabase غير مربوط بعد عبر متغيرات البيئة.' };
+  }
+  const captchaToken = takeTurnstileToken();
+  if (turnstileSiteKey && !captchaToken) {
+    return { user: null, error: 'أكمل التحقق الأمني أولاً ثم أعد المحاولة.' };
   }
   const { data, error } = await client.auth.signUp({
     email: params.email,
     password: params.password,
     options: {
+      ...(captchaToken ? { captchaToken } : {}),
       data: {
         full_name: params.fullName,
         role: params.role,
@@ -169,8 +176,10 @@ export async function signUpSupabaseEmail(params: {
       },
     },
   });
+  setTurnstileToken('');
   if (error) return { user: null, error: error.message };
-  return { user: data.user };
+  // No session back = the project requires email confirmation first.
+  return { user: data.user, needsConfirmation: !data.session };
 }
 
 export async function signOutSupabase(): Promise<void> {

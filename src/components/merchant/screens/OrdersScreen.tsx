@@ -21,6 +21,9 @@ export function renderOrders(ctx: MerchantCtx) {
     return (
       <div className="p-4 space-y-4 pb-24">
         <h1 className="text-base font-extrabold text-[#252A28]">إدارة الطلبات</h1>
+        <p className="text-[11px] text-[#78827D] bg-[#F6F4EE] rounded-xl px-3 py-2" data-testid="stale-order-notice">
+          الطلب الجديد الذي لا تؤكّده (بقبوله أو رفضه) خلال 48 ساعة يُلغى تلقائياً، ويرجع المخزون.
+        </p>
 
         <div className="relative">
         <div className="flex gap-1.5 overflow-x-auto pb-1 thin-scroll">
@@ -67,6 +70,9 @@ export function renderOrders(ctx: MerchantCtx) {
                     isSelected ? 'border-[#153D35]' : 'border-[#E4E7E2]'
                   }`}
                 >
+                  {ord.status === 'new' && (
+                    <p className="text-[11px] font-bold text-[#B8860B]">يُلغى تلقائياً إذا لم يُؤكَّد خلال 48 ساعة من وصوله.</p>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

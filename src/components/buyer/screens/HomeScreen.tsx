@@ -41,6 +41,7 @@ export function renderHome(ctx: BuyerCtx) {
     const pool = [...visibleProducts, ...mockProducts];
     const isMock = (id: string) => id.startsWith('mock-');
     const recentProducts = [...pool].sort((x, y) => y.createdAt.localeCompare(x.createdAt)).slice(0, 10);
+    const allProducts = [...pool].sort((x, y) => y.createdAt.localeCompare(x.createdAt));
     const discounted = pool.filter((p) => isDiscounted(p)).slice(0, 10);
     const showAll = (sort: 'newest' | 'best_selling', onlyDiscounted = false) => {
       setSortBy(sort);
@@ -295,6 +296,53 @@ export function renderHome(ctx: BuyerCtx) {
           </section>
         </ScrollReveal>
 
+        {/* Slider sections: each hides itself when it has fewer than 6 items */}
+        {!dataLoading && (
+          <>
+            <HomeProductSlider
+              testId="slider-bestsellers"
+              title={selectedRegion === 'الكل' ? 'الأكثر مبيعاً' : `الأكثر مبيعاً في ${selectedRegion}`}
+              items={bestSellersInRegion}
+              onShowAll={() => showAll('best_selling')}
+              renderItem={(p) => sliderCard(p, 'bs')}
+            />
+            <HomeProductSlider
+              testId="slider-discounts"
+              title="تخفيضات"
+              items={discounted}
+              onShowAll={() => showAll('newest', true)}
+              renderItem={(p) => sliderCard(p, 'ds')}
+            />
+            <HomeProductSlider
+              testId="slider-recent"
+              title="أحدث المنتجات"
+              items={recentProducts}
+              onShowAll={() => showAll('newest')}
+              renderItem={(p) => sliderCard(p, 'rc')}
+            />
+          </>
+        )}
+
+        {/* All products: first 12, then a button to the full categories page */}
+        {!dataLoading && allProducts.length > 0 && (
+          <section className="px-4 space-y-2.5" data-testid="home-all-products">
+            <h2 className="text-sm md:text-base font-bold text-[#252A28]">المنتجات</h2>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {allProducts.slice(0, 12).map((p) => sliderCard(p, 'all'))}
+            </div>
+            {allProducts.length > 12 && (
+              <button
+                type="button"
+                onClick={() => showAll('newest')}
+                className="w-full min-h-[44px] rounded-xl border border-[#153D35]/30 bg-white text-sm font-bold text-[#153D35] cursor-pointer"
+                data-testid="home-all-products-more"
+              >
+                عرض المزيد
+              </button>
+            )}
+          </section>
+        )}
+
         {/* Loading skeletons */}
         {dataLoading && (
           <div className="px-4 space-y-6" aria-busy="true" aria-label="جارِ تحميل المحتوى">
@@ -390,33 +438,6 @@ export function renderHome(ctx: BuyerCtx) {
             </SnapCarousel>
           </section>
         </ScrollReveal>
-        )}
-
-        {/* Slider sections: each hides itself when it has fewer than 4 items */}
-        {!dataLoading && (
-          <>
-            <HomeProductSlider
-              testId="slider-bestsellers"
-              title={selectedRegion === 'الكل' ? 'الأكثر مبيعاً' : `الأكثر مبيعاً في ${selectedRegion}`}
-              items={bestSellersInRegion}
-              onShowAll={() => showAll('best_selling')}
-              renderItem={(p) => sliderCard(p, 'bs')}
-            />
-            <HomeProductSlider
-              testId="slider-discounts"
-              title="تخفيضات"
-              items={discounted}
-              onShowAll={() => showAll('newest', true)}
-              renderItem={(p) => sliderCard(p, 'ds')}
-            />
-            <HomeProductSlider
-              testId="slider-recent"
-              title="أحدث المنتجات"
-              items={recentProducts}
-              onShowAll={() => showAll('newest')}
-              renderItem={(p) => sliderCard(p, 'rc')}
-            />
-          </>
         )}
 
         {/* Recently viewed (local history) */}

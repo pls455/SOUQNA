@@ -2,6 +2,7 @@ import { motion } from 'motion/react';
 import { Heart, Search, Sparkles } from 'lucide-react';
 import { GAZA_REGIONS } from '../../../data/seedData';
 import { GazaRegion } from '../../../types/marketplace';
+import { SnapCarousel } from '../../ui/SnapCarousel';
 import { EmptyState, ProductCard, StoreCard } from '../../ui/DesignSystemKit';
 import { EASE_OUT_EXPO, HeroReveal, ParallaxImage, ScrollReveal, TextMaskReveal } from '../../ui/MotionPrimitives';
 import { adRotationKey, pickFeaturedRotation, sessionAdSeed } from '../../../utils/marketplace';
@@ -120,30 +121,44 @@ export function renderHome(ctx: BuyerCtx) {
           </div>
         </div>
 
-        {/* Paid homepage banner (kind = banner) */}
+        {/* Paid homepage banners (kind = banner): static when one, center-snap carousel when several */}
         {(() => {
-          const banner = activeAdCampaigns
+          const seed = sessionAdSeed();
+          const banners = activeAdCampaigns
             .filter((c) => c.kind === 'banner' && approvedStores.some((st) => st.id === c.storeId))
-            .sort((a, b) => adRotationKey(sessionAdSeed(), a.id) - adRotationKey(sessionAdSeed(), b.id))[0];
-          const bStore = banner ? approvedStores.find((st) => st.id === banner.storeId) : null;
-          if (!banner || !bStore) return null;
+            .sort((a, b) => adRotationKey(seed, a.id) - adRotationKey(seed, b.id));
+          if (banners.length === 0) return null;
           return (
-            <div className="px-4">
-              <button
-                type="button"
-                onClick={() => {
-                  recordAdEvent(banner.id, 'click');
-                  openStore(bStore.id);
-                }}
-                className="relative w-full h-28 md:h-36 rounded-2xl overflow-hidden border border-[#D5A64A]/40 bg-[#153D35] text-right cursor-pointer"
+            <div className={banners.length === 1 ? 'px-4' : ''}>
+              <SnapCarousel
+                testId="banner-carousel"
+                label="إعلانات"
+                itemWidthPct={86}
+                onActive={(i) => banners[i] && recordAdEvent(banners[i].id, 'impression')}
               >
-                {bStore.coverImage && <img src={bStore.coverImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-45" loading="lazy" />}
-                <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
-                <span className="absolute inset-0 p-4 flex flex-col justify-end text-white">
-                  <span className="text-base md:text-xl font-extrabold">{bStore.name}</span>
-                  <span className="text-[11px] md:text-xs text-white/85 line-clamp-1">{bStore.description}</span>
-                </span>
-              </button>
+                {banners.map((banner) => {
+                  const bStore = approvedStores.find((st) => st.id === banner.storeId)!;
+                  return (
+                    <button
+                      key={banner.id}
+                      type="button"
+                      data-testid="banner-slide"
+                      onClick={() => {
+                        recordAdEvent(banner.id, 'click');
+                        openStore(bStore.id);
+                      }}
+                      className="relative w-full h-28 md:h-36 rounded-2xl overflow-hidden border border-[#D5A64A]/40 bg-[#153D35] text-right cursor-pointer"
+                    >
+                      {bStore.coverImage && <img src={bStore.coverImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-45" loading="lazy" />}
+                      <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
+                      <span className="absolute inset-0 p-4 flex flex-col justify-end text-white">
+                        <span className="text-base md:text-xl font-extrabold">{bStore.name}</span>
+                        <span className="text-[11px] md:text-xs text-white/85 line-clamp-1">{bStore.description}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </SnapCarousel>
             </div>
           );
         })()}
@@ -324,31 +339,24 @@ export function renderHome(ctx: BuyerCtx) {
               </h2>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
             </div>
-            <div
-              className="flex gap-3 overflow-x-auto snap-x snap-mandatory px-3.5 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              data-testid="featured-carousel"
-            >
+            <SnapCarousel testId="featured-carousel" label="منتجات مميزة" itemWidthPct={62}>
               {featuredProducts.map((p) => {
                 const st = storeMap.get(p.storeId);
                 return (
-                  <div key={`feat-${p.id}`} className="snap-start shrink-0 w-[58%] sm:w-[40%] md:w-[24%]">
-                    <ProductCard
-                      product={p}
-                      sponsored
-                      store={st}
-                      isFavorite={favorites.includes(p.id)}
-                      onToggleFavorite={() => toggleFavorite(p.id)}
-                      onOpenProduct={() => openProductTracked(p.id)}
-                      onOpenStore={() => st && openStore(st.id)}
-                      onQuickAdd={() => addToCart(quickAddPayload(p))}
-                    />
-                  </div>
+                  <ProductCard
+                    key={`feat-${p.id}`}
+                    product={p}
+                    sponsored
+                    store={st}
+                    isFavorite={favorites.includes(p.id)}
+                    onToggleFavorite={() => toggleFavorite(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
+                    onOpenStore={() => st && openStore(st.id)}
+                    onQuickAdd={() => addToCart(quickAddPayload(p))}
+                  />
                 );
               })}
-            </div>
-            {featuredProducts.length > 1 && (
-              <p className="px-3.5 text-[10px] text-[#9A6E1B] font-bold">اسحب لرؤية المزيد</p>
-            )}
+            </SnapCarousel>
           </section>
         </ScrollReveal>
         )}

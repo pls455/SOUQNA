@@ -277,10 +277,10 @@ export function useBuyerState() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [products, sponsoredCampaignFor]);
 
-  // Banner and store campaigns are shown on the home page itself: count one impression per session.
+  // Store campaigns are shown on the home page itself: count one impression per session.
   useEffect(() => {
     for (const c of activeAdCampaigns) {
-      if (c.kind === 'banner' || c.kind === 'store') recordAdEvent(c.id, 'impression');
+      if (c.kind === 'store') recordAdEvent(c.id, 'impression'); // banners count when their slide is shown
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeAdCampaigns]);

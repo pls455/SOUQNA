@@ -1,3 +1,4 @@
+import { Pause, Play } from 'lucide-react';
 import { Children, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 interface SnapCarouselProps {
@@ -40,7 +41,19 @@ export function SnapCarousel({
   const activeRef = useRef(0);
   const onActiveRef = useRef(onActive);
   onActiveRef.current = onActive;
+  const hovering = useRef(false);
+  const focused = useRef(false);
+  const userPausedRef = useRef(false);
   const [active, setActive] = useState(0);
+  const [userPaused, setUserPaused] = useState(false);
+  const [reduced, setReduced] = useState(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const on = () => setReduced(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
 
   // Real-layout delta between the slide's center and the box's center, added to the current scroll position.
   const centerOf = (el: HTMLElement, box: HTMLElement) => {
@@ -117,6 +130,7 @@ export function SnapCarousel({
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     const timer = window.setInterval(() => {
       if (reduced.matches || document.hidden || !visible.current) return;
+      if (userPausedRef.current || hovering.current || focused.current) return;
       if (Date.now() - lastTouch.current < resumeAfterMs) return;
       goTo((activeRef.current + 1) % count, true);
     }, intervalMs);
@@ -130,7 +144,29 @@ export function SnapCarousel({
   const pad = (100 - widthPct) / 2;
 
   return (
-    <div className="space-y-2" data-testid={testId} aria-roledescription="carousel" aria-label={label}>
+    <div
+      className="space-y-2"
+      data-testid={testId}
+      aria-roledescription="carousel"
+      aria-label={label}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') hovering.current = true;
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse') {
+          hovering.current = false;
+          lastTouch.current = Date.now();
+        }
+      }}
+      onFocus={(e) => {
+        // Only keyboard focus pauses; a tap on a phone must not freeze the carousel.
+        if ((e.target as HTMLElement).matches(':focus-visible')) focused.current = true;
+      }}
+      onBlur={() => {
+        focused.current = false;
+        lastTouch.current = Date.now();
+      }}
+    >
       <div
         ref={ref}
         data-testid={testId ? `${testId}-track` : undefined}
@@ -151,7 +187,7 @@ export function SnapCarousel({
         {!single && <div aria-hidden="true" className="shrink-0" style={{ width: `calc(${pad}% - 12px)` }} />}
       </div>
       {!single && (
-        <div className="flex justify-center gap-1.5" data-testid={testId ? `${testId}-dots` : undefined}>
+        <div className="relative flex justify-center items-center gap-1.5" data-testid={testId ? `${testId}-dots` : undefined}>
           {slides.map((_, i) => (
             <button
               key={i}
@@ -164,6 +200,23 @@ export function SnapCarousel({
               className={`h-1.5 rounded-full transition-all cursor-pointer ${i === active ? 'w-5 bg-[#153D35]' : 'w-1.5 bg-[#153D35]/30'}`}
             />
           ))}
+          {!reduced && (
+            <button
+              type="button"
+              data-testid={testId ? `${testId}-toggle` : undefined}
+              aria-pressed={userPaused}
+              aria-label={userPaused ? 'تشغيل التمرير التلقائي' : 'إيقاف التمرير التلقائي'}
+              onClick={() => {
+                const next = !userPausedRef.current;
+                userPausedRef.current = next;
+                setUserPaused(next);
+                lastTouch.current = Date.now();
+              }}
+              className="absolute end-1 w-7 h-7 rounded-full bg-white/90 border border-[#E4E7E2] text-[#153D35] flex items-center justify-center cursor-pointer"
+            >
+              {userPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+            </button>
+          )}
         </div>
       )}
     </div>

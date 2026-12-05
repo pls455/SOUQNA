@@ -4,6 +4,7 @@ import { GAZA_REGIONS } from '../../../data/seedData';
 import { GazaRegion } from '../../../types/marketplace';
 import { EmptyState, ProductCard, StoreCard } from '../../ui/DesignSystemKit';
 import { EASE_OUT_EXPO, HeroReveal, ParallaxImage, ScrollReveal, TextMaskReveal } from '../../ui/MotionPrimitives';
+import { adRotationKey, pickFeaturedRotation, sessionAdSeed } from '../../../utils/marketplace';
 import type { BuyerCtx } from '../useBuyerState';
 
 export function renderHome(ctx: BuyerCtx) {
@@ -32,15 +33,19 @@ export function renderHome(ctx: BuyerCtx) {
   
     const recentProducts = visibleProducts.slice(0, 4);
     const mostViewed = [...visibleProducts].sort((a, b) => b.views - a.views).slice(0, 4);
+    const adSeed = sessionAdSeed();
     const adStoreIds = new Set(activeAdCampaigns.filter((c) => c.kind === 'store').map((c) => c.storeId));
     const featuredStores = [
-      ...approvedStores.filter((s) => adStoreIds.has(s.id)),
+      ...approvedStores
+        .filter((s) => adStoreIds.has(s.id))
+        .sort((a, b) => adRotationKey(adSeed, a.id) - adRotationKey(adSeed, b.id)),
       ...approvedStores.filter((s) => s.featured && !adStoreIds.has(s.id)),
     ];
-    const featuredProducts = [...visibleProducts]
-      .filter((p) => sponsoredCampaignFor(p))
-      .sort((a, b) => Number(Boolean(activeAdCampaigns.find((c) => c.kind === 'product' && c.productId === b.id))) - Number(Boolean(activeAdCampaigns.find((c) => c.kind === 'product' && c.productId === a.id))))
-      .slice(0, 4);
+    const featuredProducts = pickFeaturedRotation(
+      visibleProducts.filter((p) => sponsoredCampaignFor(p)),
+      adSeed,
+      8
+    );
     const storeAdIdOf = (storeId: string) => activeAdCampaigns.find((c) => c.kind === 'store' && c.storeId === storeId)?.id;
     const topRatedStores = [...approvedStores].filter((s) => s.reviewCount > 0).sort((a, b) => b.rating - a.rating).slice(0, 3);
     const regionStoreIds = new Set(
@@ -117,7 +122,9 @@ export function renderHome(ctx: BuyerCtx) {
 
         {/* Paid homepage banner (kind = banner) */}
         {(() => {
-          const banner = activeAdCampaigns.find((c) => c.kind === 'banner');
+          const banner = activeAdCampaigns
+            .filter((c) => c.kind === 'banner' && approvedStores.some((st) => st.id === c.storeId))
+            .sort((a, b) => adRotationKey(sessionAdSeed(), a.id) - adRotationKey(sessionAdSeed(), b.id))[0];
           const bStore = banner ? approvedStores.find((st) => st.id === banner.storeId) : null;
           if (!banner || !bStore) return null;
           return (
@@ -303,34 +310,45 @@ export function renderHome(ctx: BuyerCtx) {
         </ScrollReveal>
         )}
 
-        {/* Featured (sponsored) products */}
+        {/* Featured (sponsored) products: swipeable carousel, fair rotation per session */}
         {!dataLoading && featuredProducts.length > 0 && (
         <ScrollReveal delay={0.04}>
-          <section className="px-4 space-y-2.5" data-testid="featured-products">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm md:text-base font-bold text-[#252A28]">
+          <section
+            className="mx-4 rounded-3xl border border-[#D5A64A]/50 bg-gradient-to-b from-[#FBF3DC] to-[#F6F4EE] py-3 space-y-2.5 shadow-[0_6px_20px_-10px_rgba(213,166,74,0.6)]"
+            data-testid="featured-products"
+          >
+            <div className="flex items-center justify-between px-3.5">
+              <h2 className="text-sm md:text-base font-extrabold text-[#153D35] flex items-center gap-1.5">
+                <span aria-hidden="true">✨</span>
                 <TextMaskReveal>منتجات مميزة</TextMaskReveal>
               </h2>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A]/20 text-[#9A6E1B]">إعلان</span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div
+              className="flex gap-3 overflow-x-auto snap-x snap-mandatory px-3.5 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              data-testid="featured-carousel"
+            >
               {featuredProducts.map((p) => {
                 const st = storeMap.get(p.storeId);
                 return (
-                  <ProductCard
-                    key={`feat-${p.id}`}
-                    product={p}
-                    sponsored
-                    store={st}
-                    isFavorite={favorites.includes(p.id)}
-                    onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProductTracked(p.id)}
-                    onOpenStore={() => st && openStore(st.id)}
-                    onQuickAdd={() => addToCart(quickAddPayload(p))}
-                  />
+                  <div key={`feat-${p.id}`} className="snap-start shrink-0 w-[58%] sm:w-[40%] md:w-[24%]">
+                    <ProductCard
+                      product={p}
+                      sponsored
+                      store={st}
+                      isFavorite={favorites.includes(p.id)}
+                      onToggleFavorite={() => toggleFavorite(p.id)}
+                      onOpenProduct={() => openProductTracked(p.id)}
+                      onOpenStore={() => st && openStore(st.id)}
+                      onQuickAdd={() => addToCart(quickAddPayload(p))}
+                    />
+                  </div>
                 );
               })}
             </div>
+            {featuredProducts.length > 1 && (
+              <p className="px-3.5 text-[10px] text-[#9A6E1B] font-bold">اسحب لرؤية المزيد</p>
+            )}
           </section>
         </ScrollReveal>
         )}

@@ -299,6 +299,8 @@ export interface ProductFilterCriteria {
   inStockOnly?: boolean;
   /** Paid (sponsored) products are listed first; the chosen sort still orders within each group. */
   isSponsored?: (product: Product) => boolean;
+  /** With isSponsored: seed for fair rotation among sponsored products (omit to keep the chosen sort). */
+  adSeed?: string;
   minRating?: number;
 }
 
@@ -358,6 +360,7 @@ export function filterAndSortProducts(
     if (isSp) {
       const d = Number(isSp(b)) - Number(isSp(a));
       if (d !== 0) return d;
+      if (criteria.adSeed && isSp(a)) return adRotationKey(criteria.adSeed, a.id) - adRotationKey(criteria.adSeed, b.id);
     }
     switch (sortBy) {
       case 'price_asc':
@@ -747,4 +750,53 @@ export function reconcileCartWithProducts(
     if (kept.length > 0) next[storeId] = kept;
   }
   return changed ? { carts: next, notices, changed } : { carts, notices, changed: false };
+}
+
+/**
+ * Fair ad rotation: every browser session draws one random seed (kept for the whole session so the
+ * page does not reshuffle while the buyer browses). Sponsored items are ordered by a hash of
+ * seed + id, so no merchant always wins and each gets turns across sessions.
+ */
+export function sessionAdSeed(): string {
+  const KEY = 'souqna_ad_seed';
+  try {
+    const old = window.sessionStorage.getItem(KEY);
+    if (old) return old;
+    const s = Math.random().toString(36).slice(2, 10);
+    window.sessionStorage.setItem(KEY, s);
+    return s;
+  } catch {
+    return 'static';
+  }
+}
+
+export function adRotationKey(seed: string, id: string): number {
+  let h = 2166136261;
+  const str = `${seed}:${id}`;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+/** Picks up to `limit` sponsored items, one per store per round, in seeded random order. */
+export function pickFeaturedRotation<T extends { id: string; storeId: string }>(items: T[], seed: string, limit: number): T[] {
+  const byStore = new Map<string, T[]>();
+  for (const it of items) byStore.set(it.storeId, [...(byStore.get(it.storeId) ?? []), it]);
+  const groups = [...byStore.entries()]
+    .sort((a, b) => adRotationKey(seed, a[0]) - adRotationKey(seed, b[0]))
+    .map(([, list]) => [...list].sort((a, b) => adRotationKey(seed, a.id) - adRotationKey(seed, b.id)));
+  const out: T[] = [];
+  for (let round = 0; out.length < limit; round += 1) {
+    let added = false;
+    for (const g of groups) {
+      if (g[round] && out.length < limit) {
+        out.push(g[round]);
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  return out;
 }

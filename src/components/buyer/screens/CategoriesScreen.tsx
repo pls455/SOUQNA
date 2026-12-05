@@ -1,7 +1,7 @@
 import { ArrowRight, SlidersHorizontal } from 'lucide-react';
 import { GAZA_REGIONS } from '../../../data/seedData';
 import { GazaRegion } from '../../../types/marketplace';
-import { filterAndSortProducts, type ProductSortOption } from '../../../utils/marketplace';
+import { sessionAdSeed, filterAndSortProducts, type ProductSortOption } from '../../../utils/marketplace';
 import { EmptyState, ProductCard, SelectInput, TextInput } from '../../ui/DesignSystemKit';
 import type { BuyerCtx } from '../useBuyerState';
 
@@ -54,6 +54,7 @@ export function renderCategories(ctx: BuyerCtx) {
       maxPrice: maxPrice ? Number(maxPrice) : undefined,
       sortBy,
       isSponsored: (p) => Boolean(sponsoredCampaignFor(p)),
+      adSeed: sessionAdSeed(),
       colors: filterColor ? [filterColor] : undefined,
       sizes: filterSize ? [filterSize] : undefined,
       inStockOnly,

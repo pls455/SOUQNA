@@ -585,3 +585,19 @@ test('sponsored products are listed first, chosen sort still applies inside each
   const none = filterAndSortProducts(list, sampleStores, { sortBy: 'price_desc' });
   assert.deepEqual(none.map((p) => p.id), ['d', 'b', 'c', 'a']);
 });
+
+test('ad rotation is fair: featured picks one per store per round and varies with the seed', async () => {
+  const { pickFeaturedRotation, adRotationKey } = await import('./marketplace');
+  const items = [
+    { id: 'a1', storeId: 'A' }, { id: 'a2', storeId: 'A' }, { id: 'a3', storeId: 'A' }, { id: 'a4', storeId: 'A' },
+    { id: 'b1', storeId: 'B' }, { id: 'c1', storeId: 'C' },
+  ];
+  const pick = pickFeaturedRotation(items, 'seed1', 4);
+  assert.equal(pick.length, 4);
+  assert.deepEqual(new Set(pick.slice(0, 3).map((i) => i.storeId)), new Set(['A', 'B', 'C']));
+  assert.deepEqual(pickFeaturedRotation(items, 'seed1', 4), pick);
+  const firsts = new Set<string>();
+  for (let i = 0; i < 40; i += 1) firsts.add(pickFeaturedRotation(items, `s${i}`, 1)[0].storeId);
+  assert.ok(firsts.size >= 2);
+  assert.equal(adRotationKey('x', 'y'), adRotationKey('x', 'y'));
+});

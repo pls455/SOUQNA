@@ -11,6 +11,7 @@ const DEFAULT_IMAGE = `${SITE}/pwa/icon-512.png`;
 export type StoreRow = {
   id: string; name: string; username: string; description: string | null;
   region: string | null; cover_image_url: string | null; verified?: boolean;
+  delivery_fees?: Record<string, number> | null;
 };
 export type ProductRow = {
   id: string; name: string; description: string | null; price: number; sale_price: number | null;
@@ -42,7 +43,7 @@ async function rest<T>(ctx: PagesContext, path: string): Promise<T[]> {
   }
 }
 
-const STORE_COLS = 'id,name,username,description,region,cover_image_url,verified';
+const STORE_COLS = 'id,name,username,description,region,cover_image_url,verified,delivery_fees';
 const PRODUCT_COLS = 'id,name,description,price,sale_price,images,store_id,category_id,stock';
 const LIVE = 'archived=eq.false&available=eq.true&paused_by_plan=eq.false';
 
@@ -61,6 +62,36 @@ export const getAllProductIds = (ctx: PagesContext) =>
   rest<{ id: string; store_id: string; created_at: string }>(ctx, `products?${LIVE}&select=id,store_id,created_at&order=created_at.desc&limit=5000`);
 export const getAllStoresLite = (ctx: PagesContext) =>
   rest<{ id: string; username: string; created_at: string }>(ctx, 'stores?status=eq.approved&select=id,username,created_at&limit=1000');
+
+/**
+ * Shipping details from the store's real per-region delivery fees (nothing invented):
+ * one entry per region the store has a fee for. A store with no fees gets no shippingDetails.
+ * Delivery time is not stored anywhere, so it is left out.
+ */
+export function shippingLd(store: StoreRow) {
+  const fees = store.delivery_fees && typeof store.delivery_fees === 'object' ? Object.entries(store.delivery_fees) : [];
+  const out = fees
+    .filter(([region, fee]) => region && Number.isFinite(Number(fee)) && Number(fee) >= 0)
+    .map(([region, fee]) => ({
+      '@type': 'OfferShippingDetails',
+      shippingRate: { '@type': 'MonetaryAmount', value: Number(fee).toFixed(2), currency: 'ILS' },
+      shippingDestination: { '@type': 'DefinedRegion', addressCountry: 'PS', addressRegion: region },
+    }));
+  return out.length ? { shippingDetails: out } : {};
+}
+
+/**
+ * The site's terms say returns follow each store's own written policy, with no fixed window,
+ * so the honest structured value is "unspecified" plus a link to those terms.
+ */
+export const RETURN_POLICY_LD = {
+  hasMerchantReturnPolicy: {
+    '@type': 'MerchantReturnPolicy',
+    applicableCountry: 'PS',
+    returnPolicyCategory: 'https://schema.org/MerchantReturnUnspecified',
+    merchantReturnLink: `${SITE}/terms`,
+  },
+};
 
 const money = (n: number) => `${Number(n).toFixed(2).replace(/\.00$/, '')} ₪`;
 export const priceOf = (p: ProductRow) => (p.sale_price != null && Number(p.sale_price) > 0 && Number(p.sale_price) < Number(p.price) ? Number(p.sale_price) : Number(p.price));
@@ -176,8 +207,8 @@ export async function renderSeoPage(ctx: PagesContext, path: string, shell: stri
     return html(applyMeta(shell, {
       title: `${prod.name} - ${store.name} | سوقنا`, description: full, path: path2, image: img, type: 'product', body,
       ld: [
-        { '@context': 'https://schema.org', '@type': 'Product', name: prod.name, description: desc, ...(img ? { image: (prod.images || []).slice(0, 4) } : {}), ...(cat ? { category: cat.name } : {}), brand: { '@type': 'Brand', name: store.name },
-          offers: { '@type': 'Offer', url: SITE + path2, priceCurrency: 'ILS', price: price.toFixed(2), availability: (prod.stock ?? 1) > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock', seller: { '@type': 'Organization', name: store.name } } },
+        { '@context': 'https://schema.org', '@type': 'Product', name: prod.name, description: desc, ...(img ? { image: (prod.images || []).slice(0, 4) } : {}), brand: { '@type': 'Brand', name: store.name },
+          offers: { '@type': 'Offer', url: SITE + path2, priceCurrency: 'ILS', price: price.toFixed(2), availability: (prod.stock ?? 1) > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock', seller: { '@type': 'Organization', name: store.name }, ...shippingLd(store), ...RETURN_POLICY_LD } },
         crumbLd(bc),
       ],
     }));

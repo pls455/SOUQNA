@@ -159,6 +159,36 @@ export async function signUpSupabaseEmail(params: {
   if (!client) {
     return { user: null, error: 'Supabase غير مربوط بعد عبر متغيرات البيئة.' };
   }
+  if (params.role === 'merchant') {
+    // Merchant accounts are created on the server, and confirmed only after the email code check passed.
+    try {
+      const res = await fetch('/api/merchant-signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: params.email,
+          password: params.password,
+          fullName: params.fullName,
+          region: params.region,
+          phone: params.phone,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!data.ok) {
+        const msg: Record<string, string> = {
+          email_not_verified: 'تحقق من بريدك بالرمز أولاً ثم أعد المحاولة.',
+          email_exists: 'هذا البريد مسجّل من قبل. سجّل دخولك أو استعد كلمة المرور.',
+          weak_password: 'كلمة المرور يجب أن تكون 8 خانات على الأقل.',
+        };
+        return { user: null, error: msg[data.error || ''] || 'تعذر إنشاء الحساب. جرّب لاحقاً.' };
+      }
+    } catch {
+      return { user: null, error: 'تعذر الاتصال. جرّب لاحقاً.' };
+    }
+    const signedIn = await client.auth.signInWithPassword({ email: params.email, password: params.password });
+    if (signedIn.error || !signedIn.data.user) return { user: null, error: signedIn.error?.message || 'تعذر تسجيل الدخول.' };
+    return { user: signedIn.data.user };
+  }
   const captchaToken = takeTurnstileToken();
   if (turnstileSiteKey && !captchaToken) {
     return { user: null, error: 'أكمل التحقق الأمني أولاً ثم أعد المحاولة.' };

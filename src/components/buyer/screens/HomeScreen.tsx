@@ -150,7 +150,7 @@ export function renderHome(ctx: BuyerCtx) {
                       className="relative w-full h-28 md:h-36 rounded-2xl overflow-hidden border border-[#D5A64A]/40 bg-[#153D35] text-right cursor-pointer"
                     >
                       {bStore.coverImage && <img src={bStore.coverImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-45" loading="lazy" />}
-                      <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
+                      <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان ممول</span>
                       <span className="absolute inset-0 p-4 flex flex-col justify-end text-white">
                         <span className="text-base md:text-xl font-extrabold">{bStore.name}</span>
                         <span className="text-[11px] md:text-xs text-white/85 line-clamp-1">{bStore.description}</span>
@@ -337,7 +337,7 @@ export function renderHome(ctx: BuyerCtx) {
                 <Sparkles className="w-4 h-4 text-[#D5A64A]" aria-hidden="true" />
                 منتجات مميزة
               </h2>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">ممول</span>
             </div>
             <SnapCarousel testId="featured-carousel" label="منتجات مميزة" itemWidthPct={62}>
               {featuredProducts.map((p) => {

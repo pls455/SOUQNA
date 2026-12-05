@@ -42,10 +42,12 @@ export const ADMIN_NAV_ITEMS: { id: AdminScreenId; label: string; icon: React.Co
 
 export const AD_CAMPAIGN_STATUS_LABELS: Record<string, string> = {
   pending: 'بانتظار الموافقة',
+  queued: 'في الطابور',
   active: 'نشطة',
   paused: 'متوقفة مؤقتاً',
   rejected: 'مرفوضة',
   ended: 'منتهية',
+  cancelled: 'ملغاة',
 };
 
 
@@ -81,9 +83,12 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
   const confirmPayment = (id: string) => {
     setBusyId(id);
     void adminConfirmAdPaymentInSupabase(id, notes[id]?.trim() || 'دفع عبر واتساب')
-      .then((ok) => {
-        showToast(ok ? 'سُجّل الدفع وبدأ الإعلان' : 'تعذر التأكيد', ok ? 'success' : 'danger');
-        if (ok) reload();
+      .then((res) => {
+        showToast(
+          !res.ok ? 'تعذر التأكيد' : res.queued ? 'سُجّل الدفع والإعلان في الطابور، يبدأ عند فراغ مكان' : 'سُجّل الدفع وبدأ الإعلان',
+          res.ok ? 'success' : 'danger'
+        );
+        if (res.ok) reload();
       })
       .finally(() => setBusyId(''));
   };
@@ -197,7 +202,7 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-sm font-bold text-[#252A28]">{AD_KIND_LABELS[c.kind]} · {AD_PERIOD_LABELS[c.period]} · {c.price} ₪</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-lg bg-[#F6F4EE] border border-[#E4E7E2] text-[#78827D]">
-                  {AD_CAMPAIGN_STATUS_LABELS[c.status] ?? c.status} · {c.paymentStatus === 'paid' ? 'مدفوع' : 'غير مدفوع'}
+                  {AD_CAMPAIGN_STATUS_LABELS[c.status === 'pending' && c.paymentStatus === 'paid' ? 'queued' : c.status] ?? c.status} · {c.paymentStatus === 'paid' ? 'مدفوع' : 'غير مدفوع'}
                 </span>
               </div>
               <p className="text-xs text-[#78827D]">
@@ -206,7 +211,7 @@ export function AdminAdsPanel({ stores }: { stores: Store[] }) {
               {c.status === 'pending' && c.paymentStatus === 'unpaid' && (
                 <div className="flex items-end gap-2 flex-wrap">
                   <TextInput label="" value={notes[c.id] ?? ''} onChange={(e) => setNotes({ ...notes, [c.id]: e.target.value })} placeholder="ملاحظة الدفع (اختياري)" />
-                  <Button variant="secondary" size="sm" disabled={busyId === c.id} onClick={() => confirmPayment(c.id)}>تأكيد الدفع وتفعيل</Button>
+                  <Button variant="secondary" size="sm" disabled={busyId === c.id} onClick={() => confirmPayment(c.id)}>تأكيد الدفع</Button>
                   <Button variant="outline" size="sm" onClick={() => setStatus(c.id, 'rejected')}>رفض</Button>
                 </div>
               )}

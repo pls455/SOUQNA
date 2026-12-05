@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "vitest run && tsx --test src/utils/marketplace.test.ts"
+    "test": "vitest run && tsx --test src/utils/marketplace.test.ts",
+    "e2e": "node --test --test-concurrency=1 --test-timeout=300000 e2e/run.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
@@ -28,6 +29,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
+    "puppeteer-core": "^26.0.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",

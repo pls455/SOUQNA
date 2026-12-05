@@ -133,7 +133,7 @@ export function renderHome(ctx: BuyerCtx) {
               <SnapCarousel
                 testId="banner-carousel"
                 label="إعلانات"
-                itemWidthPct={86}
+                itemWidthPct={80}
                 onActive={(i) => banners[i] && recordAdEvent(banners[i].id, 'impression')}
               >
                 {banners.map((banner) => {

@@ -51,7 +51,7 @@ export function SnapCarousel({
 
   const goTo = useCallback((index: number, smooth: boolean) => {
     const box = ref.current;
-    const el = box?.children[index] as HTMLElement | undefined;
+    const el = box?.children[index + 1] as HTMLElement | undefined;
     if (!box || !el) return;
     box.scrollTo({ left: centerOf(el, box), behavior: smooth ? 'smooth' : 'instant' });
   }, []);
@@ -63,7 +63,7 @@ export function SnapCarousel({
     const mid = box.getBoundingClientRect().left + box.clientWidth / 2;
     let best = 0;
     let bestDist = Infinity;
-    Array.from(box.children).forEach((node, i) => {
+    Array.from(box.children).slice(1, -1).forEach((node, i) => {
       const el = node as HTMLElement;
       const r = el.getBoundingClientRect();
       const d = Math.abs(r.left + r.width / 2 - mid);
@@ -135,8 +135,10 @@ export function SnapCarousel({
         ref={ref}
         data-testid={testId ? `${testId}-track` : undefined}
         className="flex gap-3 overflow-x-auto snap-x snap-mandatory py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        style={{ paddingInline: `${pad}%`, scrollbarWidth: 'none' }}
+        style={{ scrollbarWidth: 'none' }}
       >
+        {/* spacers (not padding) so the first and last slide can also reach the center in RTL */}
+        <div aria-hidden="true" className="shrink-0" style={{ width: `calc(${pad}% - 12px)` }} />
         {slides.map((slide, i) => (
           <div
             key={i}
@@ -146,6 +148,7 @@ export function SnapCarousel({
             {slide}
           </div>
         ))}
+        <div aria-hidden="true" className="shrink-0" style={{ width: `calc(${pad}% - 12px)` }} />
       </div>
       {!single && (
         <div className="flex justify-center gap-1.5" data-testid={testId ? `${testId}-dots` : undefined}>

@@ -104,8 +104,8 @@ export function renderAuth(ctx: MerchantCtx) {
         setAppError('اسم المستخدم مستخدم بالفعل، جرّب اسماً آخر.');
         return;
       }
-      if (appPassword.length < 6) {
-        setAppError('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+      if (appPassword.length < 8) {
+        setAppError('كلمة المرور يجب أن تكون 8 أحرف على الأقل.');
         return;
       }
       if (appPassword !== appPasswordConfirm) {
@@ -515,7 +515,7 @@ export function renderAuth(ctx: MerchantCtx) {
                 type="password"
                 value={appPassword}
                 onChange={(e) => setAppPassword(e.target.value)}
-                hint="6 أحرف على الأقل"
+                hint="8 أحرف على الأقل"
               />
               <TextInput
                 label="تأكيد كلمة المرور"

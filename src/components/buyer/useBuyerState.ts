@@ -85,6 +85,8 @@ export function useBuyerState() {
 
   const [inStockOnly, setInStockOnly] = useState(false);
 
+  const [discountedOnly, setDiscountedOnly] = useState(false);
+
   const [minRating, setMinRating] = useState(0);
 
   const [maxPrice, setMaxPrice] = useState<string>('');
@@ -524,6 +526,8 @@ export function useBuyerState() {
     filterSize,
     setFilterSize,
     inStockOnly,
+    discountedOnly,
+    setDiscountedOnly,
     setInStockOnly,
     minRating,
     setMinRating,

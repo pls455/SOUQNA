@@ -13,6 +13,8 @@ export function renderCategories(ctx: BuyerCtx) {
     stores,
     selectedRegion,
     filterStoreId,
+    discountedOnly,
+    setDiscountedOnly,
     minPrice,
     maxPrice,
     filterColor,
@@ -58,6 +60,7 @@ export function renderCategories(ctx: BuyerCtx) {
       colors: filterColor ? [filterColor] : undefined,
       sizes: filterSize ? [filterSize] : undefined,
       inStockOnly,
+      discountedOnly,
       minRating: minRating > 0 ? minRating : undefined,
     });
 
@@ -94,6 +97,16 @@ export function renderCategories(ctx: BuyerCtx) {
           className="-mx-4 px-4 flex gap-2 overflow-x-auto pb-1 snap-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           data-testid="category-chips"
         >
+          <button
+            type="button"
+            aria-pressed={discountedOnly}
+            onClick={() => setDiscountedOnly(!discountedOnly)}
+            className={`snap-start shrink-0 min-h-[40px] px-4 rounded-full border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+              discountedOnly ? 'bg-[#B54747] text-white border-[#B54747]' : 'bg-white text-[#B54747] border-[#B54747]/40'
+            }`}
+          >
+            تخفيضات
+          </button>
           {[{ id: 'all', name: 'الكل' }, ...categories.filter((c) => c.active)].map((cat) => {
             const isSelected = selectedCategoryId === cat.id;
             const count =

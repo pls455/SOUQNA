@@ -5,7 +5,9 @@ import { GazaRegion } from '../../../types/marketplace';
 import { SnapCarousel } from '../../ui/SnapCarousel';
 import { EmptyState, ProductCard, StoreCard } from '../../ui/DesignSystemKit';
 import { EASE_OUT_EXPO, HeroReveal, ParallaxImage, ScrollReveal, TextMaskReveal } from '../../ui/MotionPrimitives';
-import { adRotationKey, pickFeaturedRotation, sessionAdSeed } from '../../../utils/marketplace';
+import { adRotationKey, isDiscounted, pickFeaturedRotation, sessionAdSeed } from '../../../utils/marketplace';
+import { buildMockHomeProducts, mockHomeEnabled } from '../../../utils/mockHomeProducts';
+import { HomeProductSlider } from '../HomeProductSlider';
 import type { BuyerCtx } from '../useBuyerState';
 
 export function renderHome(ctx: BuyerCtx) {
@@ -30,10 +32,40 @@ export function renderHome(ctx: BuyerCtx) {
     openProductTracked,
     addToCart,
     quickAddPayload,
+    setSortBy,
+    setDiscountedOnly,
   } = ctx;
   
-    const recentProducts = visibleProducts.slice(0, 4);
-    const mostViewed = [...visibleProducts].sort((a, b) => b.views - a.views).slice(0, 4);
+    const mock = mockHomeEnabled();
+    const mockProducts = mock ? buildMockHomeProducts() : [];
+    const pool = [...visibleProducts, ...mockProducts];
+    const isMock = (id: string) => id.startsWith('mock-');
+    const recentProducts = [...pool].sort((x, y) => y.createdAt.localeCompare(x.createdAt)).slice(0, 10);
+    const mostViewed = [...pool].filter((p) => p.views > 0).sort((x, y) => y.views - x.views).slice(0, 10);
+    const discounted = pool.filter((p) => isDiscounted(p)).slice(0, 10);
+    const showAll = (sort: 'newest' | 'views' | 'best_selling', onlyDiscounted = false) => {
+      setSortBy(sort);
+      setDiscountedOnly(onlyDiscounted);
+      setSelectedCategoryId('all');
+      setBuyerScreen('categories');
+    };
+    const sliderCard = (p: (typeof pool)[number], prefix: string) => {
+      const st = storeMap.get(p.storeId);
+      const fake = isMock(p.id);
+      return (
+        <ProductCard
+          key={`${prefix}-${p.id}`}
+          product={p}
+          sponsored={!fake && Boolean(sponsoredCampaignFor(p))}
+          store={st}
+          isFavorite={favorites.includes(p.id)}
+          onToggleFavorite={() => !fake && toggleFavorite(p.id)}
+          onOpenProduct={() => !fake && openProductTracked(p.id)}
+          onOpenStore={() => st && openStore(st.id)}
+          onQuickAdd={fake ? undefined : () => addToCart(quickAddPayload(p))}
+        />
+      );
+    };
     const adSeed = sessionAdSeed();
     const adStoreIds = new Set(activeAdCampaigns.filter((c) => c.kind === 'store').map((c) => c.storeId));
     const featuredStores = [
@@ -54,10 +86,10 @@ export function renderHome(ctx: BuyerCtx) {
         .filter((st) => selectedRegion === 'الكل' || st.region === selectedRegion)
         .map((st) => st.id)
     );
-    const bestSellersInRegion = visibleProducts
-      .filter((pr) => regionStoreIds.has(pr.storeId) && (pr.soldCount ?? 0) > 0)
+    const bestSellersInRegion = pool
+      .filter((pr) => (isMock(pr.id) || regionStoreIds.has(pr.storeId)) && (pr.soldCount ?? 0) > 0)
       .sort((a, b) => (b.soldCount ?? 0) - (a.soldCount ?? 0))
-      .slice(0, 4);
+      .slice(0, 10);
     let recentlyViewed: typeof visibleProducts = [];
     if (typeof window !== 'undefined') {
       try {
@@ -361,91 +393,38 @@ export function renderHome(ctx: BuyerCtx) {
         </ScrollReveal>
         )}
 
-        {/* Recent Products */}
-        {!dataLoading && recentProducts.length > 0 && (
-        <ScrollReveal delay={0.04}>
-          <section className="px-4 space-y-2.5">
-            <h2 className="text-sm md:text-base font-bold text-[#252A28]">
-              <TextMaskReveal>أحدث المنتجات</TextMaskReveal>
-            </h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {recentProducts.map((p) => {
-                const st = storeMap.get(p.storeId);
-                return (
-                  <ProductCard
-                    key={p.id}
-                    product={p}
-                    sponsored={Boolean(sponsoredCampaignFor(p))}
-                    store={st}
-                    isFavorite={favorites.includes(p.id)}
-                    onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProductTracked(p.id)}
-                    onOpenStore={() => st && openStore(st.id)}
-                    onQuickAdd={() => addToCart(quickAddPayload(p))}
-                  />
-                );
-              })}
-            </div>
-          </section>
-        </ScrollReveal>
-        )}
-
-        {/* Most Viewed */}
-        {!dataLoading && mostViewed.length > 0 && (
-        <ScrollReveal delay={0.04}>
-          <section className="px-4 space-y-2.5">
-            <h2 className="text-sm md:text-base font-bold text-[#252A28]">
-              <TextMaskReveal>المنتجات الأكثر مشاهدة</TextMaskReveal>
-            </h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {mostViewed.map((p) => {
-                const st = storeMap.get(p.storeId);
-                return (
-                  <ProductCard
-                    key={`mv-${p.id}`}
-                    sponsored={Boolean(sponsoredCampaignFor(p))}
-                    product={p}
-                    store={st}
-                    isFavorite={favorites.includes(p.id)}
-                    onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProductTracked(p.id)}
-                    onOpenStore={() => st && openStore(st.id)}
-                  />
-                );
-              })}
-            </div>
-          </section>
-        </ScrollReveal>
-        )}
-
-        {/* Best sellers in selected region (real sold_count data) */}
-        {!dataLoading && bestSellersInRegion.length > 0 && (
-        <ScrollReveal delay={0.04}>
-          <section className="px-4 space-y-2.5">
-            <h2 className="text-sm md:text-base font-bold text-[#252A28]">
-              <TextMaskReveal>
-                {selectedRegion === 'الكل' ? 'الأكثر مبيعاً' : `الأكثر مبيعاً في ${selectedRegion}`}
-              </TextMaskReveal>
-            </h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {bestSellersInRegion.map((p) => {
-                const st = storeMap.get(p.storeId);
-                return (
-                  <ProductCard
-                    key={`bs-${p.id}`}
-                    sponsored={Boolean(sponsoredCampaignFor(p))}
-                    product={p}
-                    store={st}
-                    isFavorite={favorites.includes(p.id)}
-                    onToggleFavorite={() => toggleFavorite(p.id)}
-                    onOpenProduct={() => openProductTracked(p.id)}
-                    onOpenStore={() => st && openStore(st.id)}
-                  />
-                );
-              })}
-            </div>
-          </section>
-        </ScrollReveal>
+        {/* Slider sections: each hides itself when it has fewer than 4 items */}
+        {!dataLoading && (
+          <>
+            <HomeProductSlider
+              testId="slider-bestsellers"
+              title={selectedRegion === 'الكل' ? 'الأكثر مبيعاً' : `الأكثر مبيعاً في ${selectedRegion}`}
+              items={bestSellersInRegion}
+              onShowAll={() => showAll('best_selling')}
+              renderItem={(p) => sliderCard(p, 'bs')}
+            />
+            <HomeProductSlider
+              testId="slider-discounts"
+              title="تخفيضات"
+              items={discounted}
+              onShowAll={() => showAll('newest', true)}
+              renderItem={(p) => sliderCard(p, 'ds')}
+            />
+            <HomeProductSlider
+              testId="slider-mostviewed"
+              title="المنتجات الأكثر مشاهدة"
+              items={mostViewed}
+              onShowAll={() => showAll('views')}
+              renderItem={(p) => sliderCard(p, 'mv')}
+            />
+            <HomeProductSlider
+              testId="slider-recent"
+              title="أحدث المنتجات"
+              items={recentProducts}
+              onShowAll={() => showAll('newest')}
+              renderItem={(p) => sliderCard(p, 'rc')}
+            />
+          </>
         )}
 
         {/* Recently viewed (local history) */}

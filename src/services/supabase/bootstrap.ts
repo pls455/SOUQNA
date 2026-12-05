@@ -55,6 +55,11 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
 
     // Kept out of the Promise.all above: its tuple inference stops at 10 entries.
     const varRes = await client.from('product_variants').select('*');
+    // Verified sales come from the server-side ledger (completed orders only). The editable products.sold_count column is ignored.
+    const salesRes = await client.rpc('get_product_sales');
+    const salesById = new Map<string, number>(
+      ((salesRes.data as { product_id: string; sold: number | string }[] | null) || []).map((r) => [r.product_id, Number(r.sold)])
+    );
 
     const privateByStore = new Map<string, { owner_id: string | null; owner_name: string | null; email: string | null }>();
     for (const r of (privRes.data as { store_id: string; owner_id: string | null; owner_name: string | null; email: string | null }[] | null) || []) {
@@ -137,7 +142,7 @@ async function fetchSupabaseMarketplaceDataOnce(): Promise<SupabaseBootstrapPayl
       views: Number(row.views || 0),
       rating: Number(row.rating || 5),
       reviewCount: Number(row.review_count || 0),
-      soldCount: Number(row.sold_count || 0),
+      soldCount: salesById.get(String(row.id)) ?? 0,
       createdAt: String(row.created_at || ''),
       reviews: [],
     }));

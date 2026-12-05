@@ -4,6 +4,7 @@ import {
   calculateStoreCartTotals,
   effectiveProductPrice,
   filterAndSortProducts,
+  isDiscounted,
   normalizeArabic,
 } from '../marketplace';
 import type { CartItem, Product, Store } from '../../types/marketplace';
@@ -225,5 +226,20 @@ describe('discovery filters and best_selling sort (Phase 6)', () => {
       sortBy: 'best_selling',
     });
     expect(res.map((p) => p.id)).toEqual(['p1', 'p3']);
+  });
+});
+
+describe('discounted filter', () => {
+  const stores = [store()];
+  const list = [
+    product({ id: 'd1', price: 50, compareAtPrice: 80 }),
+    product({ id: 'd2', price: 50, salePrice: 40, saleStartsAt: null, saleEndsAt: null }),
+    product({ id: 'n1', price: 50 }),
+    product({ id: 'n2', price: 50, compareAtPrice: 50 }),
+  ];
+  it('counts only real discounts', () => {
+    expect(list.map((p) => isDiscounted(p))).toEqual([true, true, false, false]);
+    const ids = filterAndSortProducts(list, stores, { discountedOnly: true }).map((p) => p.id).sort();
+    expect(ids).toEqual(['d1', 'd2']);
   });
 });

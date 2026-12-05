@@ -302,6 +302,15 @@ export interface ProductFilterCriteria {
   /** With isSponsored: seed for fair rotation among sponsored products (omit to keep the chosen sort). */
   adSeed?: string;
   minRating?: number;
+  /** Only products with a real discount (live sale price or a higher compare-at price). */
+  discountedOnly?: boolean;
+}
+
+/** True when the buyer pays less than the shown reference price (sale window or compare-at price). */
+export function isDiscounted(product: Pick<Product, 'price' | 'compareAtPrice' | 'salePrice' | 'saleStartsAt' | 'saleEndsAt'>, now: Date = new Date()): boolean {
+  const live = activeSalePrice(product, now);
+  if (live != null && live < product.price) return true;
+  return product.compareAtPrice != null && product.compareAtPrice > product.price;
 }
 
 export function filterAndSortProducts(
@@ -344,6 +353,7 @@ export function filterAndSortProducts(
       const productSizes = new Set([...(product.sizes ?? []), ...(product.variants ?? []).map((v) => v.size)]);
       if (!criteria.sizes.some((sz) => productSizes.has(sz))) return false;
     }
+    if (criteria.discountedOnly && !isDiscounted(product)) return false;
     if (criteria.inStockOnly) {
       const inStock = product.stock > 0 || (product.variants ?? []).some((v) => v.stock > 0);
       if (!inStock) return false;

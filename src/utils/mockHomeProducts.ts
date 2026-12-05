@@ -25,7 +25,7 @@ export function buildMockHomeProducts(): Product[] {
   const now = Date.now();
   return NAMES.map((name, i) => {
     const price = 20 + ((i * 17) % 80);
-    const discounted = i % 3 === 0;
+    const discounted = i % 2 === 0;
     return {
       id: `mock-${i}`,
       storeId: 'mock-store',

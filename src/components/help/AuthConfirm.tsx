@@ -41,7 +41,7 @@ export function AuthConfirm() {
     }
     setBusy(true);
     setError('');
-    const { error: err } = await client.auth.verifyOtp({ token_hash: tokenHash, type: type as never });
+    const { data: verified, error: err } = await client.auth.verifyOtp({ token_hash: tokenHash, type: type as never });
     if (err) {
       setBusy(false);
       setError('الرابط منتهي أو استُخدم من قبل. اطلب رابطاً جديداً من صفحة تسجيل الدخول.');
@@ -52,7 +52,9 @@ export function AuthConfirm() {
     } catch {
       /* storage unavailable */
     }
-    window.location.replace(next);
+    // The email template always says next=/merchant; a buyer who just confirmed belongs on the home page.
+    const role = String(verified?.user?.user_metadata?.role || '');
+    window.location.replace(type === 'signup' && role === 'buyer' ? '/' : next);
   };
 
   return (

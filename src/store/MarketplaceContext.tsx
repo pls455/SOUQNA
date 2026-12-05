@@ -5,7 +5,7 @@ import { type BuyerAccountState } from '../services/marketplaceRepository';
 import { DEFAULT_NOTIFICATION_PREFS, type AppNotification, type NotificationPrefs, AdminScreenId, AuditLogEntry, BuyerScreenId, CartItem, Category, ContentReport, ProblemReport, Coupon, GazaRegion, MerchantScreenId, Order, OrderComplaint, OrderStatus, PaymentRecord, PlanTier, PlatformSettings, PlatformUser, Product, StaffActivityEntry, StaffMember, Store, StoreApplication, StoreStatus, SubscriptionPlan, WorkspaceId } from '../types/marketplace';
 import type { MarketplaceContextValue } from './contextValue';
 import { useMarketplaceCore, type IntegrationStatus } from './useMarketplaceCore';
-import { createUiActions } from './actions/uiActions';
+import { useUiActions } from './actions/uiActions';
 import { createBuyerActions } from './actions/buyerActions';
 import { createStoresActions } from './actions/storesActions';
 import { createPlansActions } from './actions/plansActions';
@@ -130,7 +130,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     activatingPaymentsRef,
     refreshCoupons,
   } = core;
-  const uiActions = createUiActions(core);
+  const uiActions = useUiActions(core);
   const buyerActions = createBuyerActions(core, uiActions);
   const storesActions = createStoresActions(core, uiActions);
   const plansActions = createPlansActions(core, uiActions);

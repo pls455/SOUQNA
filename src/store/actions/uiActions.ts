@@ -5,7 +5,7 @@ import { type NotificationPrefs, AuditLogEntry } from '../../types/marketplace';
 import { nowStamp } from '../../utils/marketplace';
 import type { MarketplaceCore } from '../useMarketplaceCore';
 
-export function createUiActions(core: MarketplaceCore) {
+export function useUiActions(core: MarketplaceCore) {
   const {
     setToast,
     adminAuthenticated,
@@ -160,4 +160,4 @@ export function createUiActions(core: MarketplaceCore) {
   };
 }
 
-export type UiActions = ReturnType<typeof createUiActions>;
+export type UiActions = ReturnType<typeof useUiActions>;

@@ -493,10 +493,12 @@ export function renderHome(ctx: BuyerCtx) {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="footer-contact"
-              className="inline-block text-xs text-[#4B5753] tabular-nums"
-              dir="ltr"
+              className="inline-block text-xs text-[#4B5753]"
             >
-              تواصل واتساب: +{supportDigits.replace(/^(\d{3})(\d{2})(\d{3})(\d+)$/, '$1 $2 $3 $4')}
+              تواصل واتساب:{' '}
+              <bdi dir="ltr" className="tabular-nums">
+                +{supportDigits.replace(/^(\d{3})(\d{2})(\d{3})(\d+)$/, '$1 $2 $3 $4')}
+              </bdi>
             </a>
           )}
           <p className="text-[11px] text-[#78827D]">© {new Date().getFullYear()} سوقنا. جميع الحقوق محفوظة.</p>

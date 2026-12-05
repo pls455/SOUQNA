@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { Heart, Search } from 'lucide-react';
+import { Heart, Search, Sparkles } from 'lucide-react';
 import { GAZA_REGIONS } from '../../../data/seedData';
 import { GazaRegion } from '../../../types/marketplace';
 import { EmptyState, ProductCard, StoreCard } from '../../ui/DesignSystemKit';
@@ -319,8 +319,8 @@ export function renderHome(ctx: BuyerCtx) {
           >
             <div className="flex items-center justify-between px-3.5">
               <h2 className="text-sm md:text-base font-extrabold text-[#153D35] flex items-center gap-1.5">
-                <span aria-hidden="true">✨</span>
-                <TextMaskReveal>منتجات مميزة</TextMaskReveal>
+                <Sparkles className="w-4 h-4 text-[#D5A64A]" aria-hidden="true" />
+                منتجات مميزة
               </h2>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A] text-[#252A28]">إعلان</span>
             </div>

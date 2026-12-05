@@ -12,6 +12,7 @@ export async function open(browser, path, { session = null, width = 420 } = {}) 
   const page = await browser.newPage();
   await page.setViewport({ width, height: 900 });
   page.errs = [];
+  page.on('dialog', (d) => d.accept()); // the app asks for confirm() before destructive actions
   page.on('pageerror', (e) => page.errs.push('pageerror: ' + String(e).slice(0, 120)));
   page.on('response', (r) => {
     if (r.status() >= 400 && !/favicon/.test(r.url())) page.errs.push(`${r.status()} ${r.url().replace(/\?.*/, '').slice(-70)}`);

@@ -15,7 +15,9 @@ after(async () => {
   await cleanup(fx);
 });
 
-rlsTests(fx);
-guestTests();
-merchantTests(fx);
-adminTests(fx);
+// E2E_SUITES=rls,guest,merchant,admin (default: all). Handy for running one part at a time.
+const on = (process.env.E2E_SUITES || 'rls,guest,merchant,admin').split(',');
+if (on.includes('rls')) rlsTests(fx);
+if (on.includes('guest')) guestTests();
+if (on.includes('merchant')) merchantTests(fx);
+if (on.includes('admin')) adminTests(fx);

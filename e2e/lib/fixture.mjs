@@ -29,7 +29,7 @@ export async function setup() {
       headers: { apikey: k.service, Authorization: `Bearer ${k.service}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: TEST_EMAIL(who), password, email_confirm: true }),
     });
-    ids[who] = (await r.json()).id;
+    const j = await r.json(); ids[who] = j.id; if (!ids[who]) console.error('create user failed', JSON.stringify(j).slice(0,200));
     if (!ids[who]) throw new Error('could not create test user ' + who);
   }
   const S = IDS.store;

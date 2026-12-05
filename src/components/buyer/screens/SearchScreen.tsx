@@ -63,6 +63,7 @@ export function renderSearch(ctx: BuyerCtx) {
       minPrice: minPrice ? Number(minPrice) : undefined,
       maxPrice: maxPrice ? Number(maxPrice) : undefined,
       sortBy,
+      isSponsored: (p) => Boolean(sponsoredCampaignFor(p)),
       colors: filterColor ? [filterColor] : undefined,
       sizes: filterSize ? [filterSize] : undefined,
       inStockOnly,

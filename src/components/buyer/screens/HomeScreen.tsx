@@ -37,6 +37,11 @@ export function renderHome(ctx: BuyerCtx) {
       ...approvedStores.filter((s) => adStoreIds.has(s.id)),
       ...approvedStores.filter((s) => s.featured && !adStoreIds.has(s.id)),
     ];
+    const featuredProducts = [...visibleProducts]
+      .filter((p) => sponsoredCampaignFor(p))
+      .sort((a, b) => Number(Boolean(activeAdCampaigns.find((c) => c.kind === 'product' && c.productId === b.id))) - Number(Boolean(activeAdCampaigns.find((c) => c.kind === 'product' && c.productId === a.id))))
+      .slice(0, 4);
+    const storeAdIdOf = (storeId: string) => activeAdCampaigns.find((c) => c.kind === 'store' && c.storeId === storeId)?.id;
     const topRatedStores = [...approvedStores].filter((s) => s.reviewCount > 0).sort((a, b) => b.rating - a.rating).slice(0, 3);
     const regionStoreIds = new Set(
       approvedStores
@@ -283,8 +288,48 @@ export function renderHome(ctx: BuyerCtx) {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {featuredStores.map((store) => (
-                <StoreCard key={store.id} store={store} onOpenStore={() => openStore(store.id)} />
+                <StoreCard
+                  key={store.id}
+                  store={store}
+                  onOpenStore={() => {
+                    const adId = storeAdIdOf(store.id);
+                    if (adId) recordAdEvent(adId, 'click');
+                    openStore(store.id);
+                  }}
+                />
               ))}
+            </div>
+          </section>
+        </ScrollReveal>
+        )}
+
+        {/* Featured (sponsored) products */}
+        {!dataLoading && featuredProducts.length > 0 && (
+        <ScrollReveal delay={0.04}>
+          <section className="px-4 space-y-2.5" data-testid="featured-products">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm md:text-base font-bold text-[#252A28]">
+                <TextMaskReveal>منتجات مميزة</TextMaskReveal>
+              </h2>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#D5A64A]/20 text-[#9A6E1B]">إعلان</span>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {featuredProducts.map((p) => {
+                const st = storeMap.get(p.storeId);
+                return (
+                  <ProductCard
+                    key={`feat-${p.id}`}
+                    product={p}
+                    sponsored
+                    store={st}
+                    isFavorite={favorites.includes(p.id)}
+                    onToggleFavorite={() => toggleFavorite(p.id)}
+                    onOpenProduct={() => openProductTracked(p.id)}
+                    onOpenStore={() => st && openStore(st.id)}
+                    onQuickAdd={() => addToCart(quickAddPayload(p))}
+                  />
+                );
+              })}
             </div>
           </section>
         </ScrollReveal>

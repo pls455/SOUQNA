@@ -122,15 +122,22 @@ export async function recordAdEventInSupabase(campaignId: string, kind: 'impress
 export async function fetchAdEventCountsFromSupabase(campaignIds: string[]): Promise<Record<string, { impressions: number; clicks: number }> | null> {
   const client = getSupabaseClient();
   if (!isSupabaseConfigured || !client || campaignIds.length === 0) return null;
-  const { data, error } = await client.from('ad_events').select('campaign_id,kind').in('campaign_id', campaignIds).limit(5000);
-  if (error || !data) return null;
+  // Exact counts per campaign (no row cap), one cheap head query per kind.
+  const count = async (id: string, kind: 'impression' | 'click') => {
+    const { count: n, error } = await client
+      .from('ad_events')
+      .select('id', { count: 'exact', head: true })
+      .eq('campaign_id', id)
+      .eq('kind', kind);
+    return error ? null : n ?? 0;
+  };
   const counts: Record<string, { impressions: number; clicks: number }> = {};
-  for (const row of data) {
-    const id = String(row.campaign_id);
-    counts[id] = counts[id] ?? { impressions: 0, clicks: 0 };
-    if (row.kind === 'impression') counts[id].impressions += 1;
-    if (row.kind === 'click') counts[id].clicks += 1;
-  }
+  await Promise.all(
+    campaignIds.map(async (id) => {
+      const [i, c] = await Promise.all([count(id, 'impression'), count(id, 'click')]);
+      if (i !== null && c !== null) counts[id] = { impressions: i, clicks: c };
+    })
+  );
   return counts;
 }
 

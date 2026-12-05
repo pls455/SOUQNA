@@ -297,6 +297,8 @@ export interface ProductFilterCriteria {
   /** Any of these sizes. */
   sizes?: string[];
   inStockOnly?: boolean;
+  /** Paid (sponsored) products are listed first; the chosen sort still orders within each group. */
+  isSponsored?: (product: Product) => boolean;
   minRating?: number;
 }
 
@@ -351,7 +353,12 @@ export function filterAndSortProducts(
   });
 
   const sortBy = criteria.sortBy ?? 'newest';
+  const isSp = criteria.isSponsored;
   return [...filtered].sort((a, b) => {
+    if (isSp) {
+      const d = Number(isSp(b)) - Number(isSp(a));
+      if (d !== 0) return d;
+    }
     switch (sortBy) {
       case 'price_asc':
         return a.price - b.price;

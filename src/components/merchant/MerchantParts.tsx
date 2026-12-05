@@ -245,8 +245,26 @@ export function MerchantAdsPanel({ storeId, products }: { storeId: string; produ
                 {c.status === 'active' && c.endsAt && (
                   <p className="text-[11px] text-[#153D35] font-bold">ينتهي في {c.endsAt.slice(0, 10)}</p>
                 )}
-                {cc && (
-                  <p className="text-[11px] text-[#78827D] tabular-nums">ظهور: {cc.impressions} · نقرات: {cc.clicks}</p>
+                {cc && c.status !== 'pending' && c.status !== 'rejected' && (
+                  <div className="grid grid-cols-3 gap-2 text-center" data-testid="ad-stats">
+                    <div className="rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] py-1.5">
+                      <p className="text-sm font-extrabold text-[#252A28] tabular-nums">{cc.impressions}</p>
+                      <p className="text-[10px] text-[#78827D]">مرة ظهر</p>
+                    </div>
+                    <div className="rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] py-1.5">
+                      <p className="text-sm font-extrabold text-[#252A28] tabular-nums">{cc.clicks}</p>
+                      <p className="text-[10px] text-[#78827D]">نقرة</p>
+                    </div>
+                    <div className="rounded-xl bg-[#F6F4EE] border border-[#E4E7E2] py-1.5">
+                      <p className="text-sm font-extrabold text-[#153D35] tabular-nums">
+                        {cc.impressions > 0 ? `${Math.round((cc.clicks / cc.impressions) * 100)}%` : '0%'}
+                      </p>
+                      <p className="text-[10px] text-[#78827D]">نسبة النقر</p>
+                    </div>
+                  </div>
+                )}
+                {cc && c.status !== 'pending' && c.status !== 'rejected' && (
+                  <p className="text-[10px] text-[#78827D]">يُحسب الظهور والنقر مرة واحدة لكل زائر في الجلسة.</p>
                 )}
                 {c.adminNote && <p className="text-[11px] text-[#9A6E1B]">ملاحظة الإدارة: {c.adminNote}</p>}
                 <div className="flex gap-2 flex-wrap">
